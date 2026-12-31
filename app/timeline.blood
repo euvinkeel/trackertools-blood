@@ -184,6 +184,9 @@ priv fn name_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, over: Option<Par
     v.canvas("shapes", ui.Size { w: NAMES.to_f32(), h: each.to_f32() }) { mut c, _ =>
         let y = (each - 1.0) / 2.0
         c.line(pt(l + 2.0, 1.0), pt(l + 2.0, each - 2.0), ui.canvas.StrokeStyle { width: 4.0, ink: tint(id).with_alpha(if far || hidden { 0.4 } else { 1.0 }) })
+        // The first level is the video itself, which has a track of its own.
+        let lines = a.branches(id)
+        for n in 1..lines.len() { branch(mut c, a.inset(n - 1) + 2.0, each, lines[n], if n + 1 == lines.len() { .Some(l - 1.0) } else { .None }, grey(if far { 52u8 } else { 88u8 })) }
         if folds { fold_mark(mut c, l + 14.0, y, a.folded.contains(id), grey(if over == .Some(Part.Fold) { 240u8 } else { 140u8 })) }
         if over is .Some(_) || hidden { eye_mark(mut c, NAMES - RIM - PRESS * 0.5, y, !hidden, lit(over, .Eye)) }
         if over is .Some(_) || locked { lock_mark(mut c, NAMES - RIM - PRESS * 1.5, y, locked, lit(over, .Lock)) }

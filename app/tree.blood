@@ -37,8 +37,10 @@ struct Typing { id: u64, field: ui.TextField, fresh: bool = true }
 
 /// Where "Video" starts, above the rows.
 priv const LIST: f64 = 6.0
-/// Where a row's triangle starts.
-priv const LEFT: f64 = 8.0
+/// Where a row's triangle starts: a little in, for everything is in the video.
+priv const LEFT: f64 = 20.0
+/// The middle of the video's shape, where the lines to everything else start.
+priv const ROOT: f64 = 16.0
 /// One level in, unless the list is too narrow for that.
 priv const STEP: f64 = 14.0
 /// A button at the end of a row, and the space after the last.
@@ -71,11 +73,35 @@ fn App.list_first(a: App, n: u64) -> u64 {
     if n <= fits { 0 } else { std.num.min(std.f64.round(std.num.max(a.list.from, 0.0) / a.rows().each).to_u64(), n - fits) }
 }
 
+/// How the lines that show what is inside what run through a row: for each level from the top, whether its line goes on below this row. The last one is where it turns to this row.
+pub fn App.branches(a: App, id: u64) -> Vec<bool> {
+    let chain = a.h_.now.above(id)
+    let out: Vec<bool> = []
+    for n in 0..chain.len() + 1 {
+        let k = chain.len() - n
+        let me = if k == 0 { id } else { chain[k - 1] }
+        let up: Option<u64> = if k < chain.len() { .Some(chain[k]) } else { .None }
+        // Everything stands right under what it is inside of, so a later one with the same place is further down.
+        let more = false
+        if a.h_.now.index(me) is .Some(i) { for j in i + 1..a.h_.now.objects.len() { if a.h_.now.objects[j].up() == up { more = true; break } } }
+        out.push(more)
+    }
+    out
+}
+
+/// Draws one level's line through a row `each` high, at `x`. `to`: where it turns to the row, if it does.
+pub fn branch(mut c: ui.canvas.Ctx, x: f64, each: f64, more: bool, to: Option<f64>, ink: ui.Color) {
+    let st = pen(1.0, ink)
+    let y = std.f64.floor(each / 2.0) + 0.5
+    let at = std.f64.floor(x) + 0.5
+    if to is .Some(t) { c.line(pt(at, 0.0), pt(at, if more { each } else { y }), st); c.line(pt(at, y), pt(t, y), st) } else if more { c.line(pt(at, 0.0), pt(at, each), st) }
+}
+
 /// How far one level is set in, and where a row's shape starts.
 fn App.list_step(a: App) -> f64 {
     let most: u64 = 1
     for o in a.h_.now.objects { most = std.num.max(most, a.h_.now.above(o.id).len()) }
-    std.num.clamp((a.left_() - 150.0) / most.to_f64(), 3.0, STEP)
+    std.num.clamp((a.left_() - 162.0) / most.to_f64(), 3.0, STEP)
 }
 fn App.list_in(a: App, deep: u64) -> f64 { LEFT + deep.to_f64() * a.list_step() }
 
@@ -369,6 +395,11 @@ priv fn line_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, step: f64, wide:
     let typed = a.list.typing is .Some(t) && t.id == id
     v.canvas("shapes", ui.Size { w: wide.to_f32(), h: each.to_f32() }) { mut c, _ =>
         let y = each / 2.0
+        let lines = a.branches(id)
+        for n in 0..lines.len() {
+            let x = if n == 0 { ROOT } else { LEFT + (n - 1).to_f64() * step + 4.0 }
+            branch(mut c, x, each, lines[n], if n + 1 == lines.len() { .Some(if a.holds_any(id) { l - 1.0 } else { l + 9.0 }) } else { .None }, grey(if far { 48u8 } else { 78u8 }))
+        }
         if a.holds_any(id) { fold_mark(mut c, l + 4.0, y, shut, grey(if over == .Some(Part.Fold) { 240u8 } else { 135u8 })) }
         if !typed {
             let end = wide - RIM

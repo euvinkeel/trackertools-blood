@@ -209,3 +209,12 @@ test "what can't be taken out on this frame says so, and what is out already say
     let_down(mut a, 3, 0.0, LIST + 5.0)
     assert a.h_.now.above(3) == [2] && a.trouble is .Some(_)
 }
+
+test "the lines beside a row go on for as long as something below hangs on them" {
+    let a = listed(4)
+    // 1 holds 2 and 4, and 2 holds 3.
+    a.on(.PutIn { id: 2, on: .Some(1) })
+    a.on(.PutIn { id: 4, on: .Some(1) })
+    a.on(.PutIn { id: 3, on: .Some(2) })
+    assert a.branches(1) == [false] && a.branches(2) == [false, true] && a.branches(3) == [false, true, false] && a.branches(4) == [false, false]
+}
