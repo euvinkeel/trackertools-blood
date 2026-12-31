@@ -22,10 +22,10 @@ pub fn Check.drive(mut c: Check, mut a: App, now: u64) -> Option<str> {
         1 => { if t > 8.0 { a.on(.Toggle); done = .Some("playing") } }
         2 => {
             let k = t / 3.0
-            a.on(.Hold { x: a.vw * (if k < 1.0 { k } else { 2.0 - k }) })
+            a.on(.Hold { x: a.vw * (if k < 1.0 { k } else { 2.0 - k }), y: 10.0, button: .Left })
             if t > 6.0 { done = .Some("fast scrubbing") }
         }
-        3 => { a.on(.Hold { x: a.vw * (0.4 + t * 0.02) }); if t > 3.0 { a.on(.Drop); done = .Some("slow scrubbing") } }
+        3 => { a.on(.Hold { x: a.vw * (0.4 + t * 0.02), y: 10.0, button: .Left }); if t > 3.0 { a.on(.Drop); done = .Some("slow scrubbing") } }
         _ => { if t > 1.5 { done = .Some("resting") } }
     }
     if done is .Some(what) {

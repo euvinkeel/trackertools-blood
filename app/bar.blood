@@ -1,0 +1,67 @@
+/// The toolbar, and the strip under it about what is selected and what is going on.
+namespace app
+
+priv fn bar(a: App, mut v: ui.View<Msg>) {
+    let strip = v.style(ui.Style { bg: .Some(grey(30u8)), pad: ui.Insets.all(8.0) })
+    let font = ui.Font.sized(12.5, 0u8)
+    let press = v.style(ui.Style { bg: .Some(grey(44u8)), hover_bg: .Some(grey(58u8)), color: .Some(grey(222u8)), radius: 5.0, font })
+    let lit = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2F6FC4, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x3A7FDA, 1.0)), color: .Some(grey(250u8)), radius: 5.0, font })
+    let time = v.style(ui.Style { color: .Some(grey(235u8)), font: ui.Font.sized(15.0, 0u8) })
+    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font })
+    let tall: ui.Sizing = .Fixed { pt: 28.0 }
+    let head = a.player.head()
+    v.row("bar", ui.Box { style: strip, w: .Fill, h: .Fixed { pt: BAR.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
+        v.button_box("play", if a.player.motion is .Play { .. } { "Pause" } else { "Play" }, .Fixed { pt: 56.0 }, tall, press, .Toggle)
+        v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: 76.0 }, .Hug, time)
+        v.text_box("frame", if a.frames.len() == 0 { "" } else { "frame $head of ${a.frames.len()}" }, .Fixed { pt: 150.0 }, .Hug, dim)
+        if a.player.motion is .Play { rate } && rate != 1.0 { v.text("rate", "${std.f64.round(rate * 100.0).to_i64()}%", dim) }
+        v.space()
+        v.button_box("point", "Point", .Fixed { pt: 58.0 }, tall, if a.tool is .Point { lit } else { press }, .Use { tool: .Point })
+        v.button_box("media", "Media", .Fixed { pt: 58.0 }, tall, press, .Media)
+        v.space()
+        if a.show_settings {
+            let size = match a.settings.size { .Auto => if a.tall > 0 { "Proxy: Auto (${a.tall}p)" } else { "Proxy: Auto" }, .P720 => "Proxy: 720p", .P1080 => "Proxy: 1080p", .Original => "Proxy: Original" }
+            v.button_box("size", size, .Fixed { pt: 134.0 }, tall, press, .Size)
+            v.button_box("pace", if a.settings.pace is .Fast { "Pictures: Fast" } else { "Pictures: Every frame" }, .Fixed { pt: 140.0 }, tall, press, .Pace)
+            v.button_box("slices", if a.settings.slices { "Scrub sound: On" } else { "Scrub sound: Off" }, .Fixed { pt: 118.0 }, tall, press, .Slices)
+        }
+        v.button_box("settings", "Settings", .Fixed { pt: 68.0 }, tall, if a.show_settings { lit } else { press }, .Settings)
+        v.button_box("open", "Open", .Fixed { pt: 56.0 }, tall, press, .Open)
+    }
+}
+
+/// What the cache is doing, in a few words.
+pub fn App.doing(a: App) -> str {
+    if a.frames.len() == 0 { return "" }
+    if a.built < 1.0 {
+        let left = (1.0 - a.built) * a.frames.len().to_f64() / std.num.max(a.pace, 1.0)
+        let speed = if a.pace >= 1.0 { ", ${a.pace.to_u64()} frames a second, ${std.f64.ceil(left).to_u64()} s left" } else { "" }
+        return "Caching ${a.tall}p: ${(a.built * 100.0).to_u64()}%$speed"
+    }
+    "Cached at ${a.tall}p"
+}
+
+priv fn strip(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(grey(26u8)), pad: ui.Insets { left: 8.0, top: 3.0, right: 12.0, bottom: 3.0, specified: true } })
+    let font = ui.Font.sized(12.0, 0u8)
+    let press = v.style(ui.Style { bg: .Some(grey(40u8)), hover_bg: .Some(grey(56u8)), color: .Some(grey(210u8)), radius: 4.0, font })
+    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font })
+    let tall: ui.Sizing = .Fixed { pt: 23.0 }
+    v.row("strip", ui.Box { style: back, w: .Fill, h: .Fixed { pt: STRIP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
+        if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) {
+            let field = v.style(ui.Style { bg: .Some(grey(16u8)), color: .Some(tint(id)), radius: 4.0, font, pad: ui.Insets.all(3.0) })
+            v.stack_ix(id, ui.Box { w: .Fixed { pt: 150.0 }, h: tall }) { mut v =>
+                v.field("name", "Name", a.h_.now.objects[i].name, ui.FieldSpec { w: .Fixed { pt: 150.0 }, h: tall, font: .Some(font), style: field }) { move s => .Name { text: move s } }
+            }
+            if a.h_.now.objects[i].follows is .Some(up) && a.h_.now.index(up) is .Some(j) { v.button_box("follows", "Follows ${a.h_.now.objects[j].name}   ×", .Hug, tall, press, .Unfollow) }
+            if a.h_.now.objects[i].guide is .Some(g) && a.h_.now.index(g) is .Some(j) { v.button_box("guide", "Guided by ${a.h_.now.objects[j].name}   ×", .Hug, tall, press, .Unguide) }
+            let here = false
+            for p in a.h_.now.objects[i].pins { if p.frame == a.seen() { here = true } }
+            if here && (a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1) { v.button_box("unpin", "Remove pin", .Fixed { pt: 84.0 }, tall, press, .Unpin) }
+            v.button_box("delete", "Delete", .Fixed { pt: 58.0 }, tall, press, .Delete)
+        } else if a.tool is .Point { v.text("how", "Click the picture to place a point.", dim) }
+        v.space()
+        if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) }
+        v.text("doing", a.doing(), dim)
+    }
+}

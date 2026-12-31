@@ -1,0 +1,357 @@
+/// What the app knows, and what every message does to it. No window, file or clock.
+namespace app
+
+@derive(Copy, Eq) pub enum Tool { Select, Sketch, Paint, Pattern, Point }
+
+pub enum Msg {
+    Open, Size, Pace, Slices, Settings
+    Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
+    // The mouse on the picture and on the timeline, in points from that area's corner.
+    Press { x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods }, Move { x: f64, y: f64, mods: ui.Mods }, Let, Look { x: f64, y: f64, by: f64, mods: ui.Mods }
+    Hold { x: f64, y: f64, button: ui.Button }, Drag { x: f64, y: f64 }, Drop
+    Zoom { x: f64, by: f64 }, Pan { by: f64 }, Roll { by: f64 }
+    Use { tool: Tool }, Media, Name { text: str }, Delete, Unpin, Unfollow, Unguide
+    Undo, Redo, In, Out, Escape
+}
+
+/// Work only the window's loop can do.
+@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings }
+
+/// What the held mouse button is doing.
+@derive(Copy, Eq) pub enum Grab {
+    Nothing
+    Scrub
+    /// The picture is being moved in its window.
+    Pan { x: f64, y: f64 }
+    /// A bar, held `at` this frame. `up`: lifted out of its row.
+    Bar { id: u64, grip: core.Grip, at: f64, y: f64, up: bool }
+    /// An object in the picture, held `x`, `y` from its point.
+    Thing { id: u64, x: f64, y: f64, sx: f64, sy: f64, moved: bool }
+    /// A corner of an image: its place when taken, and the mouse then.
+    Corner { id: u64, at: core.Pose, x: f64, y: f64 }
+}
+
+pub struct App {
+    pub settings: Settings
+    pub name: str = ""
+    pub frames: core.Frames = core.Frames { at: [] }
+    pub player: core.Player = core.Player {}
+    pub lens: core.Lens = core.Lens {}
+    /// Set once the timeline has been zoomed by hand. Until then it shows the whole video.
+    pub near: bool = false
+    pub look: core.Look = core.Look {}
+    /// The size of the picture on screen, or 0 before there is one, and the video's own.
+    pub w: u64 = 0
+    pub h: u64 = 0
+    pub wide: f64 = 1.0
+    pub high: f64 = 1.0
+    pub tall: u64 = 0
+    pub built: f64 = 0.0
+    /// Frames made ready each second, lately.
+    pub pace: f64 = 0.0
+    pub sharp: bool = false
+    pub trouble: Option<str> = .None
+    pub asks: Vec<Ask> = []
+    /// The window's size in points, as last drawn.
+    pub vw: f64 = 1280.0
+    pub vh: f64 = 800.0
+    pub h_: core.History = core.History {}
+    pub paths: core.Paths = core.Paths {}
+    /// The selected object.
+    pub on: Option<u64> = .None
+    pub tool: Tool = .Select
+    pub grab: Grab = .Nothing
+    pub landing: core.Landing = .Nowhere
+    /// Where the mouse is on the picture.
+    pub mouse: Option<(f64, f64)> = .None
+    /// How far the bars are scrolled up.
+    pub rolled: f64 = 0.0
+    pub show_settings: bool = false
+    /// Set while the same video is opened again with another proxy.
+    pub again: bool = false
+    /// The images ready to draw.
+    pub shelf: Vec<Shown> = []
+}
+
+/// An object's image on the graphics card. `w`, `h`: its size there against the image's own, larger when it is turned.
+@derive(Copy, Eq) pub struct Shown { pub id: u64, pub slot: u32, pub w: f64 = 1.0, pub h: f64 = 1.0 }
+
+pub const BAR: f64 = 44.0
+pub const STRIP: f64 = 30.0
+pub const CACHE: f64 = 4.0
+pub const RULER: f64 = 26.0
+pub const WAVE: f64 = 56.0
+/// Where the bars start, from the top of the timeline.
+pub const HEAD: f64 = CACHE + RULER + WAVE
+
+pub fn App.project(a: App) -> core.Project { a.h_.now.clone() }
+
+/// Bars get thinner as there are more of them, then scroll.
+pub fn App.rows(a: App) -> core.Rows {
+    let n = std.num.max(a.h_.now.objects.len(), 1).to_f64()
+    let each = std.num.clamp((a.vh * 0.32) / n, 16.0, 28.0)
+    core.Rows { top: HEAD, each, from: std.num.clamp(a.rolled, 0.0, std.num.max(n * each - a.rows_tall(), 0.0)) }
+}
+
+/// The height set aside for bars.
+pub fn App.rows_tall(a: App) -> f64 {
+    let n = a.h_.now.objects.len().to_f64()
+    std.num.clamp(n * 28.0, 28.0, std.num.max(a.vh * 0.32, 28.0))
+}
+
+/// The timeline's height, and what is left for the picture.
+pub fn App.time_tall(a: App) -> f64 { HEAD + a.rows_tall() }
+pub fn App.room(a: App) -> f64 { std.num.max(a.vh - BAR - STRIP - a.time_tall(), 10.0) }
+
+/// The place the picture fits in: left, top, width, height.
+pub fn App.place(a: App) -> (f64, f64, f64, f64) {
+    let room = a.room()
+    if a.w == 0 || a.h == 0 { return (0.0, 0.0, a.vw, room) }
+    let k = std.num.min(a.vw / a.w.to_f64(), room / a.h.to_f64())
+    let w = a.w.to_f64() * k
+    let h = a.h.to_f64() * k
+    ((a.vw - w) / 2.0, (room - h) / 2.0, w, h)
+}
+
+/// Points on screen for one pixel of the video.
+pub fn App.zoom(a: App) -> f64 { let (_, _, w, _) = a.place(); std.num.max(w / std.num.max(a.wide, 1.0) * a.look.scale, 0.000001) }
+
+/// A point on screen as a place in the video's picture, and back.
+pub fn App.inside(a: App, x: f64, y: f64) -> (f64, f64) { let (l, t, _, _) = a.place(); let k = a.zoom(); ((x - l - a.look.x) / k, (y - t - a.look.y) / k) }
+pub fn App.outside(a: App, x: f64, y: f64) -> (f64, f64) { let (l, t, _, _) = a.place(); let k = a.zoom(); (x * k + l + a.look.x, y * k + t + a.look.y) }
+
+/// Fits the timeline to the window, unless it was zoomed by hand.
+pub fn App.fit(mut a: App) {
+    let n = a.frames.len()
+    if n == 0 { return }
+    a.lens = if a.near { a.lens.settle(n, a.vw) } else { core.Lens.fit(n, a.vw) }
+}
+
+/// The frame of the picture on screen. Objects are drawn for this one, so they always match what you see.
+pub fn App.seen(a: App) -> u64 { a.player.shown ?? a.player.head() }
+
+priv fn App.frame_at(a: App, x: f64) -> u64 { std.num.max(a.lens.frame(std.num.clamp(x, 0.0, a.vw)), 0.0).to_u64() }
+
+pub fn App.do(mut a: App, c: core.Command) -> bool { a.h_.do(c, a.frames.len()) }
+
+/// `Point 3`: the first number no object of that name has.
+pub fn App.named(a: App, what: str) -> str {
+    for n in 1..100000u64 {
+        let s = "$what $n"
+        let used = false
+        for o in a.h_.now.objects { if o.name == s { used = true } }
+        if !used { return s }
+    }
+    what.clone()
+}
+
+/// Adds an object and selects it.
+pub fn App.add(mut a: App, move o: core.Object) -> u64 {
+    let id = a.h_.now.next
+    if a.do(.Add { object: move o }) { a.on = .Some(id) }
+    id
+}
+
+/// Puts an image on the timeline: five seconds from the playhead, in the middle, a third of the picture high at most.
+pub fn App.add_media(mut a: App, file: str, w: f64, h: f64) {
+    let name = file[(last(file, 47u8) ?? 0)..file.len()].clone()
+    let f = a.player.head()
+    let scale = std.num.min(1.0, std.num.min(a.high / 3.0 / std.num.max(h, 1.0), a.wide / 3.0 / std.num.max(w, 1.0)))
+    let long = (5_000_000.0 / a.frames.step()).to_u64()
+    let _ = a.add(core.Object { id: 0, name, first: f, last: f + std.num.max(long, 1) - 1, pins: [core.Pin { frame: f, at: core.Pose { x: a.wide / 2.0, y: a.high / 2.0, scale } }], kind: .Media { file: file.clone(), w, h } })
+}
+
+pub fn App.on(mut a: App, move msg: Msg) {
+    let ready = a.frames.len() > 0
+    match move msg {
+        .Open => a.asks.push(.Open)
+        .Media => if ready { a.asks.push(.Media) }
+        .Size => { a.settings.size = match a.settings.size { .Auto => .P720, .P720 => .P1080, .P1080 => .Original, .Original => .Auto }; a.asks.push(.Settings); a.asks.push(.Reopen) }
+        .Pace => { a.settings.pace = match a.settings.pace { .Fast => .Every, .Every => .Fast }; a.player.pace = a.settings.pace; a.asks.push(.Settings) }
+        .Slices => { a.settings.slices = !a.settings.slices; a.asks.push(.Settings) }
+        .Settings => { a.show_settings = !a.show_settings }
+        .Toggle => a.player.toggle(a.frames)
+        .Shuttle { back } => if ready { a.player.shuttle(a.frames, back) }
+        .Step { by } => if ready { a.player.step(a.frames, by) }
+        .Edge { end } => if ready { a.player.scrub(a.frames, if end { a.frames.len() } else { 0 }); a.player.release() }
+        .Zoom { x, by } => { a.lens = a.lens.zoom(x, by, a.frames.len(), a.vw); a.near = a.lens != core.Lens.fit(a.frames.len(), a.vw) }
+        .Pan { by } => { a.lens = core.Lens { from: a.lens.from + by * a.lens.each, each: a.lens.each }.settle(a.frames.len(), a.vw) }
+        .Roll { by } => { let r = a.rows(); a.rolled = std.num.max(r.from + by, 0.0); a.rolled = a.rows().from }
+        .Look { x, y, by, .. } => { let (l, t, w, h) = a.place(); a.look = a.look.zoom(x - l, y - t, by).settle(w, h) }
+        .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
+        .Move { x, y, mods } => a.move_to(x, y, mods)
+        .Let => { let _ = a.h_.let_go(); a.grab = .Nothing }
+        .Hold { x, y, button } => if ready { a.hold(x, y, button) }
+        .Drag { x, y } => a.drag(x, y)
+        .Drop => a.drop()
+        .Use { tool } => { a.tool = if a.tool == tool { .Select } else { tool } }
+        .Name { text } => if a.on is .Some(id) { let _ = a.do(.Rename { id, name: text }) }
+        .Delete => if a.on is .Some(id) { if a.do(.Remove { id }) { a.on = .None } }
+        .Unpin => if a.on is .Some(id) { let _ = a.do(.DropPin { id, frame: a.seen() }) }
+        .Unfollow => if a.on is .Some(id) && a.h_.now.follow(a.paths, id, .None, a.seen()) is .Some(c) { let _ = a.do(c) }
+        .Unguide => if a.on is .Some(id) { let _ = a.do(.Guide { id, by: .None }) }
+        .Undo => { if a.h_.undo() { a.check_on() } }
+        .Redo => { if a.h_.redo() { a.check_on() } }
+        .In => if ready { let f = a.player.head(); let _ = a.do(.In { at: if a.h_.now.in_ == .Some(f) { .None } else { .Some(f) } }) }
+        .Out => if ready { let f = a.player.head(); let _ = a.do(.Out { at: if a.h_.now.out == .Some(f) { .None } else { .Some(f) } }) }
+        .Escape => {
+            if a.grab is .Nothing { if a.tool is .Select { a.on = .None } else { a.tool = .Select } }
+            // A drag given up leaves everything as it was.
+            else { a.h_.cancel(); a.grab = .Nothing; a.landing = .Nowhere; a.player.release() }
+        }
+    }
+}
+
+priv fn App.check_on(mut a: App) { if a.on is .Some(id) && a.h_.now.index(id) is .None { a.on = .None } }
+
+/// The corner of the selected image under the mouse.
+priv fn App.corner(a: App, x: f64, y: f64) -> Option<(u64, core.Pose)> {
+    let .Some(id) = a.on else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    if !(a.h_.now.objects[i].kind is .Media { .. }) { return .None }
+    let .Some(s) = a.h_.now.place(a.paths, id, a.seen()) else { return .None }
+    for c in corners(s) {
+        let (cx, cy) = a.outside(c.0, c.1)
+        if std.f64.abs(cx - x) <= 9.0 && std.f64.abs(cy - y) <= 9.0 { return .Some((id, s.at)) }
+    }
+    .None
+}
+
+/// The four corners of an object's box, turned as it is.
+pub fn corners(s: core.Seen) -> [(f64, f64); 4] {
+    let on = core.Pose { x: s.at.x, y: s.at.y, scale: 1.0, turn: s.at.turn }
+    let a = on.carry(core.Pose { x: -s.l, y: -s.t })
+    let b = on.carry(core.Pose { x: s.r, y: -s.t })
+    let c = on.carry(core.Pose { x: s.r, y: s.b })
+    let d = on.carry(core.Pose { x: -s.l, y: s.b })
+    [(a.x, a.y), (b.x, b.y), (c.x, c.y), (d.x, d.y)]
+}
+
+priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods) {
+    let (px, py) = a.inside(x, y)
+    if button is .Middle { a.grab = .Pan { x: x - a.look.x, y: y - a.look.y }; return }
+    if !(button is .Left) { return }
+    match a.tool {
+        .Point => {
+            let f = a.seen()
+            let _ = a.add(core.Object { id: 0, name: a.named("Point"), first: 0, last: a.frames.len() - 1, pins: [core.Pin { frame: f, at: core.Pose { x: px, y: py } }], kind: .Point })
+            a.tool = .Select
+        }
+        _ => {
+            if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
+            match a.h_.now.under(a.paths, a.seen(), px, py, 9.0 / a.zoom()) {
+                .Some(id) => {
+                    a.on = .Some(id)
+                    if a.h_.now.place(a.paths, id, a.seen()) is .Some(s) { a.h_.hold(); a.grab = .Thing { id, x: px - s.at.x, y: py - s.at.y, sx: x, sy: y, moved: false } }
+                }
+                .None => { if clicks == 2 { a.look = core.Look {} } else { a.on = .None } }
+            }
+        }
+    }
+}
+
+priv fn App.move_to(mut a: App, x: f64, y: f64, mods: ui.Mods) {
+    a.mouse = .Some((x, y))
+    let (px, py) = a.inside(x, y)
+    let f = a.seen()
+    let n = a.frames.len()
+    match a.grab {
+        .Pan { x: gx, y: gy } => { let (_, _, w, h) = a.place(); a.look = core.Look { scale: a.look.scale, x: x - gx, y: y - gy }.settle(w, h) }
+        .Thing { id, x: dx, y: dy, sx, sy, moved } => {
+            // A click is not a move.
+            if !moved && std.f64.abs(x - sx) + std.f64.abs(y - sy) < 4.0 { return }
+            a.grab = .Thing { id, x: dx, y: dy, sx, sy, moved: true }
+            let .Some(s) = a.h_.now.path(a.paths, id, f) else { return }
+            let to = core.Pose { x: px - dx, y: py - dy, scale: s.at.scale, turn: s.at.turn }
+            a.h_.redo_held(.SetPin { id, pin: a.h_.now.pin_for(a.paths, id, f, to) }, n)
+        }
+        .Corner { id, at, x: gx, y: gy } => {
+            let was = std.f64.sqrt((gx - at.x) * (gx - at.x) + (gy - at.y) * (gy - at.y))
+            let now = std.f64.sqrt((px - at.x) * (px - at.x) + (py - at.y) * (py - at.y))
+            let turn = if mods.shift { std.f64.atan2(py - at.y, px - at.x) - std.f64.atan2(gy - at.y, gx - at.x) } else { 0.0 }
+            let to = core.Pose { x: at.x, y: at.y, scale: std.num.max(at.scale * now / std.num.max(was, 0.001), 0.001), turn: at.turn + turn }
+            a.h_.redo_held(.SetPin { id, pin: a.h_.now.pin_for(a.paths, id, f, to) }, n)
+        }
+        _ => {}
+    }
+}
+
+priv fn App.hold(mut a: App, x: f64, y: f64, button: ui.Button) {
+    if !(button is .Left) { return }
+    if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) {
+        a.on = .Some(h.0)
+        a.h_.hold()
+        a.grab = .Bar { id: h.0, grip: h.1, at: a.lens.frame(x), y, up: false }
+        return
+    }
+    if y >= HEAD { a.on = .None }
+    a.grab = .Scrub
+    a.player.scrub(a.frames, a.frame_at(x))
+}
+
+priv fn App.drag(mut a: App, x: f64, y: f64) {
+    match a.grab {
+        .Scrub => a.player.scrub(a.frames, a.frame_at(x))
+        .Bar { id, grip, at, y: y0, up } => {
+            let n = a.frames.len()
+            let f = a.lens.frame(x)
+            let reach = 8.0 * a.lens.each
+            let marks = a.h_.now.marks(id, a.player.head())
+            let was = a.h_.before()
+            let .Some(i) = was.index(id) else { return }
+            let first = was.objects[i].first
+            let last = was.objects[i].last
+            match grip {
+                .Left => { let to = std.num.clamp(core.snap(first.to_f64() + f - at, marks, reach), 0.0, last.to_f64()); a.h_.redo_held(.Trim { id, first: std.f64.round(to).to_u64(), last }, n) }
+                .Right => { let to = std.num.max(core.snap(last.to_f64() + 1.0 + f - at, marks, reach) - 1.0, first.to_f64()); a.h_.redo_held(.Trim { id, first, last: std.f64.round(to).to_u64() }, n) }
+                .Body => {
+                    let lift = up || std.f64.abs(y - y0) > a.rows().each * 0.7
+                    a.grab = .Bar { id, grip, at, y: y0, up: lift }
+                    a.landing = if lift { a.rows().landing(a.h_.now, id, y) } else { .Nowhere }
+                    let l = first.to_f64() + f - at
+                    let r = l + (last - first + 1).to_f64()
+                    let a1 = core.snap(l, marks, reach)
+                    let b1 = core.snap(r, marks, reach)
+                    let to = if a1 != l && (b1 == r || std.f64.abs(a1 - l) <= std.f64.abs(b1 - r)) { a1 } else { l + b1 - r }
+                    a.h_.redo_held(.Slide { id, by: if lift { 0i64 } else { std.f64.round(to - first.to_f64()).to_i64() } }, n)
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn App.drop(mut a: App) {
+    let was = a.grab
+    a.grab = .Nothing
+    a.player.release()
+    let _ = a.h_.let_go()
+    let land = a.landing
+    a.landing = .Nowhere
+    if was is .Bar { id, .. } {
+        match land {
+            .Between { row } => { let _ = a.do(.Row { id, to: row }) }
+            .Onto { id: on } => a.join(id, on)
+            .Nowhere => {}
+        }
+    }
+}
+
+/// `id` dropped onto `on`: it follows it, or, measured from the video itself, is guided by it.
+pub fn App.join(mut a: App, id: u64, on: u64) {
+    let .Some(i) = a.h_.now.index(id) else { return }
+    if a.h_.now.objects[i].tracked() { let _ = a.do(.Guide { id, by: .Some(on) }); return }
+    // Stick where both can be seen: here, or where the bar starts.
+    let c = a.h_.now.follow(a.paths, id, .Some(on), a.seen())
+    if c is .None { c = a.h_.now.follow(a.paths, id, .Some(on), a.h_.now.objects[i].first) }
+    match c {
+        .Some(k) => { let _ = a.do(k) }
+        .None => { a.trouble = .Some(if a.h_.now.circles(id, on) { "That would make them follow each other." } else { "What it should follow isn't there on this frame." }) }
+    }
+}
+
+priv fn last(s: str, b: u8) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..s.len() { if s.byte(i) == b { at = .Some(i + 1) } }
+    at
+}

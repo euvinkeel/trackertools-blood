@@ -53,15 +53,18 @@ priv fn wide(s: str) -> std.bytes.Bytes {
 
 @derive(Eq, Show) pub enum Pick { Chosen { path: str }, Cancelled, Failed { code: u32 } }
 
-/// Asks for a video with the Windows file picker, in front of the window in use.
-pub fn pick_video() -> Pick needs { Os } {
+pub const VIDEOS: str = "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mxf;*.ts"
+pub const IMAGES: str = "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif"
+
+/// Asks for a file with the Windows file picker, in front of the window in use. `what` names the kind, `ends` lists its endings.
+pub fn pick(what: str, ends: str) -> Pick needs { Os } {
     let at = block(65536)
     if at == 0 { return .Failed { code: 0 } }
     defer unblock(at)
     let name = at
     let filter = at + 32768
-    let kinds = wide("Video")
-    kinds.push_bytes(wide("*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mxf;*.ts").view_of())
+    let kinds = wide(what)
+    kinds.push_bytes(wide(ends).view_of())
     kinds.push_bytes(wide("Any file").view_of())
     kinds.push_bytes(wide("*.*").view_of())
     kinds.push_u16_le(0u16)

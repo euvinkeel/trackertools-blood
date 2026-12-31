@@ -2,6 +2,9 @@ namespace app
 
 pub const FRAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
 pub const SOUND: ui.ExternalSlot = ui.ExternalSlot { raw: 2u32 }
+pub const CACHED: ui.ExternalSlot = ui.ExternalSlot { raw: 3u32 }
+/// The first and last slots for the images objects show.
+priv const SLOTS: (u32, u32) = (10u32, 60u32)
 
 /// Where the app keeps its things: `TT_DATA_DIR`, or its own folder in the user's local data.
 priv fn home() -> str needs { std.sys.Env } {
@@ -37,18 +40,31 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
     let desk = std.sync.Mutex.new(Desk { stop: path.is_empty() })
     let wake = std.sync.Channel.new<u8>(16)
-    let keep: Option<u64> = if a.reopen { .Some(a.player.head()) } else { .None }
-    a.reopen = false
+    // Opened again only to change the proxy: everything else stays as it is.
+    let again = a.again
+    let keep: Option<u64> = if again { .Some(a.player.head()) } else { .None }
+    a.again = false
     a.name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
     a.frames = core.Frames { at: [] }
     a.player = core.Player { pace: a.settings.pace }
-    if keep is .None { a.near = false; a.look = core.Look {} }
+    a.asks = []
+    a.grab = .Nothing
+    let (store, project, unread) = Store.open(root, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    if !again {
+        a.near = false
+        a.look = core.Look {}
+        a.h_ = core.History { now: move project }
+        a.paths = core.Paths {}
+        a.on = .None
+        a.tool = .Select
+        a.shelf = []
+    }
     a.w = 0
     a.h = 0
     a.tall = 0
     a.built = 0.0
     a.sharp = false
-    if !tools.ffmpeg.is_empty() { a.trouble = .None }
+    if !tools.ffmpeg.is_empty() { a.trouble = unread }
     let next: Option<str> = .None
     let places = "$root/proxies"
     let size = a.settings.size
@@ -62,27 +78,46 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         let t7 = fork { video.decode(reel, wake) }
         let t8 = fork { video.decode(reel, wake) }
         let s = Stage { keep }
+        let films: Vec<Film> = []
+        if again { a.shelf = [] }
         while true {
             let busy = s.turn(mut r, mut a, mut check, reel, desk, wake)
             r.invalidate(ui.app.MAIN)
             if busy { r.wake_now() }
             r.set_idle_wait_ms(if a.built > 0.0 && a.built < 1.0 { 60 } else { 500 })
             let open = r.next(mut a, { a, mut sh => sh.window(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, 1280.0, 800.0) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _ => a.on(move m) })
-            if a.save { a.save = false; try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
+            if !store.keep(a.h_.now, std.sys.Clock.now(), false) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
+            show_films(mut r, mut a, mut films)
             if !open || check.part > 4 { break }
-            if a.reopen { next = .Some(path.clone()); break }
-            if a.ask_open {
-                a.ask_open = false
-                match win.pick_video() {
-                    .Chosen { path: p } => { next = .Some(p.replace("\\", "/")); break }
-                    .Cancelled => {}
-                    .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+            for ask in std.mem.replace(mut a.asks, []) {
+                match ask {
+                    .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
+                    .Reopen => { next = .Some(path.clone()); a.again = true }
+                    .Open => {
+                        match win.pick("Video", win.VIDEOS) {
+                            .Chosen { path: p } => { next = .Some(p.replace("\\", "/")); a.again = false }
+                            .Cancelled => {}
+                            .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+                        }
+                    }
+                    .Media => {
+                        match win.pick("Image", win.IMAGES) {
+                            .Chosen { path: p } => {
+                                let file = p.replace("\\", "/")
+                                if read_film(0, 0u32, file) is .Some(f) { a.add_media(file, f.frames[0].w.to_f64(), f.frames[0].h.to_f64()) } else { a.trouble = .Some("That image can't be read.") }
+                            }
+                            .Cancelled => {}
+                            .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+                        }
+                    }
                 }
             }
+            if next is .Some(_) { break }
         }
         reel.with { mut q => q.stop = true }
         desk.with { mut d => d.stop = true }
         std.sync.Channel.close(wake)
+        if !store.keep(a.h_.now, std.sys.Clock.now(), true) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
         t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok()
     }
     std.sync.Channel.release(move wake)
@@ -91,10 +126,48 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     next
 }
 
-priv fn last(s: str, b: u8) -> Option<u64> {
-    let at: Option<u64> = .None
-    for i in 0..s.len() { if s.byte(i) == b { at = .Some(i + 1) } }
-    at
+/// Loads the image of every object that shows one, and hands the graphics card the picture due now.
+fn show_films(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut films: Vec<Film>) needs { ui.WindowHost, std.sys.Fs } {
+    let f = a.seen()
+    for i in 0..a.h_.now.objects.len() {
+        let .Media { file, .. } = a.h_.now.objects[i].kind else { continue }
+        let id = a.h_.now.objects[i].id
+        let at: Option<u64> = .None
+        let free = SLOTS.0
+        for k in 0..films.len() { if films[k].id == id && films[k].file == file { at = .Some(k) }; if films[k].slot >= free { free = films[k].slot + 1u32 } }
+        if at is .None {
+            if free > SLOTS.1 { a.trouble = .Some("This version shows at most ${SLOTS.1 - SLOTS.0 + 1u32} images."); continue }
+            // One that can't be read is remembered as empty, so it isn't tried again on every refresh.
+            if read_film(id, free, file) is .Some(k) { films.push(k) } else { films.push(Film { id, slot: free, file: file.clone() }); a.trouble = .Some("The image $file can't be read.") }
+            at = .Some(films.len() - 1)
+        }
+        if at is .Some(k) && films[k].frames.len() > 0 && a.h_.now.objects[i].there(f) {
+            let n = films[k].now(a.frames.time(f) - a.frames.time(a.h_.now.objects[i].first))
+            let .Some(s) = a.h_.now.place(a.paths, id, f) else { continue }
+            let turn = if std.f64.abs(s.at.turn) < 0.0005 { 0.0 } else { s.at.turn }
+            // A turned image is drawn here at the size it has on screen, and again when that changes by a tenth.
+            let scale = if turn == 0.0 { 1.0 } else { std.num.min(s.at.scale * a.zoom(), 1.0) }
+            if films[k].up == .Some(n) && std.f64.abs(films[k].turn - turn) < 0.0005 && scale < films[k].scale * 1.1 && scale > films[k].scale * 0.9 { continue }
+            let w = films[k].frames[n].w.to_u64()
+            let h = films[k].frames[n].h.to_u64()
+            let slot = ui.ExternalSlot { raw: films[k].slot }
+            let card = Shown { id, slot: films[k].slot }
+            if turn == 0.0 {
+                let _ = r.with_window(ui.app.MAIN) { mut q => let _ = q.upload_external(slot, films[k].frames[n].pixels, w, h, ui.PixelOrder.Rgba8) }
+            } else {
+                let t = core.turned(films[k].frames[n].pixels, w, h, turn, scale)
+                card.w = t.w.to_f64() / scale / w.to_f64()
+                card.h = t.h.to_f64() / scale / h.to_f64()
+                let _ = r.with_window(ui.app.MAIN) { mut q => let _ = q.upload_external(slot, t.px, t.w, t.h, ui.PixelOrder.Rgba8) }
+            }
+            let have = false
+            for q in 0..a.shelf.len() { if a.shelf[q].id == id { a.shelf[q] = card; have = true } }
+            if !have { a.shelf.push(card) }
+            films[k].up = .Some(n)
+            films[k].turn = turn
+            films[k].scale = scale
+        }
+    }
 }
 
 /// What the sound's picture was last painted from.
@@ -108,6 +181,11 @@ struct Stage {
     wave: Vec<u8> = []
     wave_of: Drawn = Drawn {}
     wave_at: u64 = 0
+    line: Vec<u8> = []
+    line_at: u64 = 0
+    /// The frames built when the speed was last measured, and when.
+    paced_built: u64 = 0
+    paced_at: u64 = 0
 }
 
 /// Everything between two refreshes: time passes, workers are told what is wanted, and a new picture goes up. True while something is moving.
@@ -141,10 +219,16 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         if a.frames.len() == 0 && q.spots.len() > 0 {
             a.frames = q.frames.clone()
             a.tall = q.tall
+            a.wide = q.info.width.to_f64()
+            a.high = q.info.height.to_f64()
             if s.keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release() }
         }
         if q.spots.len() > 0 {
             a.built = q.built.to_f64() / q.spots.len().to_f64()
+            if s.paced_at == 0 || now - s.paced_at > 500_000_000 {
+                if s.paced_at > 0 { a.pace = std.num.max(q.built.to_i64() - s.paced_built.to_i64(), 0).to_f64() * 1_000_000_000.0 / (now - s.paced_at).to_f64() }
+                s.paced_built = q.built; s.paced_at = now
+            }
             q.want = a.player.want()
             q.back = a.player.back
             q.shown = a.player.shown
@@ -197,6 +281,13 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(SOUND, s.wave, wide, high, ui.PixelOrder.Bgra8) }
     }
 
+    // The cache line follows the pictures in memory too, so it is painted 30 times a second.
+    if a.frames.len() > 0 && wide > 0 && now - s.line_at > 33_000_000 {
+        s.line_at = now
+        reel.with { mut q => paint_cache(a, q, wide, mut s.line) }
+        let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(CACHED, s.line, wide, 1, ui.PixelOrder.Bgra8) }
+    }
+
     if check.on && dt > 0 && check.at > 0 && check.at != now {
         check.tally.turns += 1
         check.tally.sum += dt
@@ -210,5 +301,5 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             if heard is .At { us } { check.tally.heard += 1; let d = std.f64.abs(us - a.player.at); if check.tally.turns > 60 && d > check.tally.off_worst { check.tally.off_worst = d } }
         }
     }
-    !a.player.settled() || check.on || a.grab is .Some(_) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
+    !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
 }

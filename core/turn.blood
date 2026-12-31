@@ -1,0 +1,70 @@
+/// Turning a picture.
+namespace core
+
+/// A turned picture and its size: RGBA, clear where the picture doesn't reach.
+pub struct Turned { pub px: Vec<u8>, pub w: u64, pub h: u64 }
+
+/// The `w` x `h` RGBA picture `px`, turned clockwise by `turn` radians and made `scale` times its size, about its middle.
+pub fn turned(px: [u8], w: u64, h: u64, turn: f64, scale: f64) -> Turned {
+    let c = std.f64.cos(turn)
+    let s = std.f64.sin(turn)
+    let fw = w.to_f64() * scale
+    let fh = h.to_f64() * scale
+    let ow = std.num.clamp(std.f64.ceil(std.f64.abs(fw * c) + std.f64.abs(fh * s) - 0.0001), 1.0, 4096.0).to_u64()
+    let oh = std.num.clamp(std.f64.ceil(std.f64.abs(fw * s) + std.f64.abs(fh * c) - 0.0001), 1.0, 4096.0).to_u64()
+    let out: Vec<u8> = Vec.filled<u8>(ow * oh * 4, 0u8)
+    let k = 1.0 / std.num.max(scale, 0.000001)
+    for y in 0..oh {
+        for x in 0..ow {
+            let dx = (x.to_f64() + 0.5 - ow.to_f64() / 2.0) * k
+            let dy = (y.to_f64() + 0.5 - oh.to_f64() / 2.0) * k
+            let sx = dx * c + dy * s + w.to_f64() / 2.0 - 0.5
+            let sy = dy * c - dx * s + h.to_f64() / 2.0 - 0.5
+            if sx <= -1.0 || sy <= -1.0 || sx >= w.to_f64() || sy >= h.to_f64() { continue }
+            let x0 = std.f64.floor(sx)
+            let y0 = std.f64.floor(sy)
+            let u = (sx - x0).to_f32()
+            let v = (sy - y0).to_f32()
+            // Colours are weighed by how solid they are, so clear pixels don't darken the edges.
+            let r: f32 = 0.0
+            let g: f32 = 0.0
+            let b: f32 = 0.0
+            let a: f32 = 0.0
+            for j in 0..4u64 {
+                let qx = x0.to_i64() + (j % 2).to_i64()
+                let qy = y0.to_i64() + (j / 2).to_i64()
+                if qx < 0 || qy < 0 || qx >= w.to_i64() || qy >= h.to_i64() { continue }
+                let p = (qy.to_u64() * w + qx.to_u64()) * 4
+                let part = (if j % 2 == 0 { 1.0 - u } else { u }) * (if j / 2 == 0 { 1.0 - v } else { v }) * px[p + 3].to_f32()
+                a += part
+                r += part * px[p].to_f32()
+                g += part * px[p + 1].to_f32()
+                b += part * px[p + 2].to_f32()
+            }
+            if a < 0.5 { continue }
+            let p = (y * ow + x) * 4
+            out[p] = byte(r / a)
+            out[p + 1] = byte(g / a)
+            out[p + 2] = byte(b / a)
+            out[p + 3] = byte(a)
+        }
+    }
+    Turned { px: move out, w: ow, h: oh }
+}
+
+priv fn byte(v: f32) -> u8 { std.num.clamp(v + 0.5, 0.0, 255.0).to_u32().to_u8() }
+
+test "a picture turned a quarter clockwise" {
+    // Red on the left, green on the right.
+    let px: Vec<u8> = [255u8, 0u8, 0u8, 255u8, 0u8, 255u8, 0u8, 255u8]
+    let t = turned(px, 2, 1, 1.5707963267948966, 1.0)
+    // Rounding may leave one clear row or column more.
+    let red: Option<u64> = .None
+    let green: Option<u64> = .None
+    for i in 0..t.w * t.h { if t.px[i * 4 + 3] > 200u8 { if t.px[i * 4] > 200u8 { red = .Some(i / t.w) } else if t.px[i * 4 + 1] > 200u8 { green = .Some(i / t.w) } } }
+    let assert .Some(r) = red
+    let assert .Some(g) = green
+    assert g == r + 1
+    let same = turned(px, 2, 1, 0.0, 1.0)
+    assert same.px == px && same.w == 2
+}

@@ -1,0 +1,63 @@
+/// The bars under the ruler: where each one is, and what the mouse is on.
+namespace core
+
+@derive(Copy, Eq, Show) pub enum Grip { Left, Body, Right }
+
+/// Where a lifted bar would land.
+@derive(Copy, Eq, Show) pub enum Landing { Onto { id: u64 }, Between { row: u64 }, Nowhere }
+
+/// Bars from `top` down, `each` tall, moved up by `from`.
+@derive(Copy, Eq, Show) pub struct Rows { pub top: f64 = 0.0, pub each: f64 = 26.0, pub from: f64 = 0.0 }
+
+pub fn Rows.y(r: Rows, i: u64) -> f64 { r.top + i.to_f64() * r.each - r.from }
+
+pub fn Rows.at(r: Rows, y: f64, count: u64) -> Option<u64> {
+    if y < r.top { return .None }
+    let i = std.f64.floor((y - r.top + r.from) / r.each)
+    if i < 0.0 || i >= count.to_f64() { .None } else { .Some(i.to_u64()) }
+}
+
+/// The bar under the mouse, and which part of it. An end is 6 pixels wide, inside a bar with room for it.
+pub fn Rows.hit(r: Rows, p: Project, l: Lens, x: f64, y: f64) -> Option<(u64, Grip)> {
+    let .Some(i) = r.at(y, p.objects.len()) else { return .None }
+    let a = l.x(p.objects[i].first.to_f64())
+    let b = std.num.max(l.x(p.objects[i].last.to_f64() + 1.0), a + 6.0)
+    if x < a - 4.0 || x > b + 4.0 { return .None }
+    let edge = std.num.min(6.0, (b - a) / 4.0)
+    .Some((p.objects[i].id, if x < a + edge { Grip.Left } else if x > b - edge { Grip.Right } else { Grip.Body }))
+}
+
+/// Dropping in the middle of a bar means onto it; near its edges, between two.
+pub fn Rows.landing(r: Rows, p: Project, id: u64, y: f64) -> Landing {
+    let n = p.objects.len()
+    let v = (y - r.top + r.from) / r.each
+    if v < -0.5 { return .Nowhere }
+    let i = std.f64.floor(v)
+    let part = v - i
+    let .Some(me) = p.index(id) else { return .Nowhere }
+    if i >= 0.0 && i < n.to_f64() && part > 0.25 && part < 0.75 {
+        let on = p.objects[i.to_u64()].id
+        return if on == id { .Nowhere } else { .Onto { id: on } }
+    }
+    // The gap's number, then the row once this bar is taken out.
+    let gap = std.num.clamp(if part >= 0.75 { i + 1.0 } else { i }, 0.0, n.to_f64()).to_u64()
+    let row = if gap > me { gap - 1 } else { gap }
+    if row == me { .Nowhere } else { .Between { row } }
+}
+
+/// `frame`, pulled to the nearest of `marks` within `reach` frames.
+pub fn snap(frame: f64, marks: [f64], reach: f64) -> f64 {
+    let best = frame
+    let near = reach
+    for m in marks { let d = std.f64.abs(m - frame); if d <= near { near = d; best = m } }
+    best
+}
+
+/// What bars pull to: the playhead, the ends of every other bar, and the in and out points.
+pub fn Project.marks(p: Project, but: u64, head: u64) -> Vec<f64> {
+    let m: Vec<f64> = [head.to_f64()]
+    for o in p.objects { if o.id != but { m.push(o.first.to_f64()); m.push(o.last.to_f64() + 1.0) } }
+    if p.in_ is .Some(a) { m.push(a.to_f64()) }
+    if p.out is .Some(b) { m.push(b.to_f64() + 1.0) }
+    m
+}

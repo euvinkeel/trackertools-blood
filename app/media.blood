@@ -1,0 +1,40 @@
+/// The images objects show.
+namespace app
+
+/// One object's image, decoded: one picture, or a GIF's many with the time each one ends, in microseconds.
+pub struct Film { pub id: u64, pub file: str, pub slot: u32, pub frames: Vec<image.Image> = [], pub ends: Vec<i64> = [], pub up: Option<u64> = .None, pub turn: f64 = 0.0, pub scale: f64 = 1.0 }
+
+/// The picture for `us` microseconds after the object starts. GIFs go round.
+pub fn Film.now(f: Film, us: i64) -> u64 {
+    if f.ends.len() < 2 { return 0 }
+    let whole = std.num.max(f.ends[f.ends.len() - 1], 1)
+    let t = (if us < 0 { 0i64 } else { us }) % whole
+    for i in 0..f.ends.len() { if t < f.ends[i] { return i } }
+    f.ends.len() - 1
+}
+
+pub fn read_film(id: u64, slot: u32, file: str) -> Option<Film> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return .None }
+    let f = Film { id, slot, file: file.clone() }
+    let gif = bytes.len() > 6 && bytes[0] == 71u8 && bytes[1] == 73u8 && bytes[2] == 70u8
+    let ok = try {
+        if gif {
+            let r = image.gif_open(bytes, image.Caps.default())?
+            let t: i64 = 0
+            let held: u64 = 0
+            while image.gif_next(bytes, mut r)? is .Some(k) {
+                t += gif_us(k)
+                f.frames.push(r.frame().to_owned())
+                f.ends.push(t)
+                held += r.frame().pixels.len()
+                // A GIF that would fill the memory stops here and goes round sooner.
+                if held > 400_000_000 { break }
+            }
+        } else { f.frames.push(image.decode(bytes, image.Caps.default())?) }
+        !f.frames.is_empty()
+    } catch { _ => false }
+    if ok { .Some(move f) } else { .None }
+}
+
+/// How long a GIF frame lasts. Like browsers, anything up to a hundredth of a second is a tenth.
+priv fn gif_us(k: image.GifFrame) -> i64 { let ms = k.delay_ms.to_i64(); (if ms <= 10 { 100i64 } else { ms }) * 1000 }

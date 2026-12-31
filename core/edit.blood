@@ -133,6 +133,16 @@ pub fn History.redo_held(mut h: History, c: Command, count: u64) {
     h.now = was.after(c, count) ?? was.clone()
 }
 
+/// The project as it was before the drag, or now if there is none.
+pub fn History.before(h: History) -> Project { if h.held { h.past[h.past.len() - 1].clone() } else { h.now.clone() } }
+
+/// Gives the drag up: everything is as it was before it.
+pub fn History.cancel(mut h: History) {
+    if !h.held { return }
+    h.now = h.before()
+    let _ = h.let_go()
+}
+
 /// Ends the drag. True if it changed anything.
 pub fn History.let_go(mut h: History) -> bool {
     if !h.held { return false }

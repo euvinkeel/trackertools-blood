@@ -1,0 +1,51 @@
+/// Pictures of the sound and of the cache, painted pixel by pixel.
+namespace app
+
+/// The sound sample at a point between frames, at 48 kHz.
+priv fn App.sample(a: App, f: f64) -> i64 { (a.frames.time(f.to_u64()) + ((f - std.f64.floor(f)) * a.frames.step()).to_i64()) * 6 / 125 }
+
+/// Paints the sound, `w` x `h` pixels, blue-green-red-alpha.
+pub fn paint_wave(a: App, r: video.Reel, w: u64, h: u64, mut px: Vec<u8>) {
+    let n = w * h * 4
+    if px.len() != n { px = Vec.filled<u8>(n, 255u8) }
+    let count = a.frames.len()
+    let mid = h / 2
+    let each = a.vw / w.to_f64()
+    let zero = r.info.start
+    for x in 0..w {
+        let f0 = a.lens.frame(x.to_f64() * each)
+        let f1 = a.lens.frame((x + 1).to_f64() * each)
+        let inside = f0 >= 0.0 && f0 < count.to_f64()
+        let loud: u64 = if inside { r.peaks.loudest(a.sample(f0) - zero * 6 / 125, a.sample(f1) - zero * 6 / 125).to_u64() } else { 0 }
+        let up = loud * mid / 255
+        for y in 0..h {
+            let p = (y * w + x) * 4
+            let (b, g, d) = if core.gap(y, mid) <= up && loud > 0 { (150u8, 146u8, 96u8) }
+                else if y == mid && inside { (70u8, 66u8, 60u8) }
+                else { (24u8, 22u8, 22u8) }
+            px[p] = b
+            px[p + 1] = g
+            px[p + 2] = d
+        }
+    }
+}
+
+/// Paints the cache as one row of `w` pixels: bright where a frame is ready, white where it is already in memory, dark where it is still to come.
+pub fn paint_cache(a: App, r: video.Reel, w: u64, mut px: Vec<u8>) {
+    if px.len() != w * 4 { px = Vec.filled<u8>(w * 4, 255u8) }
+    let count = a.frames.len()
+    let each = a.vw / w.to_f64()
+    for x in 0..w {
+        let from = a.lens.frame(x.to_f64() * each)
+        let to = std.num.max(a.lens.frame((x + 1).to_f64() * each), from + 0.001)
+        let (b, g, d) = if from < 0.0 || from >= count.to_f64() { (18u8, 18u8, 18u8) } else {
+            let ready = r.is_built(from.to_u64())
+            let held = false
+            for h in r.held { if h is .Ready { frame } && frame.to_f64() + 1.0 > from && (frame.to_f64()) < to { held = true } }
+            if held { (255u8, 246u8, 214u8) } else if ready { (255u8, 176u8, 40u8) } else { (52u8, 46u8, 46u8) }
+        }
+        px[x * 4] = b
+        px[x * 4 + 1] = g
+        px[x * 4 + 2] = d
+    }
+}

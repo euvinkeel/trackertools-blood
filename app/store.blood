@@ -1,0 +1,42 @@
+/// Where the owner's work is kept: a folder for each video, with the project in it as plain text.
+namespace app
+
+pub struct Store { pub dir: str = "", pub was: core.Project = core.Project {}, pub since: u64 = 0, pub broken: bool = false }
+
+/// Finds the project of a video, by the video's name and size, so moving the video doesn't lose it. Also what went wrong, if something did.
+pub fn Store.open(root: str, path: str, now: u64) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {
+    let name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
+    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    let fresh = core.Project { video: path.clone() }
+    let s = Store { dir: "$root/projects/${core.fingerprint("$name|$size")}", was: fresh.clone() }
+    let file = "${s.dir}/project.json"
+    if !(std.sys.Fs.exists(file) ?? false) { return (move s, move fresh, .None) }
+    let text = try { std.sys.Fs.read_text(file)? } catch { _ => "" }
+    if core.Project.read(text) is .Some(p) {
+        // The last visit's project stays beside it, in case this visit goes wrong.
+        try { std.sys.Fs.write_atomic("${s.dir}/project.before.json", text)? } catch { std.sys.IoError { .. } => {} }
+        let q = p.clone()
+        q.video = path.clone()
+        s.was = q.clone()
+        return (move s, move q, .None)
+    }
+    // Never write over something that can't be read: it may be from a newer version.
+    let kept = "${s.dir}/project.unread-$now.json"
+    let moved = try { std.sys.Fs.write_atomic(kept, std.sys.Fs.read(file)?)?; true } catch { std.sys.IoError { .. } => false }
+    if !moved { s.broken = true; return (move s, move fresh, .Some("This video's project can't be read or copied, so nothing will be saved.")) }
+    (move s, move fresh, .Some("This video's project couldn't be read. It was kept as project.unread-$now.json, and a new one started."))
+}
+
+/// Saves the project half a second after its last change, or at once when `now_` is set. False if it couldn't.
+pub fn Store.keep(mut s: Store, p: core.Project, now: u64, at_once: bool) -> bool needs { std.sys.Fs } {
+    if s.broken || s.dir.is_empty() || p == s.was { s.since = 0; return true }
+    if s.since == 0 { s.since = now }
+    if !at_once && now - s.since < 500_000_000 { return true }
+    s.since = 0
+    try {
+        std.sys.Fs.make_dir_all(s.dir)?
+        std.sys.Fs.write_atomic("${s.dir}/project.json", p.text())?
+        s.was = p.clone()
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
