@@ -53,7 +53,7 @@ fn App.track_on(mut a: App, move what: Tracked) {
                     if a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].locked { return }
                     // Its bar is held from here, but stays on its frames: names only go up and down.
                     a.h_.hold()
-                    a.grab = .Bar { id, grip: .Body, at: a.lens.frame(0.0), y, up: false }
+                    a.grab = .Bar { id, grip: .Body, at: -1.0, y, up: false }
                 }
             }
         }
@@ -211,13 +211,16 @@ priv fn landing(a: App, mut v: ui.View<Msg>, wide: f64) {
     }
 }
 
+/// Frames between two times on the ruler. There are never more than 40 of them.
+fn App.marks_apart(a: App) -> f64 { a.lens.marks(1_000_000.0 / a.frames.step(), std.num.max(84.0, a.lanes() / 39.0)) }
+
 priv fn timeline(a: App, mut v: ui.View<Msg>) {
     let vw = a.lanes().to_f32()
     let tall = a.time_tall()
     let back = v.style(ui.Style { bg: .Some(grey(14u8)), clip_children: true })
     let label = v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(10.5, 0u8) })
     let n = a.frames.len()
-    let every = a.lens.marks(1_000_000.0 / a.frames.step(), 84.0)
+    let every = a.marks_apart()
     let first = std.f64.floor(a.lens.from / every)
     let ruler = CACHE + RULER
     let full = ui.Size { w: vw, h: tall.to_f32() }

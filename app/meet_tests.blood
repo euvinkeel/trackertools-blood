@@ -1,0 +1,222 @@
+/// Where the parts of the window meet: what one of them holds or shows while another changes something.
+namespace app
+
+test "a click on a bar or a name that slips a little leaves the bar on its frames" {
+    let a = tracks(1)
+    a.frames = core.Frames { at: [i.to_i64() * 20_000 for i in 0..5000u64] }
+    a.fit()
+    let _ = a.do(.Trim { id: 1, first: 20, last: 4000 })
+    // The playhead is near enough to pull the bar.
+    a.on(.Step { by: 40 })
+    for grip in [a.lens.x(900.0), a.lens.x(20.0) + 2.0, a.lens.x(4001.0) - 2.0] {
+        a.on(.Hold { x: grip, y: mid(a, 1), button: .Left })
+        a.on(.Drag { x: grip + 1.0, y: mid(a, 1) + 1.0 })
+        a.on(.Drop)
+        assert a.h_.now.objects[0].first == 20 && a.h_.now.objects[0].last == 4000
+    }
+    // By its name it only goes up and down, also when the timeline moves on underneath.
+    press_name(mut a, -100.0, mid(a, 1))
+    a.on(.Drag { x: 0.0, y: mid(a, 1) + 1.0 })
+    a.on(.Zoom { x: 900.0, by: 0.5 })
+    a.on(.Drag { x: 0.0, y: mid(a, 1) + 2.0 })
+    a.on(.Drop)
+    assert a.h_.now.objects[0].first == 20 && a.h_.now.objects[0].last == 4000
+}
+
+test "two quick presses on the scroll bar don't go inside a bar under it" {
+    let a = tracks(40)
+    a.on(.Dive { x: a.lanes() - 3.0, y: HEAD + 5.0 })
+    assert a.within is .None && a.grab is .Roll { .. }
+}
+
+test "going out passes over what there is no way into, and nobody stays inside something deleted" {
+    let a = tracks(1)
+    let _ = a.add(core.Object { id: 0, name: "Paint", first: 0, last: 99, kind: .Paint { strokes: [], dots: 25 } })
+    let _ = a.add(core.Object { id: 0, name: "Sketch", first: 0, last: 99, guide: .Some(2), kind: .Sketch { strokes: [], feel: core.Feel {} } })
+    a.paths.put(core.Path.of(3, 0, Vec.filled<Option<core.Seen>>(99, .Some(there(0, true)))))
+    a.on(.PutIn { id: 2, on: .Some(1) })
+    a.on(.Within { id: .Some(3) })
+    assert a.within == .Some(3)
+    // The paint was never found. The point it is in was.
+    a.on(.Up)
+    assert a.within == .Some(1) && a.on == .Some(3) && a.trouble is .None
+    a.on(.PutIn { id: 2, on: .None })
+    a.on(.Within { id: .Some(3) })
+    a.on = .Some(3)
+    a.on(.Delete)
+    assert a.within is .None && a.h_.now.index(3) is .None
+}
+
+test "keys that would take a slider away while it is held wait until it is let go" {
+    let s = drawn()
+    let was = delay(s)
+    for key in [ui.KeyIn.Enter, .Delete, .Char { ch: 115 }, .Char { ch: 101 }] {
+        s.a.on(.Grip { what: .Delay, to: 0.6, slip: 0.0 })
+        press(mut s, key, ui.Mods {})
+        press(mut s, .Char { ch: 122 }, ui.Mods { cmd: true })
+        assert s.a.on == .Some(1) && s.a.tool is .Select && s.a.within is .None && s.a.settings.drive
+        s.a.on(.Slide { what: .Delay, to: 0.7 })
+        s.a.on(.Dialled)
+        assert delay(s) == 0.7
+        s.a.on(.Undo)
+        assert delay(s) == was
+    }
+}
+
+test "going inside while something is followed by hand waits too, or the hand would mean something else" {
+    let a = tracks(1)
+    a.on = .Some(1)
+    a.tool = .Sketch
+    down(mut a, 300.0, 200.0)
+    a.on(.Into)
+    a.on(.Undo)
+    assert a.within is .None && a.h_.now.objects.len() == 1 && a.grab is .Follow
+}
+
+test "Escape puts everything a slider changed back, also what it pushed along" {
+    let a = opened()
+    a.settings.mute = true
+    let was = a.settings
+    for d in [Dial.Fastest, .Slowest, .Volume, .Keen] {
+        a.on(.Grip { what: d, to: 0.0, slip: 0.0 })
+        a.on(.Slide { what: d, to: 0.02 })
+        a.on(.Slide { what: d, to: if d is .Fastest { 0.0 } else { 1.0 } })
+        assert a.settings != was
+        a.on(.Escape)
+        assert a.settings == was && a.turning is .None
+    }
+}
+
+test "what is tracked with a sketch as its guide waits until the sketch's slider is let go" {
+    let s = drawn()
+    s.a.plan()
+    s.a.paint.news = false
+    s.a.on(.Grip { what: .Delay, to: 0.5, slip: 0.0 })
+    s.a.on(.Slide { what: .Delay, to: 0.6 })
+    assert !s.a.paint.news
+    s.a.on(.Dialled)
+    assert s.a.paint.news
+}
+
+test "what someone else changes while a slider is held isn't lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path().replace("\\", "/")
+        let s = drawn()
+        s.a.owed = []
+        let (mine, _, _) = store.Store.open(root, "C:/v/clip.mp4", 1, "")
+        s.a.save(mut mine, true)
+        let (other, p, _) = store.Store.open(root, "C:/v/clip.mp4", 2, "x")
+        let q = p.clone()
+        q.objects[0].name = "Theirs"
+        s.a.on(.Grip { what: .Delay, to: 0.5, slip: 0.0 })
+        assert other.write(q)
+        // It looks again half a second after a change.
+        s.a.save(mut mine, false)
+        video.nap(600)
+        s.a.save(mut mine, false)
+        s.a.on(.Dialled)
+        s.a.save(mut mine, true)
+        assert s.a.h_.now.objects[0].name == "Theirs" && delay(s) == 0.5
+    }
+}
+
+test "a speed chosen with L comes back after letting go, and playing backwards stays that way" {
+    let a = jumpy()
+    a.player.scrub(a.frames, 100)
+    a.player.release()
+    a.player.shown = .Some(100)
+    a.on(.Press { x: 480.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods { shift: true } })
+    a.on(.Shuttle { back: false })
+    a.on(.Shuttle { back: false })
+    assert a.player.motion == .Play { rate: 2.0 }
+    for i in 0..100u64 { a.player.shown = .Some(a.player.aim); a.follow_on(1_000_000_000 + i * 6_000_000); a.follow_pace(0.006); a.player.tick(a.frames, 6_000.0, .Nothing) }
+    assert a.paced() is .Some(_)
+    a.on(.Let)
+    assert a.player.motion == .Play { rate: 2.0 }
+    // Again, turned round on the way.
+    a.player.scrub(a.frames, 100)
+    a.player.release()
+    a.player.shown = .Some(100)
+    a.on(.Press { x: 480.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods { shift: true } })
+    a.on(.Toggle)
+    for i in 0..50u64 { a.player.shown = .Some(a.player.aim); a.follow_on(9_000_000_000 + i * 6_000_000); a.follow_pace(0.006); a.player.tick(a.frames, 6_000.0, .Nothing) }
+    a.on(.Shuttle { back: true })
+    a.follow_pace(0.006)
+    a.on(.Let)
+    assert a.player.motion == .Play { rate: -1.0 }
+}
+
+test "what is locked can't be deleted, dragged in the list or changed with its sliders" {
+    let s = drawn()
+    s.a.on(.Lock { id: 1 })
+    let was = s.a.h_.now.clone()
+    let feel = s.a.settings.feel
+    s.a.on(.Delete)
+    s.a.on(.Grip { what: .Delay, to: 0.6, slip: 0.0 })
+    s.a.on(.Slide { what: .Delay, to: 0.7 })
+    s.a.on(.Dialled)
+    s.a.on(.Undial { what: .Pad })
+    assert s.a.h_.now == was && s.a.settings.feel == feel && !s.a.note.is_empty()
+    s.a.on(.List { what: .Down { x: 80.0, y: row_of(s.a, 1), clicks: 1u32 } })
+    assert s.a.on == .Some(1) && s.a.grab is .Nothing
+    // The volume isn't its business.
+    s.a.on(.Grip { what: .Volume, to: 0.2, slip: 0.0 })
+    s.a.on(.Dialled)
+    assert s.a.settings.loud == 0.2
+    s.a.on(.Lock { id: 1 })
+    s.a.on(.Delete)
+    assert s.a.h_.now.objects.is_empty()
+}
+
+test "two names given one after the other are two steps of undo" {
+    let a = tracks(1)
+    a.on = .Some(1)
+    for name in ["Car", "Bus"] {
+        a.on(.List { what: .Rename })
+        if a.list.typing is .Some(t) { let f = t.field.clone(); f.set(name); a.list.typing = .Some(Typing { id: 1, field: move f }) }
+        a.on(.List { what: .Named })
+    }
+    assert a.h_.now.objects[0].name == "Bus"
+    a.on(.Undo)
+    assert a.h_.now.objects[0].name == "Car"
+}
+
+test "nothing of the last video stays when another is opened" {
+    let a = tracks(3)
+    a.on(.PutIn { id: 2, on: .Some(1) })
+    a.on(.Fold { id: 1 })
+    a.on = .Some(3)
+    a.on(.List { what: .Rename })
+    a.rolled = 50.0
+    a.speed = 2.0
+    let next = tracks(3).project()
+    a.start(move next)
+    assert a.folded.is_empty() && a.list.typing is .None && a.on is .None && a.rolled == 0.0 && a.speed == 2.0
+    assert !a.h_.undo() && a.rows().all.len() == 3
+}
+
+test "on a very wide screen the ruler has marks up to its end" {
+    let s = Bare { a: tracks(0) }
+    let at: Vec<i64> = []
+    for i in 0..100_000i64 { at.push(i * 20_000) }
+    s.a.frames = core.Frames { at: move at }
+    for wide in [3840.0f64, 5120.0] {
+        s.a.vw = wide
+        s.a.near = false
+        s.a.fit()
+        for _ in 0..12u64 { s.a.on(.Zoom { x: 0.0, by: 0.8 }); assert s.a.lanes() / (s.a.marks_apart() / s.a.lens.each) <= 39.0 }
+    }
+}
+
+test "trouble with the video that was read doesn't come back" {
+    let a = opened()
+    let q = video.Reel { path: "a", dir: "b" }
+    q.fail("Less than 10 GB free, so the proxy stops here.")
+    a.warned(q)
+    assert a.trouble is .Some(_)
+    a.on(.Hush)
+    a.warned(q)
+    assert a.trouble is .None
+}

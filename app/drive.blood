@@ -7,7 +7,7 @@ pub fn App.paced(a: App) -> Option<f64> { if a.live.paced && a.player.motion is 
 /// Where a speed is on a dial from the slowest to the fastest, 0 to 1.
 priv fn App.on_dial(a: App, rate: f64) -> f64 {
     let r = a.settings.pacing
-    let top = r.fastest * a.speed
+    let top = r.fastest * a.live.own
     let low = std.num.min(r.slowest, top)
     if top <= low { 1.0 } else { std.num.clamp(std.f64.ln(rate / low) / std.f64.ln(top / low), 0.0, 1.0) }
 }

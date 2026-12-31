@@ -52,12 +52,13 @@ test "a double click puts a slider's default back, and Escape gives a drag up" {
     assert delay(s) == was && s.a.turning is .None
     s.a.on(.Undo)
     assert delay(s) == 0.8
+    let kept = s.a.settings
     s.a.on(.Grip { what: .Delay, to: 0.1, slip: 0.0 })
     s.a.on(.Slide { what: .Delay, to: 0.4 })
     assert delay(s) == 0.4
     s.a.on(.Escape)
     s.a.on(.Slide { what: .Delay, to: 0.6 })
-    assert delay(s) == 0.8 && s.a.settings.feel.lag == 0.8 && s.a.on is .Some(_)
+    assert delay(s) == 0.8 && s.a.settings == kept && s.a.on is .Some(_)
 }
 
 test "taking hold of a paint's dots without moving them changes nothing" {

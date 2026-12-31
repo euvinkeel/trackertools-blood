@@ -65,7 +65,8 @@ fn show_films(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, films: std.syn
         for f in q.all { if !f.want.is_empty() && f.long > 0 { moving += 1 } }
         for i in 0..q.all.len() {
             if q.all[i].ready is .Opening { continue }
-            if q.all[i].new {
+            // Added in the middle of a drag, it would be gone again with the next move.
+            if q.all[i].new && a.idle() {
                 q.all[i].new = false
                 if q.all[i].ready is .Yes { made.push((q.all[i].file.clone(), q.all[i].w, q.all[i].h, q.all[i].long)) }
             }

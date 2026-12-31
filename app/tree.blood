@@ -143,7 +143,7 @@ pub fn App.list_on(mut a: App, move what: Listed) {
         .Slow { id, click } => if click == a.list.clicks && a.on == .Some(id) && a.grab is .Nothing && a.list.mouse is .Some(m) && a.list_hit(m.0, m.1) == .Some((id, Part.Name)) { a.name_start() }
         .Rename => a.name_start()
         .Typed { change } => if move std.mem.take(mut a.list.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.list.typing = .Some(move q) }
-        .Named => if move std.mem.take(mut a.list.typing) is .Some(t) { let name = t.field.value.trim().clone(); if !name.is_empty() { let _ = a.do(.Rename { id: t.id, name }) } }
+        .Named => if move std.mem.take(mut a.list.typing) is .Some(t) { let name = t.field.value.trim().clone(); if !name.is_empty() { a.h_.hold(); let _ = a.do(.Rename { id: t.id, name }); let _ = a.h_.let_go() } }
         .Unnamed => { a.list.typing = .None }
     }
 }
@@ -172,6 +172,7 @@ fn App.list_down(mut a: App, x: f64, y: f64, clicks: u32) {
             a.list.slow = before == .Some(id) && a.on == .Some(id) && x < a.list_in(a.h_.now.above(id).len()) + 34.0 + long
             a.on = .Some(id)
             a.list.clicked = .Some(id)
+            if a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].locked { return }
             a.grab = .Row { id, x, y, up: false }
         }
     }

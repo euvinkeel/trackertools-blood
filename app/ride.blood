@@ -24,8 +24,11 @@ pub fn App.enter(mut a: App, id: Option<u64>) {
 /// One level up. What was left is selected, so Enter goes back in.
 pub fn App.leave(mut a: App) {
     let .Some(id) = a.within else { return }
-    let .Some(i) = a.h_.now.index(id) else { a.enter(.None); return }
-    a.enter(a.h_.now.objects[i].up())
+    if a.h_.now.index(id) is .None { a.enter(.None); return }
+    // Past what hasn't been found: there is no way into that.
+    let to: Option<u64> = .None
+    for up in a.h_.now.above(id) { if to is .None && a.h_.now.ride(a.paths, up, a.seen(), a.frames.rate()) is .Some(_) { to = .Some(up) } }
+    a.enter(to)
     a.on = .Some(id)
 }
 
@@ -88,12 +91,11 @@ pub fn App.keep_ride(a: App, mut t: core.Take) {
 /// Deletes the selected object. What was inside it goes up one level and stays where it is on this frame.
 pub fn App.delete(mut a: App) {
     let .Some(id) = a.on else { return }
-    let .Some(i) = a.h_.now.index(id) else { return }
-    let up = a.h_.now.objects[i].up()
+    if a.h_.now.index(id) is .None { return }
     // Not in the middle of a drag: the drag would bring it back.
     if !(a.grab is .Nothing) { return }
     let all = a.h_.now.removal(a.paths, id, a.seen())
-    if a.within == .Some(id) { a.enter(up) }
+    if a.within == .Some(id) { a.leave() }
     a.h_.hold()
     for c in all { let _ = a.do(c) }
     let _ = a.h_.let_go()

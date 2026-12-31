@@ -1,9 +1,9 @@
 /// The window's side of the project's file: saving, and taking over what someone else, such as an AI agent, changed in it.
 namespace app
 
-/// Saves the project when it's due, and takes in changes made outside. Never in the middle of a drag.
+/// Saves the project when it's due, and takes in changes made outside. Never while something is held.
 fn App.save(mut a: App, mut s: store.Store, at_once: bool) needs { std.sys.Fs, std.sys.Clock } {
-    if !at_once && !(a.grab is .Nothing) { return }
+    if !at_once && !a.idle() { return }
     let now = std.sys.Clock.now()
     // A sketch's takes go first, so the project never names one that isn't there.
     if a.owed.len() > 0 {

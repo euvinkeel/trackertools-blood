@@ -122,9 +122,9 @@ pub fn App.brush_knob(mut a: App, brush: bool, up: bool) {
     a.asks.push(.Settings)
 }
 
-/// Works out what has to be followed, whenever the project has changed and nothing is being dragged. Guides take longer, so they are left to `track.plot`.
+/// Works out what has to be followed, whenever the project has changed and nothing is held. Guides take longer, so they are left to `track.plot`.
 pub fn App.plan(mut a: App) {
-    if !(a.grab is .Nothing) || a.paint.of == a.h_.now { return }
+    if !a.idle() || a.paint.of == a.h_.now { return }
     a.paint.of = a.h_.now.clone()
     let bare = a.h_.now.clone()
     for i in 0..bare.objects.len() { bare.objects[i].guide = .None }

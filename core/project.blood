@@ -133,5 +133,9 @@ pub fn Project.text(p: Project) -> str { let t = std.json.encode(p); try { std.j
 /// None if the text isn't a project this version can read.
 pub fn Project.read(text: str) -> Option<Project> {
     let p: Project = std.json.decode<Project>(text) catch { std.json.Bad { .. } => return .None }
-    if p.format != 1 { .None } else { .Some(p) }
+    if p.format != 1 { return .None }
+    // Older versions kept things in any order.
+    let q = p.clone()
+    q.objects = p.sorted()
+    .Some(move q)
 }

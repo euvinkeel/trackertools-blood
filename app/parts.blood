@@ -191,6 +191,7 @@ pub fn App.slid(a: App, what: Dial) -> f64 {
 pub fn App.dial(mut a: App, what: Dial, to: f64) {
     let (_, lo, hi, twice) = a.dialled(what)
     let at = if twice { lo * std.f64.pow(hi / lo, to) } else { lo + to * (hi - lo) }
+    if a.turning is .None { a.was = a.settings }
     a.turning = .Some(what)
     let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
     match what {
@@ -217,8 +218,8 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
 
 /// The mouse goes down on a slider, at `to`. On the knob, `slip` keeps the knob where it is under the mouse.
 pub fn App.grip(mut a: App, what: Dial, to: f64, slip: f64) {
+    a.was = a.settings
     if a.painted() is .Some(p) && what is .Dots { a.settings.dots = p.dots }
-    a.from = a.slid(what)
     a.turning = .Some(what)
     a.slip = slip
     if slip == 0.0 { a.dial(what, std.num.clamp(to, 0.0, 1.0)) }
@@ -237,8 +238,8 @@ pub fn App.undial(mut a: App, what: Dial) {
 
 /// Gives the slider in hand up. True if there was one.
 pub fn App.dial_back(mut a: App) -> bool {
-    let .Some(what) = a.turning else { return false }
-    a.dial(what, a.from)
+    if a.turning is .None { return false }
+    a.settings = a.was
     a.h_.cancel()
     a.turning = .None
     a.dial_end()

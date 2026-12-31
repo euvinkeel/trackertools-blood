@@ -26,10 +26,10 @@ namespace core
     Out { at: Option<u64> }
 }
 
-/// The project after `c`, for a video of `count` frames. None if nothing changes or it can't be done.
+/// The project after `c`, for a video of `count` frames, 0 while that isn't known. None if nothing changes or it can't be done.
 pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
     let q = p.clone()
-    let end = std.num.max(count, 1) - 1
+    let end = if count == 0 { std.i64.MAX.to_u64() } else { count - 1 }
     match c {
         .Add { object } => {
             let o = object.clone()
@@ -134,17 +134,16 @@ pub struct History { pub now: Project = Project {}, past: Vec<Project> = [], fut
 pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
     let .Some(next) = h.now.after(c, count) else { return false }
     let same = if c is .Rename { id, .. } { let on = h.naming == .Some(id); h.naming = .Some(id); on } else { h.naming = .None; false }
-    if !h.held && !same {
-        h.past.push(h.now.clone())
-        if h.past.len() > 200 { h.past = h.past.slice(1, h.past.len()) }
-    }
+    if !h.held && !same { h.keep() }
     h.future = []
     h.now = move next
     true
 }
 
+priv fn History.keep(mut h: History) { h.past.push(h.now.clone()); if h.past.len() > 200 { h.past = h.past.slice(1, h.past.len()) } }
+
 /// Starts a drag: every change until `let_go` is one step of undo. Each change starts again from the value before the drag.
-pub fn History.hold(mut h: History) { if !h.held { h.past.push(h.now.clone()); h.held = true; h.naming = .None } }
+pub fn History.hold(mut h: History) { if !h.held { h.keep(); h.held = true; h.naming = .None } }
 
 /// During a drag, does `c` to the project as it was before the drag.
 pub fn History.redo_held(mut h: History, c: Command, count: u64) {
@@ -167,6 +166,7 @@ pub fn History.cancel(mut h: History) {
 pub fn History.let_go(mut h: History) -> bool {
     if !h.held { return false }
     h.held = false
+    h.naming = .None
     if h.past[h.past.len() - 1] == h.now { let _ = h.past.pop() catch { std.NotFound { .. } => Project {} }; return false }
     h.future = []
     true

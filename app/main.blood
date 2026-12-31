@@ -70,17 +70,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         a.unsaved = .None
         // Counted from the time, so another window or an agent never gives a take the same number.
         a.stroke = std.num.max(stroke, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
-        a.made = []
-        a.near = false
-        a.look = core.Look {}
-        a.within = .None
-        a.view = .None
-        a.gone = 1.0
-        a.h_ = core.History { now: move project }
-        a.paths = core.Paths {}
-        a.on = .None
-        a.tool = .Select
-        a.shelf = []
+        a.start(move project)
     }
     board.with { mut b => b.dir = "${shop.dir}/traces" }
     a.w = 0
@@ -88,6 +78,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.tall = 0
     a.built = 0.0
     a.sharp = false
+    a.told = .None
     if !tools.ffmpeg.is_empty() { a.trouble = unread }
     let next: Option<str> = .None
     let places = "$root/proxies"
@@ -185,6 +176,9 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     next
 }
 
+/// Trouble with the video is told once, so it stays away when it has been read.
+fn App.warned(mut a: App, q: video.Reel) { if q.trouble is .Some(_) && a.told != q.trouble { a.trouble = q.trouble.clone(); a.told = q.trouble.clone() } }
+
 /// What the sound's picture was last painted from.
 @derive(Copy, Eq) struct Drawn { lens: core.Lens = core.Lens {}, wide: u64 = 0, samples: u64 = 0, built: u64 = 0 }
 
@@ -232,7 +226,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         zero = q.info.start
         samples = q.peaks.samples
         if samples > 0 { file = "${q.dir}/sound.pcm" }
-        if a.trouble != q.trouble && q.trouble is .Some(_) { a.trouble = q.trouble.clone() }
+        a.warned(q)
         if a.frames.len() == 0 && q.spots.len() > 0 {
             a.frames = q.frames.clone()
             a.made = []

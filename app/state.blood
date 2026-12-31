@@ -56,7 +56,7 @@ pub enum Msg {
     Scrub
     /// The picture is being moved in its window.
     Pan { x: f64, y: f64 }
-    /// A bar, held `at` this frame. `up`: lifted out of its row.
+    /// A bar, held `at` this frame, or by its name if that is below 0. `up`: lifted out of its row.
     Bar { id: u64, grip: core.Grip, at: f64, y: f64, up: bool }
     /// The tracks' scroll bar, held at `y` when they were scrolled down by `from`.
     Roll { y: f64, from: f64 }
@@ -104,6 +104,8 @@ pub struct App {
     pub pace: f64 = 0.0
     pub sharp: bool = false
     pub trouble: Option<str> = .None
+    /// What was last wrong with the video.
+    told: Option<str> = .None
     /// Why the project isn't saved. Shown before anything else.
     pub unsaved: Option<str> = .None
     /// Takes that aren't in their files yet.
@@ -128,8 +130,8 @@ pub struct App {
     pub rolled: f64 = 0.0
     /// The slider in hand.
     pub turning: Option<Dial> = .None
-    /// Where it stood when it was taken, and how far the mouse is from its middle, both of its length.
-    pub from: f64 = 0.0
+    /// The settings when it was taken, and how far the mouse is from its middle, of its length.
+    pub was: Settings = Settings {}
     pub slip: f64 = 0.0
     /// The edge under the mouse, and the one being dragged.
     pub over: Option<Edge> = .None
@@ -177,6 +179,46 @@ pub const ROW: f64 = 34.0
 pub const THIN: f64 = 24.0
 
 pub fn App.project(a: App) -> core.Project { a.h_.now.clone() }
+
+/// Another video's project. Nothing of the last one stays but the settings, the window and the speed.
+pub fn App.start(mut a: App, move p: core.Project) {
+    a.near = false
+    a.look = core.Look {}
+    a.within = .None
+    a.view = .None
+    a.gone = 1.0
+    a.h_ = core.History { now: move p }
+    a.paths = core.Paths {}
+    a.made = []
+    a.shelf = []
+    a.on = .None
+    a.tool = .Select
+    a.grab = .Nothing
+    a.landing = .Nowhere
+    a.turning = .None
+    a.tugged = .None
+    a.rolled = 0.0
+    a.folded = []
+    a.list = Listing {}
+    a.tracks = Tracks {}
+    a.note = ""
+}
+
+/// Is nothing held with the mouse?
+pub fn App.idle(a: App) -> bool { a.grab is .Nothing && a.turning is .None }
+
+/// Would `msg` change the selected object, though it is locked?
+priv fn App.stuck(a: App, msg: Msg) -> bool {
+    let .Some(id) = a.on else { return false }
+    let .Some(i) = a.h_.now.index(id) else { return false }
+    if !a.h_.now.objects[i].locked { return false }
+    let dial: Option<Dial> = match msg {
+        .Delete | .Unpin | .Rub | .Free => return true
+        .Dial { what, .. } => .Some(what), .Grip { what, .. } => .Some(what), .Undial { what } => .Some(what)
+        _ => .None
+    }
+    match dial { .Some(.Delay) | .Some(.Steady) | .Some(.Jiggle) | .Some(.Pad) => a.sketch() is .Some(_), .Some(.Dots) => a.painted() is .Some(_), _ => false }
+}
 
 /// The one place that says which object is on which row. Tracks get thinner as there are more of them, then scroll.
 pub fn App.rows(a: App) -> core.Rows {
@@ -289,6 +331,9 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64, long: i64) {
 pub fn App.on(mut a: App, move msg: Msg) {
     let ready = a.frames.len() > 0
     match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } => {}, _ => a.note = "" }
+    // Until the mouse lets go, nothing takes away what it holds.
+    if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
+    if a.stuck(msg) { a.note = "It is locked."; return }
     match move msg {
         .Open => a.asks.push(.Open)
         .Media => if ready { a.asks.push(.Media) }
@@ -319,7 +364,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Toggle => a.player.toggle(a.frames, a.speed)
         .Speed { up } => {
             a.speed = std.num.clamp(a.speed * (if up { 2.0 } else { 0.5 }), 0.125, 4.0)
-            if a.player.motion is .Play { .. } && !a.live.paced { a.player.play(a.frames, a.speed) }
+            if a.live.paced { a.live.own = a.speed } else if a.player.motion is .Play { .. } { a.player.play(a.frames, a.speed) }
         }
         .Knob { what, up } => a.turn_knob(what, up)
         .Drive => { a.settings.drive = !a.settings.drive; if !a.settings.drive { a.own_pace() }; a.asks.push(.Settings) }
@@ -340,7 +385,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Name { text } => if a.on is .Some(id) { let _ = a.do(.Rename { id, name: text }) }
         .Delete => a.delete()
         .Into => if a.on is .Some(id) { a.enter(.Some(id)) }
-        .Dive { x, y } => { a.drop(); if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) { a.enter(.Some(h.0)) } else if on_film(y) { a.enter(.None) } else { a.hold(x, y, .Left) } }
+        .Dive { x, y } => { a.drop(); if a.roll_bar(x, y) { a.hold(x, y, .Left) } else if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) { a.enter(.Some(h.0)) } else if on_film(y) { a.enter(.None) } else { a.hold(x, y, .Left) } }
         .Up => a.leave()
         .Within { id } => a.enter(id)
         .Named => {}
@@ -472,8 +517,10 @@ priv fn App.drag(mut a: App, x: f64, y: f64) {
         .Scrub => a.player.scrub(a.frames, a.frame_at(x))
         .Bar { id, grip, at, y: y0, up } => {
             let n = a.frames.len()
-            let f = a.lens.frame(x)
-            let reach = 8.0 * a.lens.each
+            // A click is not a move, and by its name a bar only goes up and down.
+            let still = at < 0.0 || std.f64.abs(a.lens.x(at) - x) < 3.0
+            let f = if still { at } else { a.lens.frame(x) }
+            let reach = if still { 0.0 } else { 8.0 * a.lens.each }
             let marks = a.h_.now.marks(id, a.player.head())
             let was = a.h_.before()
             let .Some(i) = was.index(id) else { return }

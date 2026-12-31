@@ -3,8 +3,8 @@ namespace app
 
 /// The take being made.
 pub struct Live { pub on: bool = false, id: Option<u64> = .None, take: core.Take = core.Take {}, began: u64 = 0, sx: f64 = 0.0, sy: f64 = 0.0
-    /// The speed that suits what comes after frame `of`, and whether auto speed sets the speed now.
-    suits: Option<f64> = .None, of: Option<u64> = .None, pub paced: bool = false
+    /// The speed that suits what comes after frame `of`, and whether auto speed sets the speed now. `own`: the one that comes back after it.
+    suits: Option<f64> = .None, of: Option<u64> = .None, pub paced: bool = false, own: f64 = 1.0
 }
 
 /// What an object's path was last worked out from.
@@ -42,13 +42,14 @@ pub fn App.follow_on(mut a: App, now: u64) {
 /// While something is followed, playback slows down before what will be hard. With nothing known of what comes, the speed stays as it was chosen.
 pub fn App.follow_pace(mut a: App, dt: f64) {
     if !a.live.on || !a.settings.drive { return }
-    let .Play { rate } = a.player.motion else { return }
-    if rate <= 0.0 { return }
+    // Paused, at the end or turned round, it has nothing to give back.
+    let .Play { rate } = a.player.motion else { a.live.paced = false; return }
+    if rate <= 0.0 { a.live.paced = false; return }
     let f = a.seen()
     if a.live.of != .Some(f) { a.live.of = .Some(f); a.live.suits = a.suits(f) }
     if a.live.suits is .None && !a.live.paced { return }
-    a.live.paced = true
-    a.player.drive(a.settings.pacing.ease(rate, a.live.suits, a.speed, dt))
+    if !a.live.paced { a.live.paced = true; a.live.own = rate }
+    a.player.drive(a.settings.pacing.ease(rate, a.live.suits, a.live.own, dt))
 }
 
 /// The speed that suits what comes after frame `f`, going by what the hand is inside of, and by the sketch that is followed again. The harder one counts.
@@ -71,7 +72,7 @@ pub fn App.suits(a: App, f: u64) -> Option<f64> {
 
 /// Back to the speed that was chosen, without starting the sound again.
 pub fn App.own_pace(mut a: App) {
-    if a.live.paced { a.player.drive(a.speed) }
+    if a.live.paced { a.player.drive(a.live.own) }
     a.live.paced = false
 }
 

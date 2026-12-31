@@ -200,3 +200,26 @@ test "only what is known from the start guides a tracker" {
     ] }
     assert p.hint(p.objects[3]) == .None && p.hint(p.objects[4]) == .Some(3)
 }
+
+test "before the video's frames are known, a change doesn't cut a bar short" {
+    let h = History {}
+    assert h.do(.Add { object: Object { id: 0, name: "s", first: 0, last: 99, kind: .Sketch { strokes: [], feel: Feel {} } } }, 100)
+    assert h.do(.Remake { id: 1, kind: .Sketch { strokes: [], feel: Feel { lag: 0.5 } }, first: 0, last: 99, pins: [] }, 0)
+    assert h.now.objects[0].last == 99
+}
+
+test "a project from before the list had an order is read in order" {
+    let p = Project { next: 4 }
+    for i in 1..4u64 { let o = point("${i}", 0, 1.0, 1.0); o.id = i; if i == 3 { o.follows = .Some(1) }; p.objects.push(move o) }
+    let assert .Some(q) = Project.read(p.text().replace("\"hidden\": false,", "").replace("\"locked\": false", "\"x\": 0"))
+    assert order(q) == "132"
+}
+
+test "undo remembers 200 steps, whether they were drags or not" {
+    let h = History {}
+    assert h.do(.Add { object: point("a", 0, 0.0, 0.0) }, 1000)
+    for k in 0..300u64 { h.hold(); h.redo_held(.Trim { id: 1, first: k % 7, last: 50 + k }, 1000); assert h.let_go() }
+    let n: u64 = 0
+    while h.undo() { n += 1 }
+    assert n == 200
+}
