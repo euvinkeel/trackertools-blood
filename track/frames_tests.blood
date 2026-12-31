@@ -1,0 +1,43 @@
+namespace track
+
+/// Writes the file next to it, then fails.
+priv const DYING: str = "class P { static int Main() { var b = System.IO.File.ReadAllBytes(System.AppDomain.CurrentDomain.BaseDirectory + \"part.bin\"); System.Console.OpenStandardOutput().Write(b, 0, b.Length); return 1; } }"
+
+/// Runs a program and returns what it wrote.
+priv fn all(args: Vec<str>) -> std.bytes.Bytes needs { std.sys.Process } {
+    let b = std.bytes.Bytes.new()
+    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => { assert false; return b } }
+    while true { match video.pull(mut child, mut b) { .End => break, _ => {} } }
+    assert video.ended_well(mut child)
+    std.sys.IoChild.abort(move child)
+    b
+}
+
+test "when FFmpeg dies, the frames it didn't give never come, instead of copies of the last one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = video.find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        let path = "$dir/a.mov"
+        let _ = all([t.ffmpeg.clone(), "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", path.clone()])
+        let assert .Some(info) = video.probe(t, path) { false }
+        let assert .Some(frames) = video.times(t, path)
+        let part = all(video.raw(t, path, info, 0, 320, 180))
+        std.sys.Fs.write_atomic("$dir/part.bin", part.view_range(0, part.len() / 3))?
+        std.sys.Fs.write_atomic("$dir/dying.cs", std.bytes.of_str(DYING))?
+        let low = dir.replace("/", "\\")
+        let _ = all(["C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", "/nologo", "/out:$low\\dying.exe", "$low\\dying.cs"])
+        for (tools, from, to, least, most) in [(t.clone(), 0u64, 29u64, 30u64, 30u64), (t.clone(), 29, 0, 30, 30), (video.Tools { ffmpeg: "$dir/dying.exe", ffprobe: "" }, 0, 29, 5, 12), (video.Tools { ffmpeg: "$dir/dying.exe", ffprobe: "" }, 29, 0, 0, 0)] {
+            let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", info, frames: frames.clone() })
+            let line = std.sync.Channel.new<Raw>(0)
+            source(reel, tools, from, to, 320, 180, line)
+            let n: u64 = 0
+            let was: Vec<u8> = []
+            while line.try_recv() is .Ok(s) { n += 1; assert s.px != was; was = s.px.clone() }
+            std.sync.Channel.release(move line)
+            let _ = std.sync.Mutex.into_inner(move reel)
+            assert n >= least && n <= most
+        }
+    }
+}

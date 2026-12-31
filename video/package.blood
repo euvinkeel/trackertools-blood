@@ -3,6 +3,7 @@ Package {
     name: "video"
     version: "0.1.0"
     caps: [.Clock, .Fs, .Process, .Env]
+    test_caps: [.Scheduler]
     deps: [
         Dep { name: "core", source: .Workspace }
         Dep { name: "image", source: .Blood }

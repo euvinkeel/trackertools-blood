@@ -4,7 +4,7 @@ namespace track
 pub struct Raw { pub frame: u64, pub px: Vec<u8> }
 
 /// Sends frames `from` to `to`, in that order, also backwards. Stops when `line` closes.
-fn source(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, from: u64, to: u64, w: u64, h: u64, line: std.sync.Channel<Raw>) needs { std.sys.Process } {
+pub fn source(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, from: u64, to: u64, w: u64, h: u64, line: std.sync.Channel<Raw>) needs { std.sys.Process } {
     if to >= from {
         let none: Vec<Raw> = []
         let _ = range(reel, tools, from, to, w, h, line, false, mut none)
@@ -30,7 +30,7 @@ priv fn put(line: std.sync.Channel<Raw>, keep: bool, mut held: Vec<Raw>, move f:
 /// Frames read at once when going back: 200 MB of 1080p.
 priv const PIECE: u64 = 64
 
-/// Hands every frame from `a` to `b` on, until nobody wants more. A frame that can't be decoded shows the one before it. False if it was told to stop, or nothing could be read.
+/// Hands every frame from `a` to `b` on, until nobody wants more. A frame that can't be decoded shows the one before it. False if it was told to stop, or FFmpeg failed: then the rest never comes.
 priv fn range(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, a: u64, b: u64, w: u64, h: u64, line: std.sync.Channel<Raw>, keep: bool, mut held: Vec<Raw>) -> bool needs { std.sys.Process } {
     while true {
         let args = reel.with { mut r => video.raw(tools, r.path, r.info, r.start(a), w, h) }
@@ -41,9 +41,10 @@ priv fn range(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, a: u64, b: u
         let next = a
         let last: Vec<u8> = []
         let again = false
+        let well = true
         while next <= b && !again {
             into.clear()
-            match video.pull(mut child, mut into) { .Data => {}, .Wait => { if video.stopped(reel) { return false }; continue }, .End => break }
+            match video.pull(mut child, mut into) { .Data => {}, .Wait => { if video.stopped(reel) { return false }; continue }, .End => { well = video.ended_well(mut child); break } }
             stream.feed(into.view_of())
             while stream.next() is .Some(shot) {
                 let f = reel.with { mut r => r.frames.nearest(shot.ms * 1000) }
@@ -58,8 +59,8 @@ priv fn range(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, a: u64, b: u
                 if next > b { break }
             }
         }
-        if again { continue }
-        if last.is_empty() { return false }
+        if again || last.is_empty() && (reel.with { mut r => r.lead_more(a) }) { continue }
+        if last.is_empty() || !well { return false }
         while next <= b { if !put(line, keep, mut held, Raw { frame: next, px: last.clone() }) { return false }; next += 1 }
         return true
     }

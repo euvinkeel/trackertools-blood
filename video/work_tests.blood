@@ -1,0 +1,208 @@
+/// The workers on small clips made here, with the real FFmpeg. Without FFmpeg there is nothing to test.
+namespace video
+
+/// Runs FFmpeg to make `file`. The clip comes from FFmpeg's own test picture.
+priv fn clip(t: Tools, args: [str], file: str) needs { std.sys.Process } {
+    let all: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin", "-y"]
+    for a in args { all.push(a.clone()) }
+    all.push(file.clone())
+    assert output(all) is .Some(_)
+}
+
+/// 60 frames of 320 x 180, each a whole picture, with sound.
+priv const SMALL: [str; 14] = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-c:a", "pcm_s16le"]
+
+/// Writes the file next to it, then fails.
+priv const DYING: str = "class P { static int Main() { var b = System.IO.File.ReadAllBytes(System.AppDomain.CurrentDomain.BaseDirectory + \"part.bin\"); System.Console.OpenStandardOutput().Write(b, 0, b.Length); return 1; } }"
+
+/// An "FFmpeg" that gives a third of what `args` should, then fails. Made with the compiler that comes with Windows.
+priv fn dying(t: Tools, dir: str, args: Vec<str>) -> Tools needs { std.sys.Fs, std.sys.Process } {
+    try {
+        let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped())?
+        let b = std.bytes.Bytes.new()
+        while true { match pull(mut child, mut b) { .End => break, _ => {} } }
+        std.sys.IoChild.abort(move child)
+        std.sys.Fs.write_atomic("$dir/part.bin", b.view_range(0, b.len() / 3))?
+        std.sys.Fs.write_atomic("$dir/dying.cs", std.bytes.of_str(DYING))?
+    } catch { std.sys.IoError { .. } => { assert false } }
+    let low = dir.replace("/", "\\")
+    assert output(["C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", "/nologo", "/out:$low\\dying.exe", "$low\\dying.cs"]) is .Some(_)
+    Tools { ffmpeg: "$dir/dying.exe", ffprobe: t.ffprobe.clone() }
+}
+
+/// Runs the workers on `path` until `over`, for at most 8 seconds, and returns how it ended.
+priv fn work(t: Tools, path: str, root: str, over: |Reel| -> bool, free: |str| -> Option<u64>) -> Reel needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let reel = std.sync.Mutex.new(Reel { path: path.clone(), dir: "" })
+    let wake = std.sync.Channel.new<u8>(8)
+    scope {
+        let a = fork { build(reel, t, root, .P720, free) }
+        let b = fork { listen(reel, t) }
+        let c = fork { decode(reel, wake) }
+        for _ in 0..1600u64 { if (reel.with { mut r => over(r) }) { break }; let _ = wake.try_send(1u8); nap(5) }
+        reel.with { mut r => r.stop = true }
+        wake.close()
+        a.join_ok(); b.join_ok(); c.join_ok()
+    }
+    std.sync.Channel.release(move wake)
+    std.sync.Mutex.into_inner(move reel)
+}
+
+fn Reel.whole(r: Reel) -> bool { r.spots.len() > 0 && r.built == r.spots.len() && (r.sound_done || !r.info.sound) && r.saved }
+
+/// Runs the workers on `path` with nothing special, until all is built.
+priv fn whole(t: Tools, path: str, root: str) -> Reel needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } { work(t, path, root, { r => r.whole() }, { _ => .None }) }
+
+test "a video stored on its side is upright" {
+    provide { std.sys.Host } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        clip(t, SMALL, "$dir/a.mov")
+        clip(t, ["-display_rotation", "90", "-i", "$dir/a.mov", "-c", "copy"], "$dir/b.mov")
+        let assert .Some(i) = probe(t, "$dir/b.mov") { false }
+        assert i.width == 180 && i.height == 320 && i.sound
+    }
+    assert on_side("codec_type=video\nrotation=-270\n") && !on_side("codec_type=video\nrotation=180\n")
+    // The second one is a cover picture.
+    assert !on_side("codec_type=video\nwidth=640\ncodec_type=video\nrotation=90\n")
+}
+
+test "when FFmpeg dies, the frames it didn't give stay unbuilt, and the next visit builds them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        let path = "$dir/a.mov"
+        clip(t, SMALL, path)
+        let assert .Some(info) = probe(t, path) { false }
+        let bad = dying(t, dir, jpegs(t, path, info, 0, 180, false))
+        let r = work(bad, path, dir, { r => r.trouble is .Some(_) && r.built == r.spots.len() }, { _ => .None })
+        assert r.is_built(0) && !r.is_built(59) && !r.sound_done
+        for f in 1..60u64 { assert !r.is_built(f) || r.spots[f] != r.spots[f - 1] }
+        let q = whole(t, path, dir)
+        assert q.trouble is .None && q.sound_done
+        for f in 1..60u64 { assert q.is_built(f) && q.spots[f] != q.spots[f - 1] }
+    }
+}
+
+test "two windows on one video share one proxy, and the second takes over when the first closes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        let path = "$dir/a.mov"
+        clip(t, SMALL, path)
+        let a = std.sync.Mutex.new(Reel { path: path.clone(), dir: "" })
+        let b = std.sync.Mutex.new(Reel { path: path.clone(), dir: "" })
+        let both = false
+        let after = false
+        scope {
+            let t1 = fork { build(a, t, dir, .P720) { _ => .None } }
+            let t2 = fork { listen(a, t) }
+            let t3 = fork { build(b, t, dir, .P720) { _ => .None } }
+            let t4 = fork { listen(b, t) }
+            for _ in 0..2000u64 { if (a.with { mut r => r.whole() }) && (b.with { mut r => r.built == 60 && r.sound_done }) { both = true; break }; nap(5) }
+            let first = a.with { mut r => r.ours }
+            both = both && first != (b.with { mut r => r.ours })
+            if first { a.with { mut r => r.stop = true } } else { b.with { mut r => r.stop = true } }
+            for _ in 0..2000u64 { if (if first { b.with { mut r => r.ours } } else { a.with { mut r => r.ours } }) { after = true; break }; nap(5) }
+            a.with { mut r => r.stop = true }
+            b.with { mut r => r.stop = true }
+            t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok()
+        }
+        let p = std.sync.Mutex.into_inner(move a)
+        let q = std.sync.Mutex.into_inner(move b)
+        assert both && after && p.spots == q.spots && p.trouble is .None && q.trouble is .None
+        let size: u64 = 0
+        for s in p.spots { size += s.len }
+        assert std.sys.Fs.stat("${p.dir}/frames.bin")?.len == size
+    }
+}
+
+test "a damaged proxy picture is built again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        let path = "$dir/a.mov"
+        clip(t, SMALL, path)
+        let r = whole(t, path, dir)
+        std.sys.Fs.write_atomic("${r.dir}/frames.bin", Vec.filled<u8>(std.sys.Fs.stat("${r.dir}/frames.bin")?.len, 0u8))?
+        let q = work(t, path, dir, { r => r.whole() && r.pictures[0].w > 0 && r.decoded >= 3 }, { _ => .None })
+        assert q.whole() && q.decoded >= 3 && q.trouble is .None
+        for f in 0..60u64 { assert q.spots[f] != r.spots[f] }
+    }
+    // Damaged again, it is given up.
+    let r = Reel { path: "", dir: "", spots: [core.Spot { at: 0, len: 5 }, core.Spot { at: 5, len: 5 }], built: 2 }
+    r.spoil(0, core.Spot { at: 9, len: 5 })
+    assert r.built == 2
+    r.spoil(0, r.spots[0])
+    assert r.built == 0 && r.is_hole(0) && r.is_hole(1) && r.trouble is .None
+    r.fill(0, 2, core.Spot { at: 10, len: 5 })
+    r.spoil(0, r.spots[0])
+    assert r.built == 2 && !r.is_hole(0) && !r.is_built(0) && r.is_built(1) && r.trouble is .Some(_)
+}
+
+test "the proxy stops while the disk is nearly full" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        clip(t, ["-f", "lavfi", "-i", "nullsrc=s=1920x1080:r=30:d=0.5,noise=alls=100:allf=t", "-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"], "$dir/a.mov")
+        clip(t, ["-stream_loop", "19", "-i", "$dir/a.mov", "-c", "copy"], "$dir/b.mov")
+        let asked = std.sync.Atomic.new(0u64)
+        let r = work(t, "$dir/b.mov", dir, { r => r.trouble is .Some(_) }, { _ => if asked.fetch_add(1, .SeqCst) == 0 { .Some(11_000_000_000) } else { .Some(1_000_000) } })
+        let _ = std.sync.Atomic.into_inner(move asked)
+        assert r.trouble is .Some(_) && r.built > 0 && r.built < r.spots.len()
+    }
+}
+
+test "the original of a frame is found where seeking lands late, and one that can't be had is asked for once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let path = "${home.path()}/a.ts"
+        clip(t, ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-c:v", "mpeg2video", "-g", "300", "-bf", "2", "-output_ts_offset", "5"], path)
+        let assert .Some(info) = probe(t, path) { false }
+        let assert .Some(frames) = times(t, path)
+        for tools in [t.clone(), Tools { ffmpeg: "none.exe", ffprobe: "none.exe" }] {
+            let reel = std.sync.Mutex.new(Reel { path: path.clone(), dir: "", info, frames: frames.clone(), rest: .Some(80) })
+            scope {
+                let s = fork { sharpen(reel, tools) }
+                for _ in 0..1000u64 { if (reel.with { mut r => r.sharp is .Some(_) || r.blind.len() > 0 }) { break }; nap(5) }
+                nap(50)
+                reel.with { mut r => r.stop = true }
+                s.join_ok()
+            }
+            let r = std.sync.Mutex.into_inner(move reel)
+            if tools == t { assert r.sharp is .Some(p) && p.frame == 80 && p.w == 320 } else { assert r.sharp is .None && r.blind == [80] }
+        }
+    }
+}
+
+test "closing doesn't wait for ffprobe" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        // It waits for a video on its input, which never comes.
+        let reel = std.sync.Mutex.new(Reel { path: "pipe:0", dir: "" })
+        let took: u64 = 0
+        let waited = false
+        scope {
+            let b = fork { build(reel, t, "", .P720) { _ => .None } }
+            nap(300)
+            waited = reel.with { mut r => r.trouble is .None }
+            let s = std.sys.Clock.now()
+            reel.with { mut r => r.stop = true }
+            b.join_ok()
+            took = std.sys.Clock.now() - s
+        }
+        let _ = std.sync.Mutex.into_inner(move reel)
+        assert waited && took < 1_000_000_000
+    }
+}

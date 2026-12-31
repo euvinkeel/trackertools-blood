@@ -22,12 +22,20 @@ pub struct Reel {
     pub shown: Option<u64> = .None
     /// The original frame to fetch: set when the playhead rests.
     pub rest: Option<u64> = .None
+    /// Frames whose original FFmpeg can't give. They aren't asked for again.
+    pub blind: Vec<u64> = []
     pub sharp: Option<Picture> = .None
     /// Nanoseconds the last sharp picture took to decode, for choosing the proxy size.
     pub sharp_ns: u64 = 0
     pub peaks: core.Peaks = core.Peaks.new()
     pub sound_done: bool = false
     pub saved: bool = true
+    /// This window writes the proxy. Otherwise another one does, and this one reads along.
+    pub ours: bool = false
+    /// Frames whose proxy picture was damaged once.
+    pub bad: Vec<u64> = []
+    /// How many times in a row FFmpeg failed without giving a picture.
+    pub fails: u64 = 0
     pub trouble: Option<str> = .None
     pub decoded: u64 = 0
     pub decode_ns: u64 = 0
@@ -36,7 +44,27 @@ pub struct Reel {
 
 /// Marks frames `from` up to `to` as shown by `s`, where nothing is built yet.
 pub fn Reel.fill(mut r: Reel, from: u64, to: u64, s: core.Spot) {
-    for f in from..std.num.max(from, to) { if r.spots[f].len == 0 { r.spots[f] = s; r.built += 1; r.saved = false } }
+    for f in from..std.num.max(from, to) { if r.is_hole(f) { r.spots[f] = s; r.built += 1; r.saved = false } }
+}
+
+/// Where a frame that can't be built is "written". It counts as built, so nobody waits for it, but it has no picture.
+priv const NOWHERE: u64 = std.u64.MAX
+
+/// Is this frame still to be built?
+pub fn Reel.is_hole(r: Reel, f: u64) -> bool { f < r.spots.len() && r.spots[f].len == 0 && r.spots[f].at != NOWHERE }
+
+/// Gives up the holes from `from` up to the next built frame, until the video is opened again.
+pub fn Reel.skip(mut r: Reel, from: u64) {
+    let f = from
+    while r.is_hole(f) { r.spots[f].at = NOWHERE; r.built += 1; r.saved = false; f += 1 }
+}
+
+/// The picture of frame `f` at `s` is damaged. Damage is seldom alone, so the stretch after it is built again too. The second time, `f` is given up.
+pub fn Reel.spoil(mut r: Reel, f: u64, s: core.Spot) {
+    if f >= r.spots.len() || r.spots[f] != s { return }
+    let twice = r.bad.contains(f)
+    for k in f..if twice { f + 1 } else { std.num.min(f + 240, r.spots.len()) } { if r.is_built(k) { r.spots[k] = core.Spot {}; r.built -= 1; r.saved = false } }
+    if twice { r.skip(f); r.fail("Frame $f can't be shown.") } else { r.bad.push(f) }
 }
 
 pub fn Reel.is_built(r: Reel, f: u64) -> bool { f < r.spots.len() && r.spots[f].len > 0 }
@@ -62,7 +90,8 @@ pub fn Reel.make_room(mut r: Reel) {
     for _ in 0..n { r.held.push(.Empty); r.pictures.push(Picture {}) }
 }
 
-priv const MAGIC: u64 = 0x3158_4544_4E49_5454
+/// The last digits are the version. Another one than this is built anew: version 1 could hold turned, missing and mixed-up pictures.
+priv const MAGIC: u64 = 0x3258_4544_4E49_5454
 
 /// The list of what is built, as saved next to the proxy.
 pub fn Reel.to_bytes(r: Reel) -> std.bytes.Bytes {
@@ -92,8 +121,9 @@ pub fn Reel.from_bytes(mut r: Reel, b: [u8], size: u64) -> bool {
     let built: u64 = 0
     for i in 0..n {
         let p = 80 + i * 20
-        let s = core.Spot { at: u64_at(b, p + 8), len: u64_at(b, p + 12) >> 32 }
-        if s.len > 0 { built += 1; if s.at + s.len > size { return false } }
+        let len = u64_at(b, p + 12) >> 32
+        let s = core.Spot { at: if len > 0 { u64_at(b, p + 8) } else { 0 }, len }
+        if s.len > 0 { built += 1; if s.at > size || s.at + s.len > size { return false } }
         at.push(u64_at(b, p).to_i64())
         spots.push(s)
     }
@@ -103,5 +133,14 @@ pub fn Reel.from_bytes(mut r: Reel, b: [u8], size: u64) -> bool {
     r.frames = core.Frames { at }
     r.spots = spots
     r.built = built
+    true
+}
+
+/// Takes up what is saved, but keeps what the video's headers say, and the decoded pictures if they are as high.
+pub fn Reel.adopt(mut r: Reel, b: [u8], size: u64) -> bool {
+    let (info, tall) = (r.info, r.tall)
+    if !r.from_bytes(b, size) { return false }
+    r.info = info
+    if r.tall != tall { r.make_room() }
     true
 }

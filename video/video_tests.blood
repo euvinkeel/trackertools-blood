@@ -24,3 +24,77 @@ test "what was built is still there next time, and a cut-short list or proxy is 
 }
 
 test "samples are read as signed 16-bit" { assert samples([1u8, 0u8, 0xFFu8, 0xFFu8, 0u8, 0x80u8]) == [1i16, -1i16, -32768i16] }
+
+test "what ffprobe says of a film: its size, its transparency, and a phone's turned picture" {
+    let f = Film.new("a.webm")
+    assert f.read("codec_name=vp9\nwidth=1920\nheight=1080\npix_fmt=yuv420p\ncolor_space=unknown\nduration=N/A\nTAG:alpha_mode=1\nstart_time=0.000000\nduration=4.0\n")
+    assert f.long == 0 && f.reel.info.length == 4_000_000 && f.clear && f.codec == "libvpx-vp9" && f.wide == 1280 && f.reel.tall == 720 && f.w == 1920.0
+    let g = Film.new("a.mov")
+    assert g.read("codec_name=h264\nwidth=1920\nheight=1080\npix_fmt=yuv420p\ncolor_space=bt709\nduration=2.5\nrotation=-90\nstart_time=0.0\nduration=2.6\n")
+    assert !g.clear && g.w == 1080.0 && g.wide == 720 && g.reel.tall == 1280 && g.long == 2_500_000
+    let m = Film.new("a.mp3")
+    assert !m.read("codec_name=mp3\n")
+}
+
+/// Ten pictures of 100 ms, the last one shown for 300.
+priv fn film(file: str) -> Film {
+    let f = Film.new(file)
+    f.ready = .Yes
+    for i in 0..10i64 { f.reel.frames.at.push(5_000 + i * 100_000); f.reel.spots.push(core.Spot {}) }
+    f.long = 1_200_000
+    f.reach = 1_200_000
+    f
+}
+
+test "a film shows the picture of its time, goes round, and forgives rounded times" {
+    let f = film("a")
+    assert f.at(0) == 0 && f.at(99_000) == 1 && f.at(97_000) == 0 && f.at(1_100_000) == 9 && f.at(1_200_000) == 0 && f.at(1_350_000) == 1
+    assert f.at(-50) == 0
+    assert Film.new("b.png").at(5_000_000) == 0
+}
+
+test "opening comes before building, what is on screen before the rest, and work makes way for it" {
+    let q = Films {}
+    q.all.push(film("a"))
+    q.all.push(film("b"))
+    q.all[1].want = [4, 5]
+    assert q.task() == (Task.Build { file: "b", from: 4 })
+    assert !q.leave(1, 4) && q.leave(1, 5) && q.leave(0, 3)
+    q.all[1].reel.fill(4, 6, core.Spot { at: 0, len: 9 })
+    assert q.task() == (Task.Build { file: "a", from: 0 })
+    assert !q.leave(0, 3)
+    // No more than the timeline shows.
+    q.all[0].reach = 250_000
+    assert !q.leave(0, 2) && q.leave(0, 3)
+    q.all[0].reel.fill(0, 3, core.Spot { at: 0, len: 9 })
+    assert q.task() == (Task.Build { file: "b", from: 0 })
+    q.all.push(Film.new("c"))
+    assert q.leave(0, 3) && q.task() == (Task.Open { file: "c" })
+    q.stop = true
+    assert q.task() == Task.Stop
+}
+
+test "the picture on screen is decoded first, once, and old pictures make room" {
+    let q = Films {}
+    q.all.push(film("a"))
+    q.all.push(film("b"))
+    for i in 0..2u64 { q.all[i].reel.fill(0, 10, core.Spot { at: 0, len: 9 }) }
+    q.all[0].want = [3, 4]
+    q.all[1].want = [7]
+    for n in [0u64, 1] { q.all[0].pictures.push(Picture { frame: n, w: 1, h: 1 }) }
+    let px: Vec<u8> = []
+    let got: Vec<u64> = []
+    while q.next(mut px) is .Some(j) { got.push(j.frame) }
+    assert got == [3, 7, 4]
+    assert q.all[0].near(3) == .Some(1)
+    q.all[0].pictures.push(Picture { frame: 3, w: 1, h: 1 })
+    q.all[0].busy = []
+    let _ = q.next(mut px)
+    assert q.all[0].pictures.len() == 2 && q.all[0].has(3)
+}
+
+test "transparency is taken from the picture underneath" {
+    let px: Vec<u8> = [9u8, 8u8, 7u8, 255u8, 1u8, 2u8, 3u8, 255u8, 128u8, 128u8, 128u8, 255u8, 3u8, 3u8, 3u8, 255u8]
+    lay(mut px, 2)
+    assert px == [9u8, 8u8, 7u8, 128u8, 1u8, 2u8, 3u8, 0u8]
+}

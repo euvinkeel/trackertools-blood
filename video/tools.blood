@@ -1,6 +1,7 @@
 namespace video
 
 /// Where FFmpeg's two programs are.
+@derive(Eq)
 pub struct Tools { pub ffmpeg: str, pub ffprobe: str }
 
 /// Looks in `TT_FFMPEG`, then every folder on PATH. Chocolatey puts small launchers on PATH, so its real programs are tried first.
@@ -24,21 +25,37 @@ pub fn nap(ms: i64) needs { std.tasks.Tasks } {
 }
 
 /// A program's whole output as text. None if it failed.
-fn output(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
-    try {
-        let cmd = std.sys.argv_command(args)
-        cmd.stdout = std.sys.Stream.Capture
-        let o = std.sys.Process.run(cmd)?
-        .Some(std.text.from_utf8_lossy(o.stdout))
-    } catch { _ => .None }
+fn output(args: Vec<str>) -> Option<str> needs { std.sys.Process } { ask(args) { false } }
+
+/// The same, but given up as soon as `stop` says so.
+fn ask(args: Vec<str>, stop: || -> bool) -> Option<str> needs { std.sys.Process } {
+    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .None }
+    defer std.sys.IoChild.abort(move child)
+    let into = std.bytes.Bytes.new()
+    while true { match pull(mut child, mut into) { .Data => {}, .Wait => { if stop() { return .None } }, .End => break } }
+    if ended_well(mut child) { .Some(std.text.from_utf8_lossy(into.view_of())) } else { .None }
 }
+
+/// Asked once its output has ended: did the program finish its work, or did it fail or crash?
+pub fn ended_well(mut c: std.sys.IoChild) -> bool { try { c.wait_within(2_000_000_000)? == .Some(std.sys.Exit.Code { code: 0u8 }) } catch { std.sys.IoError { .. } => false } }
 
 /// What a video is, from its headers. `fps`: the frame rate it states, as a fraction, or 0 of 1.
 @derive(Copy, Eq) pub struct Info { pub width: u64 = 0, pub height: u64 = 0, pub start: i64 = 0, pub length: i64 = 0, pub hd: bool = false, pub sound: bool = false, pub fps: (u64, u64) = core.NO_RATE }
 
-pub fn probe(t: Tools, path: str) -> Option<Info> needs { std.sys.Process } {
-    let .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-show_entries", "stream=codec_type,width,height,color_space,r_frame_rate:format=start_time,duration", "-of", "default=nw=1", path.clone()]) else { return .None }
-    read_info(text)
+pub fn probe(t: Tools, path: str, stop: || -> bool) -> Option<Info> needs { std.sys.Process } {
+    let .Some(text) = ask([t.ffprobe.clone(), "-v", "error", "-show_entries", "stream=codec_type,width,height,color_space,r_frame_rate:stream_side_data=rotation:format=start_time,duration", "-of", "default=nw=1", path.clone()], stop) else { return .None }
+    let .Some(i) = read_info(text) else { return .None }
+    .Some(if on_side(text) { Info { width: i.height, height: i.width, ..i } } else { i })
+}
+
+/// Is the video stored lying on its side, as phones do? FFmpeg turns its pictures upright.
+fn on_side(text: str) -> bool {
+    let videos: u64 = 0
+    for line in text.lines() {
+        if line.trim() == "codec_type=video" { videos += 1 }
+        if videos < 2 && line.starts_with("rotation=") { return (std.num.parse_u64(line[9..line.len()].trim().replace("-", "")) ?? 0) % 180 == 90 }
+    }
+    false
 }
 
 /// Reads ffprobe's `name=value` lines.
@@ -73,8 +90,10 @@ priv fn ratio(s: str) -> (u64, u64) {
 }
 
 /// Every frame's time.
-pub fn times(t: Tools, path: str) -> Option<core.Frames> needs { std.sys.Process } {
-    let .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path.clone()]) else { return .None }
+pub fn times(t: Tools, path: str) -> Option<core.Frames> needs { std.sys.Process } { times_until(t, path) { false } }
+
+fn times_until(t: Tools, path: str, stop: || -> bool) -> Option<core.Frames> needs { std.sys.Process } {
+    let .Some(text) = ask([t.ffprobe.clone(), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path.clone()], stop) else { return .None }
     let f = core.Frames.parse(text)
     if f.len() == 0 { .None } else { .Some(move f) }
 }
