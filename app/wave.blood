@@ -10,7 +10,7 @@ pub fn paint_wave(a: App, r: video.Reel, w: u64, h: u64, mut px: Vec<u8>) {
     if px.len() != n { px = Vec.filled<u8>(n, 255u8) }
     let count = a.frames.len()
     let mid = h / 2
-    let each = a.vw / w.to_f64()
+    let each = a.lanes() / w.to_f64()
     let zero = r.info.start
     for x in 0..w {
         let f0 = a.lens.frame(x.to_f64() * each)
@@ -34,7 +34,7 @@ pub fn paint_wave(a: App, r: video.Reel, w: u64, h: u64, mut px: Vec<u8>) {
 pub fn paint_cache(a: App, r: video.Reel, w: u64, mut px: Vec<u8>) {
     if px.len() != w * 4 { px = Vec.filled<u8>(w * 4, 255u8) }
     let count = a.frames.len()
-    let each = a.vw / w.to_f64()
+    let each = a.lanes() / w.to_f64()
     for x in 0..w {
         let from = a.lens.frame(x.to_f64() * each)
         let to = std.num.max(a.lens.frame((x + 1).to_f64() * each), from + 0.001)

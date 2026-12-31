@@ -1,0 +1,80 @@
+/// The sidebar on the right: what is selected and its settings, then the app's own.
+namespace app
+
+priv fn panel(a: App, mut v: ui.View<Msg>) {
+    let wide = a.right()
+    if wide <= 0.0 { return }
+    let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true, pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 8.0, specified: true } })
+    let long = wide - 28.0
+    v.row("panel", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
+        edge(mut v, "edge", .Fixed { pt: 4.0 }, .Fill, .Panel)
+        v.scroll("all", ui.Box { style: back, w: .Fixed { pt: (wide - 4.0).to_f32() }, h: .Fill, gap: 5.0 }) { mut v =>
+            if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) } else {
+                if a.tool is .Sketch { heading(mut v, "head", "New sketches"); feel(a, mut v, long) }
+                if a.tool is .Paint { heading(mut v, "head", "Paint"); setting(a, mut v, "brush", "Brush", "${std.f64.round(a.settings.brush * a.high).to_i64()} px", .Brush, long); setting(a, mut v, "dots", "Dots", "${a.settings.dots}", .Dots, long) }
+            }
+            heading(mut v, "app", "Video")
+            let size = match a.settings.size { .Auto => if a.tall > 0 { "Proxy: Auto (${a.tall}p)" } else { "Proxy: Auto" }, .P720 => "Proxy: 720p", .P1080 => "Proxy: 1080p", .Original => "Proxy: Original" }
+            button(mut v, "size", size, long, false, .Size)
+            button(mut v, "pace", if a.settings.pace is .Fast { "Pictures: Fast" } else { "Pictures: Every frame" }, long, false, .Pace)
+            button(mut v, "slices", if a.settings.slices { "Scrub sound: On" } else { "Scrub sound: Off" }, long, false, .Slices)
+        }
+    }
+}
+
+priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
+    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font: small() })
+    let tall: ui.Sizing = .Fixed { pt: 25.0 }
+    heading(mut v, "head", match a.h_.now.objects[i].kind { .Point => "Point", .Media { .. } => "Media", .Sketch { .. } => "Sketch", .Paint { .. } => "Paint", .Pattern { .. } => "Pattern" })
+    let field = v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(tint(id)), radius: 4.0, font: small(), pad: ui.Insets.all(4.0) })
+    v.stack_ix(id, ui.Box { w: .Fixed { pt: long.to_f32() }, h: tall }) { mut v =>
+        v.field("name", "Name", a.h_.now.objects[i].name, ui.FieldSpec { w: .Fixed { pt: long.to_f32() }, h: tall, font: .Some(small()), style: field }) { move s => .Name { text: move s } }
+        // Enter ends the typing here, and doesn't also go inside.
+        v.on_key(.Enter, ui.Mods {}, .Named)
+    }
+    if a.within != .Some(id) { button(mut v, "into", "Go inside", long, false, .Into) }
+    if a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { button(mut v, "out", "In ${a.h_.now.objects[j].name}   ×", long, false, .Free) }
+    let here = false
+    for p in a.h_.now.objects[i].pins { if p.frame == a.seen() { here = true } }
+    if here && (a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1) { button(mut v, "unpin", "Remove pin", long, false, .Unpin) }
+    if a.sketch() is .Some(_) { feel(a, mut v, long) }
+    if a.pattern() is .Some(p) {
+        v.text("looks", if p.1.len() == 1 { "1 look" } else { "${p.1.len()} looks" }, dim)
+        let on = false
+        for e in p.1 { if e.frame == a.seen() { on = true } }
+        if on && p.1.len() > 1 { button(mut v, "rub", "Remove this look", long, false, .Rub) }
+        if a.tool is .Pattern { v.text("more", "Where it looks different, box it again.", dim) }
+    }
+    if a.painted() is .Some(p) {
+        let (dots, _, _, _) = a.dialled(.Dots)
+        setting(a, mut v, "dots", "Dots", "${dots.to_u64()}", .Dots, long)
+        if core.on_frame(p.strokes, a.seen()).len() > 0 && core.paints(p.strokes).len() > 1 { button(mut v, "rub", "Remove this paint", long, false, .Rub) }
+    }
+    if a.tool is .Paint { setting(a, mut v, "brush", "Brush", "${std.f64.round(a.settings.brush * a.high).to_i64()} px", .Brush, long) }
+    heading(mut v, "motion", "Motion")
+    button(mut v, "copy", "Copy for Blender", long, false, .Copy)
+    button(mut v, "save", "Save JSON", long, false, .Save)
+    button(mut v, "delete", "Delete", long, false, .Delete)
+}
+
+/// A sketch's settings. They work on takes already made.
+priv fn feel(a: App, mut v: ui.View<Msg>, long: f64) {
+    let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
+    setting(a, mut v, "delay", "Delay", "${std.f64.round(f.lag * 1000.0).to_i64()} ms", .Delay, long)
+    setting(a, mut v, "steady", "Steady", "${std.f64.round(100.0 / f.steady).to_i64()}", .Steady, long)
+    setting(a, mut v, "jiggle", "Jiggle", "${std.f64.round(f.gain * 100.0).to_i64()}%", .Jiggle, long)
+    setting(a, mut v, "pad", "Padding", "${f.pad.to_i64()} px", .Pad, long)
+    drive_settings(a, mut v, long)
+}
+
+/// A name, a value, and a slider under them.
+priv fn setting(a: App, mut v: ui.View<Msg>, key: str, name: str, value: str, what: Dial, long: f64) {
+    v.col(key, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug }) { mut v =>
+        v.row("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.text("name", name, v.style(ui.Style { color: .Some(grey(170u8)), font: small() }))
+            v.space()
+            v.text("value", value, v.style(ui.Style { color: .Some(grey(225u8)), font: small() }))
+        }
+        slider(mut v, "slider", long, a.slid(what), what)
+    }
+}

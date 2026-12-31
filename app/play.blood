@@ -1,0 +1,41 @@
+/// The row under the picture: playing, speed, and what is going on.
+namespace app
+
+priv fn play(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(grey(26u8)), pad: ui.Insets { left: 10.0, top: 5.0, right: 12.0, bottom: 5.0, specified: true } })
+    let time = v.style(ui.Style { color: .Some(grey(235u8)), font: ui.Font.sized(15.0, 0u8) })
+    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font: small() })
+    let amber = v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })
+    let head = a.player.head()
+    v.row("play", ui.Box { style: back, w: .Fill, h: .Fixed { pt: PLAY.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
+        button(mut v, "toggle", if a.player.motion is .Play { .. } { "Pause" } else { "Play" }, 56.0, false, .Toggle)
+        v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: 76.0 }, .Hug, time)
+        v.text_box("frame", if a.frames.len() == 0 { "" } else { "frame $head of ${a.frames.len()}" }, .Fixed { pt: 130.0 }, .Hug, dim)
+        let rate = if a.player.motion is .Play { rate } { rate } else { a.speed }
+        button(mut v, "slower", "−", 24.0, false, .Speed { up: false })
+        v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 44.0 }, .Hug, if rate == 1.0 { dim } else { amber })
+        button(mut v, "faster", "+", 24.0, false, .Speed { up: true })
+        drive_button(a, mut v)
+        v.space()
+        if !a.note.is_empty() { v.text("note", a.note, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x5FD38D, 1.0)), font: small() })) }
+        if a.unsaved is .Some(why) { v.text("unsaved", why, amber) } else if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, amber) }
+        match a.paint.state {
+            .Missing => { v.text("need", "Paint needs CoTracker.", dim); button(mut v, "install", "Set it up (2.8 GB download)", 0.0, true, .Install) }
+            .Broken { why } => { v.text("broken", why, amber); button(mut v, "retry", "Try again", 0.0, false, .Retry) }
+            _ => {}
+        }
+        v.text("tracking", a.tracking(), v.style(ui.Style { color: .Some(grey(205u8)), font: small() }))
+        v.text("doing", a.doing(), dim)
+    }
+}
+
+/// What the cache is doing, in a few words.
+pub fn App.doing(a: App) -> str {
+    if a.frames.len() == 0 { return "" }
+    if a.built < 1.0 {
+        let left = (1.0 - a.built) * a.frames.len().to_f64() / std.num.max(a.pace, 1.0)
+        let speed = if a.pace >= 1.0 { ", ${a.pace.to_u64()} frames a second, ${std.f64.ceil(left).to_u64()} s left" } else { "" }
+        return "Caching ${a.tall}p: ${(a.built * 100.0).to_u64()}%$speed"
+    }
+    "Cached at ${a.tall}p"
+}

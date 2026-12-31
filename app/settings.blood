@@ -1,11 +1,16 @@
 /// The owner's choices, kept between visits. `brush` is the brush's radius against the picture's height.
 namespace app
 
-@derive(Copy, Eq) pub struct Settings { pub size: core.Size = .Auto, pub pace: core.Pace = .Fast, pub slices: bool = true, pub drive: bool = true, pub feel: core.Feel = core.Feel {}, pub brush: f64 = 0.04, pub dots: u64 = 200 }
+@derive(Copy, Eq) pub struct Settings { pub size: core.Size = .Auto, pub pace: core.Pace = .Fast, pub slices: bool = true, pub drive: bool = true, pub feel: core.Feel = core.Feel {}, pub brush: f64 = 0.04, pub dots: u64 = 200
+    /// How loud, from 0 to 1. `mute` keeps it.
+    pub loud: f64 = 1.0, pub mute: bool = false
+    /// Which sidebars are open, their widths, and the height of the tracks, 0 for as high as they need.
+    pub tree: bool = true, pub panel: bool = true, pub left: f64 = 210.0, pub right: f64 = 250.0, pub low: f64 = 0.0
+}
 
 pub fn Settings.text(s: Settings) -> str {
     let size = match s.size { .Auto => "auto", .P720 => "720", .P1080 => "1080", .Original => "original" }
-    "proxy $size\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\n"
+    "proxy $size\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.tree { "" } else { "\nlist off" }}${if s.panel { "" } else { "\npanel off" }}\nleft ${s.left}\nright ${s.right}\ntracks ${s.low}\n"
 }
 
 /// Reads what `text` wrote. Anything it doesn't know keeps its default.
@@ -19,12 +24,21 @@ pub fn Settings.parse(text: str) -> Settings {
             "pictures every" => { s.pace = .Every }
             "scrub-sound off" => { s.slices = false }
             "slow-down off" => { s.drive = false }
+            "mute on" => { s.mute = true }
+            "list off" => { s.tree = false }
+            "panel off" => { s.panel = false }
             _ => {
                 if line.starts_with("brush ") { s.brush = std.num.clamp(std.num.parse_f64(line[6..line.len()].trim()) ?? s.brush, 0.001, 0.5) }
                 if line.starts_with("dots ") { s.dots = std.num.clamp(line[5..line.len()].trim().parse_u64() ?? s.dots, LEAST, MOST) }
+                s.loud = std.num.clamp(after(line, "volume ") ?? s.loud, 0.0, 1.0)
+                s.left = std.num.clamp(after(line, "left ") ?? s.left, 140.0, 480.0)
+                s.right = std.num.clamp(after(line, "right ") ?? s.right, 200.0, 480.0)
+                s.low = std.num.clamp(after(line, "tracks ") ?? s.low, 0.0, 2000.0)
                 if line.starts_with("feel ") { s.feel = std.json.decode<core.Feel>(line[5..line.len()].trim()) catch { std.json.Bad { .. } => core.Feel {} } }
             }
         }
     }
     s
 }
+
+priv fn after(line: str, word: str) -> Option<f64> { if !line.starts_with(word) { return .None }; let n: f64 = std.num.parse_f64(line[word.len()..line.len()].trim()) catch { _ => return .None }; .Some(n) }

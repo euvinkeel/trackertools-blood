@@ -5,7 +5,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
     let room = a.room()
     let (l, t, w, h) = a.place()
     let back = v.style(ui.Style { bg: .Some(grey(12u8)), clip_children: true })
-    let all = ui.Box { w: .Fixed { pt: a.vw.to_f32() }, h: .Fixed { pt: room.to_f32() } }
+    let all = ui.Box { w: .Fixed { pt: a.wide_at().to_f32() }, h: .Fixed { pt: room.to_f32() } }
     v.stack("stage", ui.Box { style: back, ..all }) { mut v =>
         if a.w > 0 {
             if a.view is .Some(_) { riding(a, mut v) } else { v.stack("video", ui.Box { pad: at_pad(l, t), ..all }) { mut v =>
@@ -76,7 +76,7 @@ priv fn images(a: App, mut v: ui.View<Msg>) {
 /// Points, boxes, the selected object's path, and its name.
 priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
     let f = a.seen()
-    let all = ui.Size { w: a.vw.to_f32(), h: room.to_f32() }
+    let all = ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }
     if a.on is .Some(id) {
         v.canvas("path", all) { mut c, _ =>
             let ink = tint(id)
@@ -133,7 +133,7 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
     }
     if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.place(a.paths, id, f) is .Some(s) {
         let p = a.outside(s.at.x - s.l, s.at.y - s.t)
-        let box = ui.Box { pad: at_pad(std.num.clamp(p.0, 4.0, std.num.max(a.vw - 120.0, 4.0)), std.num.clamp(p.1 - 24.0, 4.0, std.num.max(room - 24.0, 4.0))), w: .Hug, h: .Hug }
+        let box = ui.Box { pad: at_pad(std.num.clamp(p.0, 4.0, std.num.max(a.wide_at() - 120.0, 4.0)), std.num.clamp(p.1 - 24.0, 4.0, std.num.max(room - 24.0, 4.0))), w: .Hug, h: .Hug }
         v.stack("name", box) { mut v =>
             v.text("text", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: ui.Font.sized(12.5, 0u8) }))
         }

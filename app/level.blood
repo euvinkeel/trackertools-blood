@@ -1,0 +1,10 @@
+/// The sound's mute button and volume, in front of its track.
+namespace app
+
+/// `wide`: the room for it, in points.
+priv fn level(a: App, mut v: ui.View<Msg>, wide: f64) {
+    v.row("level", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+        button(mut v, "mute", "M", 24.0, a.settings.mute, .Mute)
+        slider(mut v, "volume", wide - 28.0, if a.settings.mute { 0.0 } else { a.slid(.Volume) }, .Volume)
+    }
+}

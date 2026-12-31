@@ -39,7 +39,9 @@ test "the player's keys work with Caps Lock on or off" {
 priv fn opened() -> App {
     let at: Vec<i64> = []
     for i in 0..100i64 { at.push(i * 20_000) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0, vh: 728.0 }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES, vh: 736.0 }
+    a.settings.tree = false
+    a.settings.panel = false
     a.fit()
     a
 }
@@ -121,7 +123,6 @@ test "drawing an app with everything in it doesn't fail" {
     s.a.on(.Let)
     s.a.add_media("c:/x.png", 300.0, 200.0, 0)
     s.a.shelf.push(Shown { id: 2, slot: 10u32 })
-    s.a.show_settings = true
     press(mut s, .Char { ch: 105 }, ui.Mods {})
     assert s.a.h_.now.in_ == .Some(0)
     press(mut s, .Char { ch: 122 }, ui.Mods { cmd: true })

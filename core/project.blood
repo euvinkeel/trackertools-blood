@@ -47,6 +47,10 @@ namespace core
     pub last: u64 = 0
     pub pins: Vec<Pin> = []
     pub kind: Kind
+    /// Not drawn on the picture.
+    pub hidden: bool = false
+    /// Can't be picked or changed with the mouse.
+    pub locked: bool = false
 }
 
 @derive(Eq, Show, std.Json) pub struct Project {

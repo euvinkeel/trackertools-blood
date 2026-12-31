@@ -1,0 +1,28 @@
+/// The toolbar along the top: the tools, and how to use the one in hand.
+namespace app
+
+priv fn top(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(grey(30u8)), pad: ui.Insets.all(8.0) })
+    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font: small() })
+    v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
+        button(mut v, "tree", "List", 44.0, a.settings.tree, .Tree)
+        button(mut v, "open", "Open", 52.0, false, .Open)
+        v.spacer("gap", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
+        button(mut v, "select", "Select", 58.0, a.tool is .Select, .Use { tool: .Select })
+        button(mut v, "sketch", "Sketch", 60.0, a.tool is .Sketch, .Use { tool: .Sketch })
+        button(mut v, "paint", "Paint", 54.0, a.tool is .Paint, .Use { tool: .Paint })
+        button(mut v, "pattern", "Pattern", 64.0, a.tool is .Pattern, .Use { tool: .Pattern })
+        button(mut v, "point", "Point", 54.0, a.tool is .Point, .Use { tool: .Point })
+        button(mut v, "media", "Media", 56.0, false, .Media)
+        v.spacer("gap2", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+        v.text("how", match a.tool {
+            .Sketch => "Hold the mouse on something and follow it. Space plays. Hold while paused to set one frame."
+            .Paint => "Paint over something to track it. Paint again on another frame to correct it."
+            .Pattern => "Drag a box round something that looks the same each time, like a cursor or a logo."
+            .Point => "Click the picture to place a point."
+            .Select => ""
+        }, dim)
+        v.space()
+        button(mut v, "panel", "Settings", 66.0, a.settings.panel, .Panel)
+    }
+}

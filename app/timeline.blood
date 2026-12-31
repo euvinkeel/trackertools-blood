@@ -2,7 +2,7 @@
 namespace app
 
 priv fn timeline(a: App, mut v: ui.View<Msg>) {
-    let vw = a.vw.to_f32()
+    let vw = a.lanes().to_f32()
     let tall = a.time_tall()
     let back = v.style(ui.Style { bg: .Some(grey(18u8)), clip_children: true })
     let label = v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(10.5, 0u8) })
@@ -18,22 +18,22 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
                 let ink = ui.canvas.StrokeStyle.plain(grey(90u8))
                 for i in 0..40u64 {
                     let x = a.lens.x((first + i.to_f64()) * every)
-                    if x > a.vw { break }
+                    if x > a.lanes() { break }
                     if x >= 0.0 { c.line(pt(x + 0.5, ruler - 12.0), pt(x + 0.5, ruler), ink) }
                     for k in 1..5u64 {
                         let s = a.lens.x((first + i.to_f64() + k.to_f64() / 5.0) * every)
-                        if s >= 0.0 && s <= a.vw { c.line(pt(s + 0.5, ruler - 6.0), pt(s + 0.5, ruler), ui.canvas.StrokeStyle.plain(grey(58u8))) }
+                        if s >= 0.0 && s <= a.lanes() { c.line(pt(s + 0.5, ruler - 6.0), pt(s + 0.5, ruler), ui.canvas.StrokeStyle.plain(grey(58u8))) }
                     }
                 }
                 // What is left out is darker.
                 let shade = ui.Color.srgb(0u8, 0u8, 0u8, 0.45)
                 if a.h_.now.in_ is .Some(f) { block(mut c, 0.0, CACHE, a.lens.x(f.to_f64()), HEAD, shade) }
-                if a.h_.now.out is .Some(f) { block(mut c, a.lens.x(f.to_f64() + 1.0), CACHE, a.vw, HEAD, shade) }
+                if a.h_.now.out is .Some(f) { block(mut c, a.lens.x(f.to_f64() + 1.0), CACHE, a.lanes(), HEAD, shade) }
             }
             for i in 0..40u64 {
                 let f = (first + i.to_f64()) * every
                 let x = a.lens.x(f)
-                if x > a.vw || f >= n.to_f64() { break }
+                if x > a.lanes() || f >= n.to_f64() { break }
                 if x < 0.0 { continue }
                 v.stack_ix(i, ui.Box { w: .Hug, h: .Hug, pad: at_pad(x + 4.0, CACHE + 2.0) }) { mut v =>
                     let us = a.frames.time(f.to_u64()) - a.frames.time(0)
@@ -69,6 +69,33 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// The names in front of the tracks, one for each, and the sound's volume.
+priv fn names(a: App, mut v: ui.View<Msg>) {
+    let wide: ui.Sizing = .Fixed { pt: (NAMES - 2.0).to_f32() }
+    let back = v.style(ui.Style { bg: .Some(grey(24u8)), clip_children: true })
+    let rows = a.rows()
+    v.stack("names", ui.Box { style: back, w: .Fixed { pt: NAMES.to_f32() }, h: .Fill }) { mut v =>
+        v.stack("sound", ui.Box { pad: at_pad(8.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v =>
+            v.row("row", ui.Box { w: wide, h: .Fixed { pt: WAVE.to_f32() }, align: .Center, gap: 4.0 }) { mut v =>
+                v.text_box("name", "Sound", .Fixed { pt: 48.0 }, .Hug, v.style(ui.Style { color: .Some(grey(190u8)), font: small() }))
+                level(a, mut v, NAMES - 72.0)
+            }
+        }
+        v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
+            v.stack("area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: wide, h: .Fixed { pt: a.rows_tall().to_f32() } }) { mut v =>
+                for i in 0..a.h_.now.objects.len() {
+                    let y = rows.y(i) - HEAD
+                    if y < 0.0 || y > a.rows_tall() { continue }
+                    let id = a.h_.now.objects[i].id
+                    v.stack_ix(id, ui.Box { pad: at_pad(8.0, y), w: .Hug, h: .Hug }) { mut v =>
+                        v.button_box("name", a.h_.now.objects[i].name, wide, .Fixed { pt: (rows.each - 2.0).to_f32() }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(tint(id)), font: small(), text_align: .Some(.Left) }), .Pick { id })
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn block(mut c: ui.canvas.Ctx, l: f64, t: f64, r: f64, b: f64, ink: ui.Color) {
     if r <= l { return }
     c.tri_solid(pt(l, t), pt(r, t), pt(l, b), ink, 0u32)
@@ -78,7 +105,7 @@ priv fn block(mut c: ui.canvas.Ctx, l: f64, t: f64, r: f64, b: f64, ink: ui.Colo
 priv fn bars(a: App, mut v: ui.View<Msg>) {
     let rows = a.rows()
     let tall = a.rows_tall()
-    let area = ui.Box { w: .Fixed { pt: a.vw.to_f32() }, h: .Fixed { pt: tall.to_f32() } }
+    let area = ui.Box { w: .Fixed { pt: a.lanes().to_f32() }, h: .Fixed { pt: tall.to_f32() } }
     let clip = v.style(ui.Style { clip_children: true })
     let font = ui.Font.sized(11.5, 0u8)
     v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
@@ -92,21 +119,21 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 let id = a.h_.now.objects[i].id
                 let on = a.on == .Some(id)
                 let l = std.num.max(a.lens.x(a.h_.now.objects[i].first.to_f64()), -20.0)
-                let r = std.num.min(std.num.max(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), l + 6.0), a.vw + 20.0)
+                let r = std.num.min(std.num.max(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), l + 6.0), a.lanes() + 20.0)
                 // What is inside something is set in under it. While inside, everything else steps back.
                 let above = a.h_.now.above(id)
                 let deep = above.len().to_f64()
                 let far = if a.within is .Some(w) { id != w && !above.contains(w) } else { false }
                 let aim = a.landing == core.Landing.Onto { id }
                 let st = v.style(ui.Style { bg: .Some(tint(id).with_alpha(if on { 0.62 } else if far { 0.13 } else { 0.34 })), radius: 4.0, border_w: if on || aim { 1.5 } else { 0.0 }, border: .Some(if aim { grey(255u8) } else { tint(id) }) })
-                if r > 0.0 && l < a.vw {
+                if r > 0.0 && l < a.lanes() {
                     v.stack_ix(id * 2, ui.Box { pad: at_pad(l, y + 1.5), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: st, w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (rows.each - 3.0).to_f32() } }) }
                 }
                 let name = a.h_.now.objects[i].name.clone()
                 if deep > 0.0 { name = "└  $name" }
                 // The name stays in view while any of the bar is.
                 let x = if r < 0.0 { 6.0 } else { std.num.max(l, 0.0) + 7.0 } + std.num.max(deep - 1.0, 0.0) * 16.0
-                v.stack_ix(id * 2 + 1, ui.Box { pad: at_pad(std.num.min(x, a.vw - 120.0), y + rows.each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v =>
+                v.stack_ix(id * 2 + 1, ui.Box { pad: at_pad(std.num.min(x, a.lanes() - 120.0), y + rows.each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v =>
                     v.text("name", name, v.style(ui.Style { color: .Some(grey(if on { 255u8 } else if far { 120u8 } else { 215u8 })), font }))
                 }
             }
@@ -118,20 +145,20 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 // A canvas takes 256 strokes.
                 for n in 0..(runs.len() + 249) / 250 {
                     v.stack_ix(1_000_000 + a.h_.now.objects[i].id * 100 + n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                        v.canvas("found", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
+                        v.canvas("found", ui.Size { w: a.lanes().to_f32(), h: tall.to_f32() }) { mut c, _ =>
                             for q in n * 250..std.num.min((n + 1) * 250, runs.len()) { let r = runs[q]; c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(245u8).with_alpha(0.85) } else { grey(8u8) } }) }
                         }
                     }
                 }
             }
-            v.canvas("pins", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
+            v.canvas("pins", ui.Size { w: a.lanes().to_f32(), h: tall.to_f32() }) { mut c, _ =>
                 for i in 0..a.h_.now.objects.len() {
                     let y = rows.y(i) - HEAD + rows.each / 2.0
                     if y < 0.0 || y > tall { continue }
                     let many = a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1
                     if many { for p in a.h_.now.objects[i].pins {
                         let x = a.lens.x(p.frame.to_f64() + 0.5)
-                        if x < -6.0 || x > a.vw + 6.0 { continue }
+                        if x < -6.0 || x > a.lanes() + 6.0 { continue }
                         let ink = grey(245u8)
                         c.tri_solid(pt(x - 4.0, y), pt(x, y - 4.0), pt(x + 4.0, y), ink, 0u32)
                         c.tri_solid(pt(x - 4.0, y), pt(x, y + 4.0), pt(x + 4.0, y), ink, 0u32)
@@ -139,7 +166,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 }
                 if a.landing is .Between { row } && a.grab is .Bar { id, .. } && a.h_.now.index(id) is .Some(me) {
                     let y = rows.y(if row >= me { row + 1 } else { row }) - HEAD
-                    c.line(pt(0.0, y), pt(a.vw, y), ui.canvas.StrokeStyle { width: 2.0, ink: grey(255u8) })
+                    c.line(pt(0.0, y), pt(a.lanes(), y), ui.canvas.StrokeStyle { width: 2.0, ink: grey(255u8) })
                 }
             }
         }
@@ -155,7 +182,7 @@ pub fn App.found(a: App, i: u64) -> Vec<Run> {
     let .Some(k) = a.paths.index(a.h_.now.objects[i].id) else { return out }
     let stays = a.paths.all[k].stays
     let l = std.num.max(a.lens.x(a.h_.now.objects[i].first.to_f64()), 0.0)
-    let r = std.num.min(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), a.vw)
+    let r = std.num.min(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), a.lanes())
     let x = l
     let at: u64 = 0
     while x < r {

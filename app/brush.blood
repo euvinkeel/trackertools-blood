@@ -226,7 +226,7 @@ pub fn App.tracking(a: App) -> str {
 
 /// The dots, where they are on this very frame, and the brush.
 priv fn dots(a: App, mut v: ui.View<Msg>, room: f64) {
-    let all = ui.Size { w: a.vw.to_f32(), h: room.to_f32() }
+    let all = ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }
     let spots = a.paint.spots.clone()
     let id = a.on ?? 0
     if a.paint.stroke is .Some(b) {
@@ -246,7 +246,7 @@ priv fn dots(a: App, mut v: ui.View<Msg>, room: f64) {
             v.canvas("dots", all) { mut c, _ =>
                 for k in n * each..std.num.min((n + 1) * each, spots.len()) {
                     let p = a.outside(spots[k].x, spots[k].y)
-                    if p.0 < -4.0 || p.1 < -4.0 || p.0 > a.vw + 4.0 || p.1 > room + 4.0 { continue }
+                    if p.0 < -4.0 || p.1 < -4.0 || p.0 > a.wide_at() + 4.0 || p.1 > room + 4.0 { continue }
                     let ink = match spots[k].how { .Used => tint(id), .Hidden => grey(160u8).with_alpha(0.55), .Dropped => ui.Color.from_rgb(RED, 0.9) }
                     c.line(pt(p.0 - 1.6, p.1), pt(p.0 + 1.6, p.1), ui.canvas.StrokeStyle { width: 4.4, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.5) })
                     c.line(pt(p.0 - 1.0, p.1), pt(p.0 + 1.0, p.1), ui.canvas.StrokeStyle { width: 2.6, ink })

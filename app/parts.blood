@@ -1,0 +1,102 @@
+/// The pieces the window is built from, so every part looks and behaves the same.
+namespace app
+
+pub fn small() -> ui.Font { ui.Font.sized(12.0, 0u8) }
+
+/// A button. `lit`: it is on.
+pub fn button(mut v: ui.View<Msg>, key: str, label: str, wide: f64, lit: bool, move msg: Msg) {
+    let bg = if lit { ui.Color.from_rgb(0x2F6FC4, 1.0) } else { grey(44u8) }
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if lit { ui.Color.from_rgb(0x3A7FDA, 1.0) } else { grey(58u8) }), color: .Some(grey(if lit { 250u8 } else { 215u8 })), radius: 5.0, font: small() })
+    v.button_box(key, label, if wide > 0.0 { .Fixed { pt: wide.to_f32() } } else { .Hug }, .Fixed { pt: 25.0 }, st, move msg)
+}
+
+/// A button without a box until the mouse is on it.
+pub fn quiet(mut v: ui.View<Msg>, key: str, label: str, wide: f64, lit: bool, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(grey(52u8)), color: .Some(grey(if lit { 225u8 } else { 120u8 })), radius: 4.0, font: small() })
+    v.button_box(key, label, .Fixed { pt: wide.to_f32() }, .Fixed { pt: 21.0 }, st, move msg)
+}
+
+pub fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { color: .Some(grey(128u8)), font: ui.Font.sized(11.0, 2u8), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } }))
+}
+
+/// Everything that is set with a slider.
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume }
+
+/// A slider `wide` points long. `at`: from 0 to 1.
+pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
+    let part = std.num.clamp(at, 0.0, 1.0)
+    v.stack(key, ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        v.on_drag { e => match e.kind { .End | .Cancel => .Some(.Dialled), _ => .Some(.Dial { what, to: std.num.clamp(((e.x - e.rect.x).to_f64() - 6.0) / std.num.max(e.rect.w.to_f64() - 12.0, 1.0), 0.0, 1.0) }) } }
+        v.canvas("line", ui.Size { w: wide.to_f32(), h: 20.0 }) { mut c, _ =>
+            let x = 6.0 + part * (wide - 12.0)
+            c.line(pt(6.0, 10.0), pt(wide - 6.0, 10.0), ui.canvas.StrokeStyle { width: 3.0, ink: grey(62u8) })
+            c.line(pt(6.0, 10.0), pt(x, 10.0), ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0x4FA3FF, 1.0) })
+            c.line(pt(x - 0.01, 4.0), pt(x, 16.0), ui.canvas.StrokeStyle { width: 6.0, ink: grey(235u8) })
+        }
+    }
+}
+
+/// An edge between two parts of the window: grab it to make one bigger.
+pub fn edge(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, which: Edge) {
+    let st = v.style(ui.Style { bg: .Some(grey(14u8)), hover_bg: .Some(ui.Color.from_rgb(0x3A7FDA, 1.0)) })
+    v.stack(key, ui.Box { style: st, w, h }) { mut v =>
+        v.on_drag { e => match e.kind { .End | .Cancel => .Some(.Dialled), _ => .Some(.Part { edge: which, to: (if which is .Timeline { e.y } else { e.x }).to_f64() }) } }
+    }
+}
+
+/// A dial's value, its smallest and largest, and whether its slider counts in doublings.
+pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
+    let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
+    match what {
+        .Delay => (f.lag, 0.0, 1.0, false)
+        // Steadier is a lower number underneath.
+        .Steady => (1.0 / f.steady, 0.1, 10.0, true)
+        .Jiggle => (f.gain, 0.0, 5.0, false)
+        .Pad => (f.pad, 0.0, 200.0, false)
+        .Brush => (a.settings.brush, 0.001, 0.5, true)
+        .Dots => ((if a.painted() is .Some(p) && !(a.turning == .Some(Dial.Dots)) { p.dots } else { a.settings.dots }).to_f64(), LEAST.to_f64(), MOST.to_f64(), true)
+        .Volume => (a.settings.loud, 0.0, 1.0, false)
+    }
+}
+
+/// Where a dial's slider stands, from 0 to 1.
+pub fn App.slid(a: App, what: Dial) -> f64 {
+    let (at, lo, hi, twice) = a.dialled(what)
+    if twice { std.f64.ln(at / lo) / std.f64.ln(hi / lo) } else { (at - lo) / (hi - lo) }
+}
+
+/// A slider is at `to`, from 0 to 1. Everything until it is let go is one step of undo.
+pub fn App.dial(mut a: App, what: Dial, to: f64) {
+    let (_, lo, hi, twice) = a.dialled(what)
+    let at = if twice { lo * std.f64.pow(hi / lo, to) } else { lo + to * (hi - lo) }
+    a.turning = .Some(what)
+    let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
+    match what {
+        .Delay => { f.lag = std.f64.round(at * 100.0) / 100.0 }
+        .Steady => { f.steady = 1.0 / at }
+        .Jiggle => { f.gain = std.f64.round(at * 20.0) / 20.0 }
+        .Pad => { f.pad = std.f64.round(at) }
+        .Brush => { a.settings.brush = at; return }
+        .Dots => { a.settings.dots = std.f64.round(at).to_u64(); return }
+        .Volume => { a.settings.loud = at; a.settings.mute = false; return }
+    }
+    a.settings.feel = f
+    let .Some(s) = a.sketch() else { return }
+    let .Some(i) = a.h_.now.index(s.0) else { return }
+    a.h_.hold()
+    let o = a.h_.now.objects[i].clone()
+    a.h_.redo_held(.Remake { id: s.0, kind: .Sketch { strokes: s.1.clone(), feel: f }, first: o.first, last: o.last, pins: o.pins }, a.frames.len())
+    a.work()
+}
+
+/// The slider, or the edge, is let go. Dots are tracked again only now.
+pub fn App.dial_end(mut a: App) {
+    if a.turning == .Some(Dial.Dots) && a.painted() is .Some(p) && a.h_.now.index(p.id) is .Some(i) {
+        let _ = a.do(.Remake { id: p.id, kind: .Paint { strokes: p.strokes.clone(), dots: a.settings.dots }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() })
+    }
+    a.turning = .None
+    let _ = a.h_.let_go()
+    a.work()
+    a.asks.push(.Settings)
+}

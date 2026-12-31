@@ -218,7 +218,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     let was = a.player.shown
     let heard = desk.with { mut d => d.now(now) }
     a.player.tick(a.frames, std.num.min(dt, 100_000_000).to_f64() / 1000.0, heard)
-    if a.near && a.player.motion is .Play { .. } { a.lens = a.lens.follow(a.player.head().to_f64(), a.frames.len(), a.vw) }
+    if a.near && a.player.motion is .Play { .. } { a.lens = a.lens.follow(a.player.head().to_f64(), a.frames.len(), a.lanes()) }
 
     // Tell the workers, and take a picture if a better one is ready.
     let up: Option<(Option<u64>, video.Picture)> = .None
@@ -291,7 +291,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     if a.frames.len() > 0 && !a.sharp { for _ in 0..4u64 { let _ = wake.try_send(1u8) } }
 
     // The sound's picture changes when the timeline moves, or up to ten times a second while more is ready.
-    let wide = (a.vw * scale).to_u64()
+    let wide = (a.lanes() * scale).to_u64()
     let of = Drawn { lens: a.lens, wide, samples, built: (a.built * 100_000.0).to_u64() }
     if of != s.wave_of && (of.lens != s.wave_of.lens || of.wide != s.wave_of.wide || now - s.wave_at > 100_000_000) && wide > 0 {
         s.wave_of = of

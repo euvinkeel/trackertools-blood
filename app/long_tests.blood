@@ -144,7 +144,7 @@ test "a bar shows what was found the same way as asking every frame does" (seed:
         // Every frame of every two points, as this once was.
         let want: Vec<Run> = []
         let x = std.num.max(a.lens.x(4.0), 0.0)
-        let r = std.num.min(a.lens.x(96.0), a.vw)
+        let r = std.num.min(a.lens.x(96.0), a.lanes())
         while x < r {
             let to = std.num.min(x + 2.0, r)
             let there = false

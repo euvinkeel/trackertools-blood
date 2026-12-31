@@ -20,6 +20,8 @@ namespace core
     Guide { id: u64, by: Option<u64> }
     /// Changes what a tracked object is made from, and with it where its bar lies and which pins still hold.
     Remake { id: u64, kind: Kind, first: u64, last: u64, pins: Vec<Pin> }
+    Hide { id: u64, on: bool }
+    Lock { id: u64, on: bool }
     In { at: Option<u64> }
     Out { at: Option<u64> }
 }
@@ -115,6 +117,8 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             q.objects[i].last = b
             q.objects[i].pins = pins.clone()
         }
+        .Hide { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].hidden = on }
+        .Lock { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].locked = on }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
     }

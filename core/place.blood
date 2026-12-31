@@ -92,6 +92,7 @@ pub fn Project.under(p: Project, paths: Paths, f: u64, x: f64, y: f64, near: f64
     let best: Option<u64> = .None
     let least = std.f64.MAX
     for o in p.objects {
+        if o.hidden || o.locked { continue }
         let .Some(s) = p.place(paths, o.id, f) else { continue }
         let q = Pose { x: s.at.x, y: s.at.y, scale: 1.0, turn: if o.tracked() { 0.0 } else { s.at.turn } }.within(Pose { x, y })
         let l = std.num.max(s.l, near)

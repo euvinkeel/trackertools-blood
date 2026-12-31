@@ -16,9 +16,9 @@ pub fn App.sketch(a: App) -> Option<(u64, Vec<u64>, core.Feel)> {
     match a.h_.now.objects[i].kind { .Sketch { strokes, feel } => .Some((id, strokes.clone(), feel)), _ => .None }
 }
 
-/// The mouse goes down with the Sketch tool. Shift starts a new sketch; Ctrl moves the point and leaves the box's size.
+/// The mouse goes down with the Sketch tool. It follows the selected sketch again; inside that one, it makes a new sketch in it. Shift always starts a new one; Ctrl moves the point and leaves the box's size.
 pub fn App.follow_start(mut a: App, x: f64, y: f64, mods: ui.Mods) {
-    let id: Option<u64> = if mods.shift { .None } else if a.sketch() is .Some(s) { .Some(s.0) } else { .None }
+    let id: Option<u64> = if mods.shift { .None } else if a.sketch() is .Some(s) && a.within != .Some(s.0) { .Some(s.0) } else { .None }
     a.mouse = .Some((x, y))
     a.grab = .Follow
     a.live = Live { on: true, id, take: core.Take { sized: !(mods.cmd && id is .Some(_)), zoom: if a.within is .Some(_) { a.zoom() / a.fitted() } else { 1.0 } }, sx: x, sy: y }
@@ -138,7 +138,7 @@ priv fn hand(a: App, mut v: ui.View<Msg>, room: f64) {
     let .Some(own) = a.live.take.now(if a.sketch() is .Some(q) { q.2 } else { a.settings.feel }) else { return }
     let mid = a.mid()
     let s = core.Seen { at: core.Pose { x: own.at.x + mid.0, y: own.at.y + mid.1 }, ..own }
-    v.canvas("hand", ui.Size { w: a.vw.to_f32(), h: room.to_f32() }) { mut c, _ =>
+    v.canvas("hand", ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }) { mut c, _ =>
         let white = grey(250u8)
         let n = a.live.take.hand.len() / 3
         let from = if n > 100 { n - 100 } else { 0 }

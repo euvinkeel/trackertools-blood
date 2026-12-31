@@ -106,7 +106,9 @@ pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, 
     video: str, frames: u64, frame: u64, ready: f64, playing: bool, sharp: bool
     /// The picture on screen: `x = left + zoom * video x`, in points.
     zoom: f64, left: f64, top: f64
-    width: f64, height: f64, timeline: f64
+    width: f64, height: f64
+    /// The height of the timeline at the bottom of the window, and where its tracks start from the left.
+    timeline: f64, lanes: f64
     tool: str, selected: Option<u64>, inside: Option<u64>
     note: str, trouble: str, tracker: str, busy: bool, copied: str
     objects: Vec<Row>
@@ -122,9 +124,11 @@ pub fn App.state(a: App, copied: str) -> str {
         rows.push(Row { id: o.id, name: o.name.clone(), first: o.first, last: o.last, up: o.up(), x: if s is .Some(_) { .Some(at.x) } else { .None }, y: if s is .Some(_) { .Some(at.y) } else { .None }, turn: at.turn, scale: at.scale, sure: if s is .Some(p) { p.sure } else { false } })
     }
     let (left, top) = a.outside(0.0, 0.0)
+    left += a.left_()
+    top += TOP
     std.json.encode(Showing {
         video: a.name.clone(), frames: a.frames.len(), frame: f, ready: a.built, playing: a.player.motion is .Play { .. }, sharp: a.sharp
-        zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.vh - a.room()
+        zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.time_tall(), lanes: NAMES
         tool: "${a.tool}", selected: a.on, inside: a.within
         note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"
         busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), objects: move rows

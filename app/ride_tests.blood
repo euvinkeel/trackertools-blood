@@ -4,7 +4,9 @@ namespace app
 priv fn film() -> App {
     let at: Vec<i64> = []
     for i in 0..300i64 { at.push(i * 16_667) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 960.0, vh: 698.0 }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 960.0, vh: 736.0 }
+    a.settings.tree = false
+    a.settings.panel = false
     a.fit()
     a
 }
@@ -90,7 +92,7 @@ test "in by a double click or Enter, out by Escape once nothing else is left to 
     assert std.f64.abs(bx - x) < 0.5 && std.f64.abs(by - y) < 0.5
     a.look_along(1.0)
     let (mx, my) = a.outside(a.eye.0, a.eye.1)
-    assert std.f64.abs(mx - a.vw / 2.0) < 0.001 && std.f64.abs(my - a.room() / 2.0) < 0.001
+    assert std.f64.abs(mx - a.wide_at() / 2.0) < 0.001 && std.f64.abs(my - a.room() / 2.0) < 0.001
     // A point put here belongs to the runner and moves with it.
     a.on(.Use { tool: .Point })
     let (wx, wy) = a.inside(500.0, 100.0)
@@ -108,4 +110,18 @@ test "in by a double click or Enter, out by Escape once nothing else is left to 
     a.look_along(1.0)
     a.look_along(0.01)
     assert a.view == .None
+}
+
+test "inside a sketch, sketching makes a new one in it" {
+    let a = film()
+    a.on(.Use { tool: .Sketch })
+    for n in 0..2u64 {
+        let clock: u64 = 1_000_000_000
+        let (x, y) = a.outside(900.0, 500.0)
+        a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} })
+        for i in 0..40u64 { a.on(.Move { x: x + i.to_f64() * 2.0, y, mods: ui.Mods {} }); a.follow_on(clock); clock += 16_000_000 }
+        a.on(.Let)
+        if n == 0 { let on = a.on; a.enter(on); a.on = on }
+    }
+    assert a.h_.now.objects.len() == 2 && a.h_.now.objects[1].guide == .Some(1)
 }

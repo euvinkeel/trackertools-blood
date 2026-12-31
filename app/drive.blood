@@ -1,0 +1,7 @@
+/// Auto speed: its button beside the speed, and its settings in the sidebar.
+namespace app
+
+priv fn drive_button(a: App, mut v: ui.View<Msg>) { button(mut v, "drive", if a.settings.drive { "Auto speed: On" } else { "Auto speed: Off" }, 104.0, a.settings.drive, .Drive) }
+
+/// `long`: the width of a setting, in points.
+priv fn drive_settings(a: App, mut v: ui.View<Msg>, long: f64) {}

@@ -51,7 +51,7 @@ pub fn App.rub_look(mut a: App) {
 priv fn frame_look(a: App, mut v: ui.View<Msg>, room: f64) {
     let .Box { x, y } = a.grab else { return }
     let .Some(m) = a.mouse else { return }
-    v.canvas("box", ui.Size { w: a.vw.to_f32(), h: room.to_f32() }) { mut c, _ =>
+    v.canvas("box", ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }) { mut c, _ =>
         let p = a.outside(x, y)
         for st in [ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.5) }, ui.canvas.StrokeStyle { width: 1.5, ink: grey(250u8) }] {
             c.line(pt(p.0, p.1), pt(m.0, p.1), st)

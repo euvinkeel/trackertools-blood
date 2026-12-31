@@ -1,0 +1,42 @@
+/// The list on the left: every object, under what it is inside of.
+namespace app
+
+/// The rows that show, as places in the project's list: everything but what is inside something folded.
+pub fn App.open_rows(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..a.h_.now.objects.len() {
+        let shut = false
+        if !a.folded.is_empty() { for up in a.h_.now.above(a.h_.now.objects[i].id) { if a.folded.contains(up) { shut = true } } }
+        if !shut { out.push(i) }
+    }
+    out
+}
+
+pub fn App.holds_any(a: App, id: u64) -> bool {
+    for o in a.h_.now.objects { if o.up() == .Some(id) { return true } }
+    false
+}
+
+priv fn tree(a: App, mut v: ui.View<Msg>) {
+    let wide = a.left_()
+    if wide <= 0.0 { return }
+    let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true } })
+    v.row("tree", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
+        v.scroll("list", ui.Box { style: back, w: .Fixed { pt: (wide - 4.0).to_f32() }, h: .Fill, gap: 1.0 }) { mut v =>
+            heading(mut v, "title", "Video")
+            for i in a.open_rows() {
+                let id = a.h_.now.objects[i].id
+                let deep = a.h_.now.above(id).len().to_f64()
+                let on = a.on == .Some(id)
+                let st = v.style(ui.Style { bg: .Some(if on { tint(id).with_alpha(0.35) } else { ui.Color.clear() }), radius: 4.0, pad: at_pad(deep * 14.0, 0.0) })
+                v.row_ix(id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 23.0 }, align: .Center, gap: 2.0 }) { mut v =>
+                    quiet(mut v, "fold", if !a.holds_any(id) { "" } else if a.folded.contains(id) { "▸" } else { "▾" }, 16.0, true, .Fold { id })
+                    v.button_box("name", a.h_.now.objects[i].name, .Fill, .Fixed { pt: 21.0 }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(tint(id)), font: small(), text_align: .Some(.Left) }), .Pick { id })
+                    quiet(mut v, "in", "→", 20.0, false, .Within { id: .Some(id) })
+                    quiet(mut v, "eye", if a.h_.now.objects[i].hidden { "–" } else { "●" }, 20.0, !a.h_.now.objects[i].hidden, .Hide { id })
+                }
+            }
+        }
+        edge(mut v, "edge", .Fixed { pt: 4.0 }, .Fill, .Tree)
+    }
+}
