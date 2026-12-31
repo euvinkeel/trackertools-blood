@@ -126,3 +126,40 @@ test "while hidden, it goes straight from where it left to where it came back" {
         assert s.sure == !(i > 10 && i < 20)
     }
 }
+
+test "a bar made longer goes on where its trace stopped, and keeps what was there" {
+    let strokes = [blob(0, way(0).x, way(0).y)]
+    let short = play(stretches(strokes, 60, 0, 40)[0], { f => way(f) }, 0)
+    // On the last frame only a third is seen, and on the one before a dot has strayed and another is hidden.
+    let n = short.dots.len() / 2
+    for k in 0..n { if k % 3 != 0 { short.at[(40 * n + k) * 3 + 2] = 0.1f32 } }
+    short.at[(39 * n + 4) * 3] = 5.0f32
+    short.at[(39 * n + 5) * 3 + 2] = 0.1f32
+    short.fit(2.0)
+    let long = stretches(strokes, 60, 0, 90)[0]
+    let assert .Some(rest) = short.rest(long, 2.0)
+    assert rest.from == 39 && rest.to == 90 && rest.key == long.key
+    let whole = play(long, { f => way(f) }, 0)
+    for k in 0..n * 2 { assert std.f64.abs(rest.dots[k] - whole.at[39 * n * 3 + k / 2 * 3 + k % 2].to_f64()) < 0.01 }
+    // Nobody saw anything: it starts again.
+    for i in 0..short.at.len() / 3 { short.at[i * 3 + 2] = 0.1f32 }
+    assert short.rest(long, 2.0) is .None
+}
+
+test "fitting a piece at a time is the same as all at once" (seed: u64) {
+    let t = play(stretches([blob(0, way(0).x, way(0).y)], 40, 0, 120)[0], { f => way(f) }, 7)
+    for i in 0..t.at.len() / 3 { if (i * 7919 + seed * 104_729) % 11 < 4 || i / 40 % 23 == seed { t.at[i * 3 + 2] = 0.2f32 } }
+    t.fit(2.0)
+    let out: Vec<Option<Shift>> = []
+    let row = t.dots.len() / 2 * 3
+    let was = Shift {}
+    let i: u64 = 0
+    while i < t.at.len() {
+        let to = std.num.min(i + row * (1 + (i / row + seed) % 9), t.at.len())
+        let more = fits_of(t.dots, t.on, t.at[i..to], was, 2.0)
+        was = latest(more) ?? was
+        out.append_copy(more)
+        i = to
+    }
+    assert out == t.fits
+}

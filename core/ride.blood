@@ -1,0 +1,77 @@
+/// Going inside an object: the picture rides along with it, so what is followed in there barely moves.
+///
+/// Only the view rides. Everything followed inside is stored as places in the video, so changing, trimming or deleting what it was made inside of never moves it.
+namespace core
+
+/// What is in the middle of the room, and points on screen for one pixel of the video.
+@derive(Copy, Eq, Show) pub struct View { pub x: f64 = 0.0, pub y: f64 = 0.0, pub k: f64 = 1.0 }
+
+/// Part of the way from one view to another: `t` from 0 to 1, starting and ending gently.
+pub fn View.toward(a: View, b: View, t: f64) -> View {
+    let u = t * t * (3.0 - 2.0 * t)
+    let k = a.k * std.f64.pow(b.k / a.k, u)
+    // Moving in step with the size keeps the zoom aimed at one point.
+    let w = if std.f64.abs(b.k - a.k) < 0.000001 * a.k { u } else { (1.0 / a.k - 1.0 / k) / (1.0 / a.k - 1.0 / b.k) }
+    View { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w, k }
+}
+
+/// The hand's wobble in a sketch is smoothed over this many seconds before the picture rides on it.
+priv const CALM: f64 = 0.1
+
+/// Where the picture's middle is on frame `f` while riding on `id`. Past the ends of what is known, it stays where it ended.
+pub fn Project.ride(p: Project, paths: Paths, id: u64, f: u64, fps: f64) -> Option<(f64, f64)> {
+    let .Some(i) = p.index(id) else { return .None }
+    let at = f
+    if p.objects[i].tracked() {
+        let .Some(k) = paths.index(id) else { return .None }
+        let .Some(g) = paths.all[k].near(f) else { return .None }
+        at = g
+    }
+    let .Some(s) = p.path(paths, id, at) else { return .None }
+    if !(p.objects[i].kind is .Sketch { .. }) { return .Some((s.at.x, s.at.y)) }
+    let far = std.f64.ceil(CALM * fps * 2.5).to_u64()
+    let x = s.at.x
+    let y = s.at.y
+    let sum = 1.0
+    // Both sides or neither, so it isn't pulled away from an end.
+    for d in 1..far + 1 {
+        if d > at { break }
+        let .Some(a) = p.path(paths, id, at - d) else { break }
+        let .Some(b) = p.path(paths, id, at + d) else { break }
+        let u = d.to_f64() / (CALM * fps)
+        let w = std.f64.exp(-0.5 * u * u)
+        x += w * (a.at.x + b.at.x)
+        y += w * (a.at.y + b.at.y)
+        sum += 2.0 * w
+    }
+    .Some((x / sum, y / sum))
+}
+
+/// The known frame nearest to `f`.
+pub fn Path.near(p: Path, f: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for s in p.stays {
+        let g = std.num.clamp(f, s.from, s.to - 1)
+        if best is .None || gap(g, f) < gap(best ?? 0, f) { best = .Some(g) }
+    }
+    best
+}
+
+/// Half the width and height that show `id` nearly always, for choosing how far to zoom in. A few wild frames don't count.
+pub fn Project.span(p: Project, paths: Paths, id: u64) -> Option<(f64, f64)> {
+    let .Some(i) = p.index(id) else { return .None }
+    let first = p.objects[i].first
+    let many = p.objects[i].last + 1 - first
+    let step = many / 300 + 1
+    let w: Vec<f64> = []
+    let h: Vec<f64> = []
+    let f = first
+    while f <= p.objects[i].last {
+        if p.path(paths, id, f) is .Some(s) && s.l + s.r > 0.0 { w.push(std.num.max(s.l, s.r)); h.push(std.num.max(s.t, s.b)) }
+        f += step
+    }
+    if w.is_empty() { return .None }
+    .Some((most(w), most(h)))
+}
+
+priv fn most(v: [f64]) -> f64 { let s = v.to_vec(); s.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }; s[(s.len() - 1) * 9 / 10] }

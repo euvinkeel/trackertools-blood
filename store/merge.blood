@@ -1,0 +1,103 @@
+/// Two people changed the same project: the window's owner, and someone else, such as an AI agent. This makes one project with both changes in it.
+namespace store
+
+/// `mine` and `theirs` were both made from `base`. Where both changed the same thing, mine stays.
+pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> core.Project {
+    if mine == base || mine == theirs { return theirs.clone() }
+    if theirs == base { return mine.clone() }
+    let t = apart(base, mine, theirs)
+    let q = mine.clone()
+    q.next = std.num.max(mine.next, t.next)
+    if mine.in_ == base.in_ && mine.out == base.out { q.in_ = t.in_; q.out = t.out }
+    // The order comes from whoever changed it. What only the other one has goes behind what it was behind.
+    let kept = order(mine) == order(base)
+    let ids = if kept { order(t) } else { order(mine) }
+    let more = if kept { order(mine) } else { order(t) }
+    for i in 0..more.len() {
+        if ids.contains(more[i]) { continue }
+        let at: u64 = 0
+        if i > 0 { for k in 0..ids.len() { if ids[k] == more[i - 1] { at = k + 1 } } }
+        ids.push(more[i])
+        for k in at..ids.len() { let l = ids.len() - 1; let v = ids[k]; ids[k] = ids[l]; ids[l] = v }
+    }
+    q.objects = []
+    for id in ids { if one(get(base, id), get(mine, id), get(t, id)) is .Some(o) { q.objects.push(o) } }
+    // Something one of us deleted, while the other put something inside it, stays.
+    let whole = false
+    while !whole {
+        whole = true
+        for i in 0..q.objects.len() {
+            let .Some(up) = q.objects[i].up() else { continue }
+            if q.index(up) is .Some(_) { continue }
+            let was = get(mine, up)
+            if was is .None { was = get(t, up) }
+            if was is .None { was = get(base, up) }
+            if was is .Some(o) { q.objects.push(o) } else { q.objects[i].follows = .None; q.objects[i].guide = .None }
+            whole = false
+            break
+        }
+    }
+    // Two moves can make a circle together. Mine holds.
+    for i in 0..q.objects.len() {
+        if !(q.objects[i].up() is .Some(up) && q.circles(q.objects[i].id, up)) { continue }
+        let m = get(mine, q.objects[i].id)
+        q.objects[i].follows = if m is .Some(o) { o.follows } else { .None }
+        q.objects[i].guide = if m is .Some(o) { o.guide } else { .None }
+        if m is .Some(o) { q.objects[i].pins = o.pins.clone() }
+    }
+    q.objects = q.sorted()
+    q
+}
+
+priv fn get(p: core.Project, id: u64) -> Option<core.Object> { if p.index(id) is .Some(i) { .Some(p.objects[i].clone()) } else { .None } }
+
+priv fn order(p: core.Project) -> Vec<u64> { let v: Vec<u64> = []; for o in p.objects { v.push(o.id) }; v }
+
+/// `theirs`, with other numbers for new objects that happen to have the number of a new one of mine.
+priv fn apart(base: core.Project, mine: core.Project, theirs: core.Project) -> core.Project {
+    let t = theirs.clone()
+    let next = std.num.max(mine.next, t.next)
+    for i in 0..t.objects.len() {
+        let id = t.objects[i].id
+        if base.index(id) is .Some(_) || mine.index(id) is .None || get(mine, id) == get(t, id) { continue }
+        t.objects[i].id = next
+        for k in 0..t.objects.len() {
+            if t.objects[k].follows == .Some(id) { t.objects[k].follows = .Some(next) }
+            if t.objects[k].guide == .Some(id) { t.objects[k].guide = .Some(next) }
+        }
+        next += 1
+    }
+    t.next = next
+    t
+}
+
+/// One object. None where it is gone.
+priv fn one(base: Option<core.Object>, mine: Option<core.Object>, theirs: Option<core.Object>) -> Option<core.Object> {
+    let .Some(m) = mine else { return if base is .Some(_) { .None } else { theirs.clone() } }
+    let .Some(t) = theirs else { return if base is .Some(b) && b == m { .None } else { .Some(m.clone()) } }
+    let .Some(b) = base else { return .Some(m.clone()) }
+    let q = m.clone()
+    if m.name == b.name { q.name = t.name.clone() }
+    if m.guide == b.guide { q.guide = t.guide }
+    if m.kind == b.kind { q.kind = t.kind.clone() }
+    if m.first == b.first { q.first = t.first }
+    if m.last == b.last { q.last = t.last }
+    if q.first > q.last { q.first = m.first; q.last = m.last }
+    // Pins are measured from what is followed, so the two go together.
+    if m.follows == t.follows { q.pins = pins(b.pins, m.pins, t.pins) }
+    else if m.follows == b.follows && m.pins == b.pins { q.follows = t.follows; q.pins = t.pins.clone() }
+    if q.pins.is_empty() && !q.tracked() { q.pins = m.pins.clone() }
+    .Some(q)
+}
+
+/// Frame by frame: a pin set or taken away by either of us.
+priv fn pins(base: [core.Pin], mine: [core.Pin], theirs: [core.Pin]) -> Vec<core.Pin> {
+    let at: fn([core.Pin], u64) -> Option<core.Pin> = { v, f => for p in v { if p.frame == f { return .Some(p) } }; .None }
+    let out: Vec<core.Pin> = []
+    for m in mine {
+        if at(base, m.frame) != .Some(m) { core.pin_in(mut out, m) }
+        else if at(theirs, m.frame) is .Some(t) { core.pin_in(mut out, t) }
+    }
+    for t in theirs { if at(mine, t.frame) is .None && at(base, t.frame) != .Some(t) { core.pin_in(mut out, t) } }
+    out
+}

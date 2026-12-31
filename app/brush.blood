@@ -15,31 +15,26 @@ pub const MOST: u64 = 3200
     Dropped
 }
 
-/// What the tracker has to follow for one object.
-pub struct Plan { pub id: u64, pub all: Vec<core.Stretch> }
-
 pub struct Painting {
     /// The stroke being drawn, and the object it goes to if that isn't a new one.
     pub stroke: Option<core.Brush> = .None
     onto: Option<u64> = .None
-    /// The project the plans were made from.
+    /// The project the plans were made from, how often there was a new one, and the sketches already handed over.
     of: core.Project = core.Project {}
-    pub plans: Vec<Plan> = []
-    /// The plans have changed, and the tracker doesn't know yet.
+    number: u64 = 0
+    given: Vec<(u64, core.Kind)> = []
+    pub plans: Vec<track.Plan> = []
+    /// The project has changed, and `track.plot` doesn't know yet.
     pub news: bool = true
     /// What the tracker last said.
     pub state: track.State = .Resting
     pub done: u64 = 0
     pub total: u64 = 0
     pub rate: f64 = 0.0
-    version: u64 = 0
-    fitted: u64 = 0
-    chosen: u64 = 0
     pub spots: Vec<Spot> = []
     /// The next box starts a new pattern.
     pub fresh: bool = false
     pub hunts: Vec<track.Hunt> = []
-    finds: u64 = 0
     pub sought: u64 = 0
     pub to_seek: u64 = 0
     pub seek_rate: f64 = 0.0
@@ -125,74 +120,69 @@ pub fn App.brush_knob(mut a: App, brush: bool, up: bool) {
     a.asks.push(.Settings)
 }
 
-/// Works out what has to be followed, whenever the project has changed and nothing is being dragged.
+/// Works out what has to be followed, whenever the project has changed and nothing is being dragged. Guides take longer, so they are left to `track.plot`.
 pub fn App.plan(mut a: App) {
     if !(a.grab is .Nothing) || a.paint.of == a.h_.now { return }
     a.paint.of = a.h_.now.clone()
-    let plans: Vec<Plan> = []
-    a.paint.hunts = []
-    for o in a.h_.now.objects {
-        if o.kind is .Pattern { looks } { for e in looks { a.paint.hunts.push(track.Hunt { key: e.key(), look: e, lo: o.first, hi: o.last }) } }
-        let .Paint { strokes, dots } = o.kind else { continue }
-        let at = core.paints(strokes)
-        if at.is_empty() { continue }
-        let all = core.stretches(strokes, dots, std.num.min(o.first, at[0]), std.num.max(o.last, at[at.len() - 1]))
-        if o.guide is .Some(g) { for i in 0..all.len() { all[i].near = a.near_of(g, all[i].from, all[i].to); all[i] = all[i].clone().sealed() } }
-        plans.push(Plan { id: o.id, all: move all })
-    }
+    let bare = a.h_.now.clone()
+    for i in 0..bare.objects.len() { bare.objects[i].guide = .None }
+    let (plans, hunts) = track.plans(bare, core.Paths {})
     a.paint.plans = move plans
+    a.paint.hunts = move hunts
     a.paint.news = true
 }
 
-/// Where object `g` is on every frame of a stretch. On frames it isn't there, where it was last.
-priv fn App.near_of(a: App, g: u64, from: u64, to: u64) -> Vec<f64> {
-    let out: Vec<f64> = []
-    let was: Option<(f64, f64)> = .None
-    let late: u64 = 0
-    for i in 0..core.gap(from, to) + 1 {
-        if a.h_.now.path(a.paths, g, if to < from { from - i } else { from + i }) is .Some(s) { was = .Some((s.at.x, s.at.y)) }
-        if was is .Some(p) { out.push(p.0); out.push(p.1) } else { late += 1 }
-    }
-    if out.is_empty() || late == 0 { return out }
-    let all: Vec<f64> = []
-    for _ in 0..late { all.push(out[0]); all.push(out[1]) }
-    for v in out { all.push(v) }
-    all
-}
-
-/// Tells the tracker what is wanted, and takes over what it has found, up to ten times a second.
-pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, now: u64) {
-    let far = track.slack(a.wide.to_u64())
-    board.with { mut b =>
-        if a.paint.news {
-            b.want = []
-            for p in a.paint.plans { for s in p.all { b.want.push(s.clone()) } }
-            b.told = true
-            b.hunts = a.paint.hunts.clone()
+/// Hands the project over when it has changed, and takes what is ready: paths, and what the tracker is doing.
+pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, sheet: std.sync.Mutex<track.Sheet>) {
+    if a.paint.news {
+        a.paint.news = false
+        a.paint.number += 1
+        let ask = track.Asked { number: a.paint.number, project: a.paint.of.clone(), sketches: a.guides(), wide: a.wide }
+        sheet.with { mut s =>
+            // One not read yet had sketches too.
+            if move (std.mem.replace(mut s.ask, .None)) is .Some(q) { for p in ask.sketches { q.sketches.push(p.clone()) }; ask.sketches = move q.sketches }
+            s.ask = .Some(move ask)
         }
+    }
+    sheet.with { mut s =>
+        // An answer to an older question may be about an object whose number means something else by now.
+        if s.number != a.paint.number { return }
+        if move (std.mem.replace(mut s.plans, .None)) is .Some(p) { a.paint.plans = move p }
+        // The old path goes back. Letting go of an hour of it takes time, and that thread has it.
+        for p in move std.mem.replace(mut s.paths, []) {
+            if a.paths.index(p.id) is .Some(k) { std.mem.swap(mut a.paths.all[k], mut p); s.old.push(move p) } else { a.paths.put(move p) }
+        }
+    }
+    board.with { mut b =>
         if a.paint.state != b.state { a.paint.state = b.state.clone() }
         a.paint.done = b.done
         a.paint.total = b.total
         a.paint.rate = b.rate
-        if a.paint.news || (b.version != a.paint.version && now - a.paint.fitted > 100_000_000) {
-            a.paint.version = b.version
-            a.paint.fitted = now
-            for p in a.paint.plans {
-                let .Some(i) = a.h_.now.index(p.id) else { continue }
-                if a.h_.now.objects[i].kind is .Paint { strokes, .. } { a.paths.put(core.traced(p.id, strokes, p.all, b.traces, far)) }
-            }
-        }
         a.paint.sought = b.sought
         a.paint.to_seek = b.to_seek
         a.paint.seek_rate = b.seek_rate
-        if a.paint.news || (b.finds != a.paint.finds && now - a.paint.chosen > 250_000_000 + a.frames.len() * 50_000) {
-            a.paint.finds = b.finds
-            a.paint.chosen = now
-            a.choose(b.found)
-        }
-        a.paint.news = false
         a.paint.spots = a.spotted(b.traces)
     }
+}
+
+/// The paths of the sketches that guide something and weren't handed over yet.
+priv fn App.guides(mut a: App) -> Vec<core.Path> {
+    let out: Vec<core.Path> = []
+    for o in a.h_.now.objects {
+        let at = a.h_.now.hint(o)
+        for _ in 0..32u64 {
+            let .Some(g) = at else { break }
+            let .Some(i) = a.h_.now.index(g) else { break }
+            at = a.h_.now.objects[i].follows
+            if !(a.h_.now.objects[i].kind is .Sketch { .. }) { continue }
+            let kind = a.h_.now.objects[i].kind.clone()
+            if a.paint.given.contains((g, kind.clone())) { continue }
+            a.paint.given.retain { k => k.0 != g }
+            a.paint.given.push((g, move kind))
+            if a.paths.index(g) is .Some(k) { out.push(a.paths.all[k].clone()) }
+        }
+    }
+    out
 }
 
 /// Every dot of the selected paint on the frame on screen.
@@ -228,6 +218,7 @@ pub fn App.tracking(a: App) -> str {
     match a.paint.state {
         .Installing { what } => "$what…"
         .Starting => "Starting CoTracker…"
+        .Elsewhere => "Another program is tracking…"
         .Working => "Tracking ${a.paint.done * 100 / std.num.max(a.paint.total, 1)}%, ${a.paint.rate.to_u64()} frames a second"
         _ => ""
     }

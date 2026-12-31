@@ -1,0 +1,44 @@
+/// What a project needs from the trackers. The window and AI agents ask here, so both want the very same traces and share them.
+namespace track
+
+/// What has to be followed for one object.
+pub struct Plan { pub id: u64, pub all: Vec<core.Stretch> }
+
+/// Everything painted, and every look to search for. `paths` must have the sketches.
+pub fn plans(p: core.Project, paths: core.Paths) -> (Vec<Plan>, Vec<Hunt>) {
+    let out: Vec<Plan> = []
+    let hunts: Vec<Hunt> = []
+    for o in p.objects {
+        if o.kind is .Pattern { looks } { for e in looks { hunts.push(Hunt { key: e.key(), look: e, lo: o.first, hi: o.last }) } }
+        let .Paint { strokes, dots } = o.kind else { continue }
+        let at = core.paints(strokes)
+        if at.is_empty() { continue }
+        let all = core.stretches(strokes, dots, std.num.min(o.first, at[0]), std.num.max(o.last, at[at.len() - 1]))
+        if p.hint(o) is .Some(g) { for i in 0..all.len() { all[i].near = near_of(p, paths, g, all[i].from, all[i].to); all[i] = all[i].clone().sealed() } }
+        out.push(Plan { id: o.id, all: move all })
+    }
+    (move out, move hunts)
+}
+
+/// Where object `g` is on every frame of a stretch. On frames it isn't there, where it was last.
+priv fn near_of(p: core.Project, paths: core.Paths, g: u64, from: u64, to: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let was: Option<(f64, f64)> = .None
+    let late: u64 = 0
+    for i in 0..core.gap(from, to) + 1 {
+        if p.path(paths, g, if to < from { from - i } else { from + i }) is .Some(s) { was = .Some((s.at.x, s.at.y)) }
+        if was is .Some(q) { out.push(q.0); out.push(q.1) } else { late += 1 }
+    }
+    if out.is_empty() || late == 0 { return out }
+    let all: Vec<f64> = []
+    for _ in 0..late { all.push(out[0]); all.push(out[1]) }
+    for v in out { all.push(v) }
+    all
+}
+
+/// Trackers of all programs take turns, by a lock: two at once would fight over the graphics card and do the same work twice. None: someone else is at it.
+fn turn(path: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } { std.sys.Fs.try_lock_path(path) catch { std.sys.IoError { .. } => .None } }
+
+fn busy(path: str) -> bool needs { std.sys.Fs } {
+    if move turn(path) is .Some(t) { std.sys.Fs.Lock.release(move t); false } else { true }
+}

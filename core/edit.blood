@@ -16,6 +16,7 @@ namespace core
     DropPin { id: u64, frame: u64 }
     /// Follows `on` from now on. `pins` are its own pins, measured from `on`.
     Follow { id: u64, on: Option<u64>, pins: Vec<Pin> }
+    /// Puts something tracked inside another object.
     Guide { id: u64, by: Option<u64> }
     /// Changes what a tracked object is made from, and with it where its bar lies and which pins still hold.
     Remake { id: u64, kind: Kind, first: u64, last: u64, pins: Vec<Pin> }
@@ -43,7 +44,8 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
                 if o.id == id { continue }
                 let k = o.clone()
                 if k.follows == .Some(id) { k.follows = .None }
-                if k.guide == .Some(id) { k.guide = .None }
+                // What was tracked in there goes up one level.
+                if k.guide == .Some(id) { k.guide = p.objects[p.index(id) ?? 0].up() }
                 left.push(move k)
             }
             q.objects = move left
@@ -65,8 +67,10 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             q.objects[i].first = (a + d).to_u64()
             q.objects[i].last = (b + d).to_u64()
             let pins: Vec<Pin> = []
-            for k in p.objects[i].pins { let f = k.frame.to_i64() + d; if f >= 0 { pins.push(Pin { frame: f.to_u64(), at: k.at }) } }
-            if pins.is_empty() { return .None }
+            // Pins that would go in front of the video leave the place they gave its first frame.
+            let edge = (-d).to_f64()
+            if d < 0 && p.objects[i].pins.len() > 0 && p.objects[i].pins[0].frame.to_i64() + d < 0 && between(p.objects[i].pins, edge) is .Some(at) { pins.push(Pin { frame: 0, at }) }
+            for k in p.objects[i].pins { let f = k.frame.to_i64() + d; if f > 0 || (f == 0 && pins.is_empty()) { pins.push(Pin { frame: f.to_u64(), at: k.at }) } }
             q.objects[i].pins = move pins
         }
         .Row { id, to } => {
@@ -99,7 +103,7 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         }
         .Guide { id, by } => {
             let .Some(i) = p.index(id) else { return .None }
-            if by is .Some(g) && (g == id || p.index(g) is .None) { return .None }
+            if !p.objects[i].tracked() || (by is .Some(g) && (p.index(g) is .None || p.circles(id, g))) { return .None }
             q.objects[i].guide = by
         }
         .Remake { id, kind, first, last, pins } => {
@@ -114,7 +118,9 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
     }
-    if q == p { .None } else { .Some(move q) }
+    if q == p { return .None }
+    q.objects = q.sorted()
+    .Some(move q)
 }
 
 /// The project now, and every value before it.
@@ -178,6 +184,26 @@ pub fn History.redo(mut h: History) -> bool {
     h.now = move next
     h.naming = .None
     true
+}
+
+/// Commands that take `id` away. What was inside it goes up one level, and stays where it is on frame `f`.
+pub fn Project.removal(p: Project, paths: Paths, id: u64, f: u64) -> Vec<Command> {
+    let out: Vec<Command> = []
+    let .Some(i) = p.index(id) else { return out }
+    let up = p.objects[i].up()
+    for o in p.objects {
+        if o.follows != .Some(id) { continue }
+        // If it isn't anywhere on this frame, the frame of one of its pins will do.
+        let at: Vec<u64> = [f]
+        for k in o.pins { at.push(k.frame) }
+        for t in at {
+            let c = p.follow(paths, o.id, up, t)
+            if c is .None { c = p.follow(paths, o.id, .None, t) }
+            if c is .Some(d) { out.push(d.clone()); break }
+        }
+    }
+    out.push(.Remove { id })
+    out
 }
 
 /// Command for `id` to follow `on` without moving on frame `f`: its pins are measured again from what it follows now, each on its own frame.

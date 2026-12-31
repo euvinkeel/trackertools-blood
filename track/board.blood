@@ -7,6 +7,8 @@ namespace track
     /// It is being installed. `what` is the step.
     Installing { what: str }
     Resting, Starting, Working
+    /// Another program is tracking, such as an AI agent's, or the window. This one waits for its turn.
+    Elsewhere
     Broken { why: str }
 }
 
@@ -21,6 +23,8 @@ pub struct Board {
     /// The list has been filled in. Before that, nothing may be taken for unused.
     pub told: bool = false
     pub traces: Vec<core.Trace> = []
+    /// See `slack`.
+    pub far: f64 = 1.0
     /// What isn't on the disk either, so it isn't looked for again and again.
     missed: Vec<str> = []
     /// Grows whenever `traces` changes.
@@ -50,10 +54,27 @@ pub fn Board.find(b: Board, key: str) -> Option<u64> { for i in 0..b.traces.len(
 
 pub fn Board.wants(b: Board, key: str) -> bool { for s in b.want { if s.key == key { return true } } ; false }
 
+/// A run that was dropped goes on where it stopped once it has this many frames. A shorter one is soon done again, and better in one piece.
+pub const ENOUGH: u64 = 600
+
+/// What is left to follow of `want[i]`, without its `near`: all of it, or what a trace that ends too soon lacks.
+priv fn Board.left(b: Board, i: u64) -> Option<core.Stretch> {
+    let s = b.want[i]
+    if s.dots.is_empty() { return .None }
+    if b.find(s.key) is .Some(k) {
+        if b.traces[k].done && b.traces[k].reaches(s) { return .None }
+        // It had got far enough before the bar was made shorter.
+        if s.onto.is_empty() && b.traces[k].have() > core.gap(s.from, s.to) { return .None }
+        if (b.traces[k].done || b.traces[k].have() >= ENOUGH) && b.traces[k].rest(s, b.far) is .Some(r) { return .Some(r) }
+    }
+    .Some(core.Stretch { from: s.from, to: s.to, dots: s.dots.clone(), onto: s.onto.clone(), key: s.key.clone() })
+}
+
 /// The first stretches still to be followed that go the same way and share frames: one run does them all.
 pub fn Board.next(b: Board) -> Vec<core.Stretch> {
     let left: Vec<core.Stretch> = []
-    for s in b.want { if s.dots.len() > 0 && !(b.find(s.key) is .Some(i) && b.traces[i].done && b.traces[i].reaches(s)) { left.push(s.clone()) } }
+    let of: Vec<u64> = []
+    for i in 0..b.want.len() { if b.left(i) is .Some(s) { left.push(s.clone()); of.push(i) } }
     if left.is_empty() { return [] }
     // Forwards first.
     let start: u64 = 0
@@ -77,7 +98,10 @@ pub fn Board.next(b: Board) -> Vec<core.Stretch> {
             dots += left[i].dots.len() / 2
             lo = std.num.min(lo, a)
             hi = std.num.max(hi, z)
-            out.push(left[i].clone())
+            let s = left[i].clone()
+            let w = b.want[of[i]]
+            if !w.near.is_empty() { s.near = w.near[std.num.min(core.gap(w.from, s.from) * 2, w.near.len() - 2)..w.near.len()].to_vec() }
+            out.push(move s)
         }
     }
     out
@@ -86,26 +110,26 @@ pub fn Board.next(b: Board) -> Vec<core.Stretch> {
 /// Dots in one run at most.
 pub const MOST: u64 = 6000
 
-/// A trace as a file: where it goes, its dots, then what the model said.
-fn to_bytes(t: core.Trace) -> std.bytes.Bytes {
-    let b = std.bytes.Bytes.with_capacity(32 + t.dots.len() * 8 + t.at.len() * 4)
-    for v in [MAGIC, t.from, t.to, t.dots.len()] { b.push_u64_le(v) }
-    for d in t.dots { b.push_u64_le(d.to_bits()) }
-    for v in t.at { b.push_u32_le(v.to_bits()) }
+/// The start of a trace's file: where it goes, up to frame `to`, and its dots. Then comes what the model said.
+fn head(from: u64, to: u64, dots: [f64]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(32 + dots.len * 8)
+    for v in [MAGIC, from, to, dots.len] { b.push_u64_le(v) }
+    for d in dots { b.push_u64_le(d.to_bits()) }
     b
 }
 
-/// The trace of `s`, if these bytes are all of it, or more.
+/// The trace of `s`, or as much of it as was followed.
 fn from_bytes(s: core.Stretch, b: [u8]) -> Option<core.Trace> {
     let n = s.dots.len()
     if b.len < 32 || std.bytes.load_u64_le(b, 0) != MAGIC || std.bytes.load_u64_le(b, 8) != s.from { return .None }
     let t = core.Trace.new(s)
     t.to = std.bytes.load_u64_le(b, 16)
-    if !t.reaches(s) || b.len != 32 + n * 8 + (core.gap(t.from, t.to) + 1) * n / 2 * 12 { return .None }
+    if (t.to < t.from) != (s.to < s.from) && t.to != t.from || b.len != 32 + n * 8 + (core.gap(t.from, t.to) + 1) * n / 2 * 12 { return .None }
     let from = 32 + n * 8
     t.at = Vec.with_capacity<f32>((b.len - from) / 4)
     for i in 0..(b.len - from) / 4 { t.at.push(std.f32.from_bits(std.bytes.load_u32_le(b, from + i * 4))) }
-    t.done = true
+    // One that must land on the next paint isn't done before it gets there.
+    t.done = s.onto.is_empty() || t.reaches(s)
     .Some(move t)
 }
 

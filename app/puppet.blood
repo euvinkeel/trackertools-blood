@@ -1,0 +1,132 @@
+/// The whole app without a window: `trackertools CLIP --headless`. Nothing appears on the screen, the mouse and keys stay yours, and no sound is played. Lines on standard input do what a person would, and each is answered with one line.
+///
+///     move X Y [ctrl] [shift] [alt]      down X Y [right] [ctrl] ..      up X Y ..
+///     key Enter [shift] ..               text words to type              wheel X Y POINTS [ctrl] ..
+///     state       what the app is showing, as JSON
+///     shot FILE   what the window would look like, as PNG
+///     size W H    the window's size in points
+///     pick FILE   what the next file picker will answer
+///     quit
+///
+/// What would be heard is written to the file named by `TT_SOUND` as a WAV, and what would be copied comes with `state`.
+namespace app
+
+/// Someone at the other end of standard input. `now` is there when it is on.
+pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", file: str = "" }
+
+/// Does the lines that came, and answers each. False once it should end.
+pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lines: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } {
+    if !p.on { return true }
+    // No screen sets the pace, so this does.
+    video.nap(6)
+    for _ in 0..64u64 {
+        let line = match move lines.try_recv() { .Ok(s) => s, .Err(_) => return true }
+        let answer = "ok"
+        let all = pulls(line)
+        if all.is_empty() { answer = "can't do: ${line.trim()}" }
+        for q in all {
+            match q {
+                .Event { kind, mods, a: x, b: y } => { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(kind, mods, x, y) } }
+                .Shot { file } => { let ok = false; let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.screenshot(file) }; if !ok { answer = "can't write $file" } }
+                .Size { w, h } => { let _ = r.with_window(ui.app.MAIN) { mut s => s.set_logical_size(w, h) } }
+                .Pick { file } => p.file = file.clone()
+                .State => answer = a.state(p.copied)
+                .Quit => { say("ok"); return false }
+            }
+        }
+        say(answer)
+    }
+    true
+}
+
+/// Asks for a file: a person, or what `pick` said.
+pub fn Puppet.pick(mut p: Puppet, what: str, ends: str) -> win.Pick needs { win.Os } {
+    if !p.on { return win.pick(what, ends) }
+    let file = std.mem.replace(mut p.file, "")
+    if file.is_empty() { .Cancelled } else { .Chosen { path: file } }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? } catch { std.sys.IoError { .. } => {} } }
+
+/// What one line does.
+@derive(Eq, Show) pub enum Pull { Event { kind: u32, mods: u32, a: i32, b: i32 }, Shot { file: str }, State, Size { w: u32, h: u32 }, Pick { file: str }, Quit }
+
+priv const KEYS: [(str, i32); 12] = [("Tab", 9), ("Enter", 13), ("Escape", 27), ("Space", 32), ("Backspace", 127), ("Up", 0xF700), ("Down", 0xF701), ("Left", 0xF702), ("Right", 0xF703), ("Delete", 0xF728), ("Home", 0xF729), ("End", 0xF72B)]
+
+/// Nothing if the line can't be understood.
+pub fn pulls(line: str) -> Vec<Pull> {
+    let w: Vec<str> = []
+    for x in line.trim().split(" ") { if !x.is_empty() { w.push(x.clone()) } }
+    if w.is_empty() { return [] }
+    let rest = line.trim()[w[0].len()..line.trim().len()].trim().clone()
+    let mods: u32 = 0
+    for i in 1..w.len() { mods = mods | (match w[i] { "ctrl" => 1u32, "shift" => 2u32, "alt" => 4u32, "right" => 0x10000u32, _ => 0u32 }) }
+    let (a, b) = (fine(w, 1), fine(w, 2))
+    let over = Pull.Event { kind: ui.engine.EV_MOVE, mods: mods & 7, a, b }
+    match w[0] {
+        "move" => [over]
+        "down" => [over, .Event { kind: ui.engine.EV_DOWN, mods, a, b }]
+        "up" => [.Event { kind: ui.engine.EV_UP, mods, a, b }]
+        "wheel" => [over, .Event { kind: ui.engine.EV_SCROLL, mods, a: 0, b: fine(w, 3) }]
+        "key" => {
+            if w.len() < 2 { return [] }
+            for k in KEYS { if k.0 == w[1] { return [.Event { kind: ui.engine.EV_KEY, mods, a: k.1, b: 0 }] } }
+            if w[1].len() != 1 { return [] }
+            let c = w[1].byte(0).to_i32()
+            // Letters come as text, as Windows sends them, unless Ctrl or Alt is held.
+            if (mods & 5) == 0 { [.Event { kind: ui.engine.EV_TEXT, mods, a: c, b: c }] } else { [.Event { kind: ui.engine.EV_KEY, mods, a: c, b: 0 }] }
+        }
+        "text" => { let out: Vec<Pull> = []; for c in rest.chars() { out.push(.Event { kind: ui.engine.EV_TEXT, mods: 0, a: c.to_i32(), b: c.to_i32() }) }; out }
+        "shot" => if rest.is_empty() { [] } else { [.Shot { file: rest }] }
+        "size" => if a < 1024 || b < 1024 { [] } else { [.Size { w: (a / 16).to_u32(), h: (b / 16).to_u32() }] }
+        "pick" => [.Pick { file: rest }]
+        "state" => [.State]
+        "quit" => [.Quit]
+        _ => []
+    }
+}
+
+/// The window counts in sixteenths of a point.
+priv fn fine(w: [str], i: u64) -> i32 { if i < w.len() { std.f64.round(std.num.clamp(std.num.parse_f64(w[i]) ?? 0.0, -100_000.0, 100_000.0) * 16.0).to_i32() } else { 0 } }
+
+/// Reads the lines, until `quit` or there are no more.
+pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, std.tasks.Tasks } {
+    if !on { return }
+    let r = std.io.StdinLineReader.new(std.io.Options {})
+    while true {
+        let line = (try { r.next_line()? } catch { _ => .None }) ?? "quit"
+        let last = line.trim() == "quit"
+        let _ = lines.send(move line)
+        if last { return }
+    }
+}
+
+/// What the app is showing.
+@derive(std.Json) struct Showing {
+    video: str, frames: u64, frame: u64, ready: f64, playing: bool, sharp: bool
+    /// The picture on screen: `x = left + zoom * video x`, in points.
+    zoom: f64, left: f64, top: f64
+    width: f64, height: f64, timeline: f64
+    tool: str, selected: Option<u64>, inside: Option<u64>
+    note: str, trouble: str, tracker: str, busy: bool, copied: str
+    objects: Vec<Row>
+}
+@derive(std.Json) struct Row { id: u64, name: str, first: u64, last: u64, up: Option<u64>, x: Option<f64>, y: Option<f64>, turn: f64, scale: f64, sure: bool }
+
+pub fn App.state(a: App, copied: str) -> str {
+    let rows: Vec<Row> = []
+    let f = a.seen()
+    for o in a.h_.now.objects {
+        let s = a.h_.now.place(a.paths, o.id, f)
+        let at = if s is .Some(p) { p.at } else { core.Pose {} }
+        rows.push(Row { id: o.id, name: o.name.clone(), first: o.first, last: o.last, up: o.up(), x: if s is .Some(_) { .Some(at.x) } else { .None }, y: if s is .Some(_) { .Some(at.y) } else { .None }, turn: at.turn, scale: at.scale, sure: if s is .Some(p) { p.sure } else { false } })
+    }
+    let (left, top) = a.outside(0.0, 0.0)
+    std.json.encode(Showing {
+        video: a.name.clone(), frames: a.frames.len(), frame: f, ready: a.built, playing: a.player.motion is .Play { .. }, sharp: a.sharp
+        zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.vh - a.room()
+        tool: "${a.tool}", selected: a.on, inside: a.within
+        note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"
+        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), objects: move rows
+    })
+}

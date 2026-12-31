@@ -27,8 +27,9 @@ pub fn Desk.now(d: Desk, now: u64) -> core.Heard {
 priv const PER_US: f64 = 0.048
 
 /// Plays what `desk` orders until `stop`. Positions are microseconds from the first sample.
-pub fn speak(desk: std.sync.Mutex<Desk>) needs { win.Os, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
-    let opened = win.Speaker.open()
+/// `quiet`: into a file, or nowhere if it has no name, instead of the speakers.
+pub fn speak(desk: std.sync.Mutex<Desk>, quiet: Option<str>) needs { win.Os, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let opened = if quiet is .Some(_) { Option.Some(win.Speaker.silent(std.sys.Clock.now())) } else { win.Speaker.open() }
     if move opened is .Some(s) {
         defer s.close()
         let now: core.Voice = core.Voice { at: 0.0, rate: 1.0, left: 0 }
@@ -77,6 +78,7 @@ pub fn speak(desk: std.sync.Mutex<Desk>) needs { win.Os, std.sys.Fs, std.sys.Clo
             }
             video.nap(2)
         }
+        if quiet is .Some(file) && !file.is_empty() { try { std.sys.Fs.write_atomic(file, s.wav())? } catch { std.sys.IoError { .. } => {} } }
     }
 }
 

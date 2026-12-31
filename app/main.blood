@@ -3,49 +3,50 @@ namespace app
 pub const FRAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
 pub const SOUND: ui.ExternalSlot = ui.ExternalSlot { raw: 2u32 }
 pub const CACHED: ui.ExternalSlot = ui.ExternalSlot { raw: 3u32 }
-/// The first and last slots for the images objects show.
-priv const SLOTS: (u32, u32) = (10u32, 60u32)
-
-/// Where the app keeps its things: `TT_DATA_DIR`, or its own folder in the user's local data.
-priv fn home() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("TT_DATA_DIR") is .Some(d) { return d.replace("\\", "/") }
-    "${(std.sys.Env.var("LOCALAPPDATA") ?? ".").replace("\\", "/")}/trackertools-blood"
-}
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, win.Os, ui.WindowHost } {
         let args = std.os.args()
-        let root = home()
+        let root = store.home()
         let _ = win.Os.timer_fine(1)
         defer { let _ = win.Os.timer_normal(1) }
         let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? "") }
         a.player.pace = a.settings.pace
         let check = Check { on: args.len() > 1 && args[1] == "--check", shots: if args.len() > 2 { args[2].clone() } else { "" } }
-        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let puppet = Puppet { on: args.contains("--headless"), sound: std.sys.Env.var("TT_SOUND") ?? "" }
+        let r = if puppet.on { ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
         defer r.close()
         let own = (try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }).replace("\\", "/")
-        let near = own[0..(last(own, 47u8) ?? 0)].clone()
-        // The tracker's program lies beside the app, or, while developing, in the repo above it.
-        let worker = if video.there("${near}track/worker.py") { "${near}track/worker.py" } else { "${near}../track/worker.py" }
-        let brain = track.home(root, worker)
+        let brain = track.home(root, own)
+        let shop = store.Store {}
+        let lines = std.sync.Channel.new<str>(1024)
+        defer std.sync.Channel.release(move lines)
         let next: Option<str> = .Some(if args.len() > 0 { args[0].replace("\\", "/") } else { "" })
         let .Some(tools) = video.find_tools() else {
             a.trouble = .Some("FFmpeg isn't installed. Install it, or set TT_FFMPEG to its folder.")
-            let _ = session(mut r, mut a, mut check, "", video.Tools { ffmpeg: "", ffprobe: "" }, root, brain)
+            let _ = session(mut r, mut a, mut check, mut puppet, lines, "", video.Tools { ffmpeg: "", ffprobe: "" }, root, brain, mut shop)
             return 0u8
         }
-        while next is .Some(path) { next = session(mut r, mut a, mut check, path, tools, root, brain) }
+        scope {
+            let on = puppet.on
+            let ear = fork { listen_in(on, lines) }
+            while next is .Some(path) { next = session(mut r, mut a, mut check, mut puppet, lines, path, tools, root, brain, mut shop) }
+            ear.join_ok()
+        }
         0u8
     }
 }
 
 /// One open video, from opening it until another is opened or the window closes.
-fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, path: str, tools: video.Tools, root: str, brain: track.Home) -> Option<str>
+fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, path: str, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store) -> Option<str>
     needs { ui.WindowHost, win.Os, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
     let desk = std.sync.Mutex.new(Desk { stop: path.is_empty() })
     let board = std.sync.Mutex.new(track.Board { stop: path.is_empty() })
+    let sheet = std.sync.Mutex.new(track.Sheet { stop: path.is_empty() })
     let wake = std.sync.Channel.new<u8>(16)
+    let films = std.sync.Mutex.new(video.Films { stop: path.is_empty() })
+    let call = std.sync.Channel.new<u8>(4)
     // Opened again only to change the proxy: everything else stays as it is.
     let again = a.again
     let keep: Option<u64> = if again { .Some(a.player.head()) } else { .None }
@@ -55,23 +56,32 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.player = core.Player { pace: a.settings.pace }
     a.asks = []
     a.grab = .Nothing
-    let (store, project, unread) = Store.open(root, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
-    board.with { mut b => b.dir = "${store.dir}/traces" }
     a.live = Live {}
     a.paint = Painting {}
+    let unread: Option<str> = .None
     if !again {
-        let (takes, stroke) = store.takes(project)
+        let (opened, project, why) = store.Store.open(root, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64(), "")
+        shop = move opened
+        unread = why
+        let (takes, stroke) = shop.takes(project)
         a.takes = move takes
-        a.stroke = stroke
+        a.owed = []
+        a.unsaved = .None
+        // Counted from the time, so another window or an agent never gives a take the same number.
+        a.stroke = std.num.max(stroke, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
         a.made = []
         a.near = false
         a.look = core.Look {}
+        a.within = .None
+        a.view = .None
+        a.gone = 1.0
         a.h_ = core.History { now: move project }
         a.paths = core.Paths {}
         a.on = .None
         a.tool = .Select
         a.shelf = []
     }
+    board.with { mut b => b.dir = "${shop.dir}/traces" }
     a.w = 0
     a.h = 0
     a.tall = 0
@@ -81,56 +91,63 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     let next: Option<str> = .None
     let places = "$root/proxies"
     let size = a.settings.size
+    let quiet: Option<str> = if puppet.on { .Some(puppet.sound.clone()) } else { .None }
     scope {
         let t1 = fork { video.build(reel, tools, places, size) { p => win.free_space(p) } }
         let t2 = fork { video.sharpen(reel, tools) }
         let t3 = fork { video.listen(reel, tools) }
-        let t4 = fork { speak(desk) }
+        let t4 = fork { speak(desk, quiet) }
         let t5 = fork { video.decode(reel, wake) }
         let t6 = fork { video.decode(reel, wake) }
         let t7 = fork { video.decode(reel, wake) }
         let t8 = fork { video.decode(reel, wake) }
         let t9 = fork { track.run(board, reel, tools, brain) }
         let t10 = fork { track.seek(board, reel, tools) }
+        let t11 = fork { track.plot(sheet, board) }
+        let f1 = fork { video.load(films, tools, places) { p => win.free_space(p) } }
+        let f2 = fork { video.unpack(films, call) }
+        let f3 = fork { video.unpack(films, call) }
         let s = Stage { keep }
-        let films: Vec<Film> = []
+        let cards: Vec<Card> = []
+        let turned: Vec<u8> = []
         if again { a.shelf = [] }
         while true {
-            let busy = s.turn(mut r, mut a, mut check, reel, desk, board, wake)
+            let busy = s.turn(mut r, mut a, mut check, reel, desk, board, sheet, wake)
+            let late = show_films(mut r, mut a, films, call, mut cards, mut turned)
             r.invalidate(ui.app.MAIN)
-            if busy { r.wake_now() }
+            if busy || late { r.wake_now() }
             r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.paint.to_seek > 0 { 60 } else { 500 })
+            if !puppet.turn(a, mut r, lines) { break }
             let open = r.next(mut a, { a, mut sh => sh.window(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, 1280.0, 800.0) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _ => a.on(move m) })
-            if !store.keep(a.h_.now, std.sys.Clock.now(), false) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
-            show_films(mut r, mut a, mut films)
+            a.save(mut shop, false)
             if !open || check.part > 4 { break }
             for ask in std.mem.replace(mut a.asks, []) {
                 match ask {
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
-                    .Take { number } => { for t in a.takes { if t.0 == number && !store.take(number, t.1) { a.trouble = .Some("Can't save the sketch to ${store.dir}.") } } }
                     .Install => board.with { mut b => b.install = true }
                     .Retry => board.with { mut b => b.state = .Resting }
                     .Copy => {
                         if a.motion(path) is .Some(m) {
                             let ok = false
-                            let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(m.0) }
+                            if puppet.on { puppet.copied = m.0.clone(); ok = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(m.0) } }
                             if ok { a.note = "Copied for Blender: ${m.1}" } else { a.trouble = .Some("Windows didn't let the motion be copied. Try again.") }
                         } else { a.trouble = .Some("There is no motion to copy yet.") }
                     }
                     .Save => save_json(mut a, path)
                     .Reopen => { next = .Some(path.clone()); a.again = true }
                     .Open => {
-                        match win.pick("Video", win.VIDEOS) {
+                        match puppet.pick("Video", win.VIDEOS) {
                             .Chosen { path: p } => { next = .Some(p.replace("\\", "/")); a.again = false }
                             .Cancelled => {}
                             .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
                         }
                     }
                     .Media => {
-                        match win.pick("Image", win.IMAGES) {
+                        match puppet.pick("Image or video", "${win.IMAGES};${win.VIDEOS}") {
                             .Chosen { path: p } => {
                                 let file = p.replace("\\", "/")
-                                if read_film(0, 0u32, file) is .Some(f) { a.add_media(file, f.frames[0].w.to_f64(), f.frames[0].h.to_f64()) } else { a.trouble = .Some("That image can't be read.") }
+                                films.with { mut q => q.pick(file) }
+                                a.note = "Opening ${video.name(file)}"
                             }
                             .Cancelled => {}
                             .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
@@ -143,59 +160,27 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         reel.with { mut q => q.stop = true }
         desk.with { mut d => d.stop = true }
         board.with { mut b => b.stop = true }
+        sheet.with { mut q => q.stop = true }
+        films.with { mut q => q.stop = true }
         std.sync.Channel.close(wake)
-        if !store.keep(a.h_.now, std.sys.Clock.now(), true) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
-        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok(); t9.join_ok(); t10.join_ok()
+        std.sync.Channel.close(call)
+        for c in cards { empty_slot(mut r, c.slot) }
+        a.save(mut shop, true)
+        while a.unsaved is .Some(why) {
+            if puppet.on || !win.retry("$why Your last changes will be lost.") { break }
+            a.save(mut shop, true)
+        }
+        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok(); t9.join_ok(); t10.join_ok(); t11.join_ok()
+        f1.join_ok(); f2.join_ok(); f3.join_ok()
     }
     std.sync.Channel.release(move wake)
+    std.sync.Channel.release(move call)
+    let _ = std.sync.Mutex.into_inner(move films)
     let _ = std.sync.Mutex.into_inner(move reel)
     let _ = std.sync.Mutex.into_inner(move desk)
     let _ = std.sync.Mutex.into_inner(move board)
+    let _ = std.sync.Mutex.into_inner(move sheet)
     next
-}
-
-/// Loads the image of every object that shows one, and hands the graphics card the picture due now.
-fn show_films(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut films: Vec<Film>) needs { ui.WindowHost, std.sys.Fs } {
-    let f = a.seen()
-    for i in 0..a.h_.now.objects.len() {
-        let .Media { file, .. } = a.h_.now.objects[i].kind else { continue }
-        let id = a.h_.now.objects[i].id
-        let at: Option<u64> = .None
-        let free = SLOTS.0
-        for k in 0..films.len() { if films[k].id == id && films[k].file == file { at = .Some(k) }; if films[k].slot >= free { free = films[k].slot + 1u32 } }
-        if at is .None {
-            if free > SLOTS.1 { a.trouble = .Some("This version shows at most ${SLOTS.1 - SLOTS.0 + 1u32} images."); continue }
-            // One that can't be read is remembered as empty, so it isn't tried again on every refresh.
-            if read_film(id, free, file) is .Some(k) { films.push(k) } else { films.push(Film { id, slot: free, file: file.clone() }); a.trouble = .Some("The image $file can't be read.") }
-            at = .Some(films.len() - 1)
-        }
-        if at is .Some(k) && films[k].frames.len() > 0 && a.h_.now.objects[i].there(f) {
-            let n = films[k].now(a.frames.time(f) - a.frames.time(a.h_.now.objects[i].first))
-            let .Some(s) = a.h_.now.place(a.paths, id, f) else { continue }
-            let turn = if std.f64.abs(s.at.turn) < 0.0005 { 0.0 } else { s.at.turn }
-            // A turned image is drawn here at the size it has on screen, and again when that changes by a tenth.
-            let scale = if turn == 0.0 { 1.0 } else { std.num.min(s.at.scale * a.zoom(), 1.0) }
-            if films[k].up == .Some(n) && std.f64.abs(films[k].turn - turn) < 0.0005 && scale < films[k].scale * 1.1 && scale > films[k].scale * 0.9 { continue }
-            let w = films[k].frames[n].w.to_u64()
-            let h = films[k].frames[n].h.to_u64()
-            let slot = ui.ExternalSlot { raw: films[k].slot }
-            let card = Shown { id, slot: films[k].slot }
-            if turn == 0.0 {
-                let _ = r.with_window(ui.app.MAIN) { mut q => let _ = q.upload_external(slot, films[k].frames[n].pixels, w, h, ui.PixelOrder.Rgba8) }
-            } else {
-                let t = core.turned(films[k].frames[n].pixels, w, h, turn, scale)
-                card.w = t.w.to_f64() / scale / w.to_f64()
-                card.h = t.h.to_f64() / scale / h.to_f64()
-                let _ = r.with_window(ui.app.MAIN) { mut q => let _ = q.upload_external(slot, t.px, t.w, t.h, ui.PixelOrder.Rgba8) }
-            }
-            let have = false
-            for q in 0..a.shelf.len() { if a.shelf[q].id == id { a.shelf[q] = card; have = true } }
-            if !have { a.shelf.push(card) }
-            films[k].up = .Some(n)
-            films[k].turn = turn
-            films[k].scale = scale
-        }
-    }
 }
 
 /// What the sound's picture was last painted from.
@@ -217,7 +202,7 @@ struct Stage {
 }
 
 /// Everything between two refreshes: time passes, workers are told what is wanted, and a new picture goes up. True while something is moving.
-fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, board: std.sync.Mutex<track.Board>, wake: std.sync.Channel<u8>) -> bool
+fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, board: std.sync.Mutex<track.Board>, sheet: std.sync.Mutex<track.Sheet>, wake: std.sync.Channel<u8>) -> bool
     needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let dt = if s.then == 0 { 0 } else { now - s.then }
@@ -279,7 +264,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     }
     a.follow_on(now)
     a.follow_pace(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
-    if a.frames.len() > 0 { a.work(); a.trade(board, now) }
+    if a.frames.len() > 0 { a.work(); a.trade(board, sheet) }
     if a.player.take_order() is .Some(o) {
         let off = zero.to_f64()
         let to: Option<core.Order> = match o {
@@ -302,6 +287,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         if a.w == 0 { a.w = p.w; a.h = p.h }
         if place is .Some(i) { reel.with { mut q => q.held[i] = .Ready { frame: p.frame }; q.pictures[i] = move p; q.shown = a.player.shown } }
     }
+    a.look_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     if a.frames.len() > 0 && !a.sharp { for _ in 0..4u64 { let _ = wake.try_send(1u8) } }
 
     // The sound's picture changes when the timeline moves, or up to ten times a second while more is ready.
@@ -335,5 +321,5 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             if heard is .At { us } { check.tally.heard += 1; let d = std.f64.abs(us - a.player.at); if check.tally.turns > 60 && d > check.tally.off_worst { check.tally.off_worst = d } }
         }
     }
-    !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
+    a.gone < 1.0 || !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
 }

@@ -18,12 +18,13 @@ pub fn Example.key(e: Example) -> str { fingerprint("look ${e.frame} ${e.x} ${e.
 @derive(Copy) priv struct Maybe { there: bool, x: f64, y: f64, look: u64, cost: f64, sum: f64, from: u64 }
 
 /// What a frame without the thing costs: as much as the most alike places this video has elsewhere. Every frame's second best place, which can't be the thing too, tells how alike that is.
-priv fn gone(looks: [Example], found: [Found], lo: u64, hi: u64) -> f64 {
-    let v: Vec<f64> = []
-    for l in looks { for q in found { if q.key == l.key() { for f in lo..std.num.min(hi + 1, q.have.len()) { if q.have[f] { v.push(q.at[(f * HITS + 1) * 3 + 2].to_f64()) } } } } }
+priv fn gone(from: [(u64, u64)], found: [Found], lo: u64, hi: u64) -> f64 {
+    // Likenesses are never below 0, so their bits sort the same way, and whole numbers sort faster.
+    let v: Vec<u64> = []
+    for s in from { let q = found[s.1]; for f in lo..std.num.min(hi + 1, q.have.len()) { if q.have[f] { v.push(q.at[(f * HITS + 1) * 3 + 2].to_bits().to_u64()) } } }
     if v.is_empty() { return 0.42 }
-    v.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
-    std.num.clamp(1.0 - v[v.len() * 99 / 100], 0.15, 0.45)
+    v.sort_u64()
+    std.num.clamp(1.0 - std.f32.from_bits(v[v.len() * 99 / 100].to_u32()).to_f64(), 0.15, 0.45)
 }
 /// What coming, going or a jump costs, and what being outside the guide's box costs at most. Set by trying: these, and anything near them, did best on the owner's cursor clips.
 priv const JUMP: f64 = 0.1
@@ -31,57 +32,62 @@ priv const ASTRAY: f64 = 0.1
 
 /// The likeliest path through the places: alike on every frame, without needless jumps, near the guide, and exactly where the owner showed it. `slack` is how far something may go in one frame before it is a jump. Dynamic programming: the best way to each place on a frame comes from the best ways to those before.
 pub fn chosen(id: u64, looks: [Example], found: [Found], guide: [Option<Seen>], lo: u64, hi: u64, slack: f64) -> Path {
-    let all: Vec<Vec<Maybe>> = Vec.with_capacity<Vec<Maybe>>(hi - lo + 1)
-    let searched: Vec<bool> = []
-    let none = gone(looks, found, lo, hi)
+    // Each look with the search for it.
+    let from: Vec<(u64, u64)> = []
+    for l in 0..looks.len { let key = looks[l].key(); for i in 0..found.len { if found[i].key == key { from.push((l, i)) } } }
+    let none = gone(from, found, lo, hi)
+    let n = hi - lo + 1
+    // Every frame's places, one frame after the other. Those of the frame before start at `was`. `from` is a place in this list.
+    let all: Vec<Maybe> = Vec.with_capacity<Maybe>(n * (1 + from.len() * HITS))
+    let searched: Vec<bool> = Vec.with_capacity<bool>(n)
+    let was: u64 = 0
     for f in lo..hi + 1 {
+        let here = all.len()
         // The first one stands for "not to be seen".
-        let now: Vec<Maybe> = [Maybe { there: false, x: 0.0, y: 0.0, look: 0, cost: none, sum: 0.0, from: 0 }]
+        all.push(Maybe { there: false, x: 0.0, y: 0.0, look: 0, cost: none, sum: 0.0, from: 0 })
         let near: Option<Seen> = if f - lo < guide.len { guide[f - lo] } else { .None }
         let looked = false
-        for l in 0..looks.len {
-            for q in found {
-                if q.key != looks[l].key() || f >= q.have.len() || !q.have[f] { continue }
-                looked = true
-                for i in 0..HITS {
-                    let k = (f * HITS + i) * 3
-                    let like = q.at[k + 2].to_f64()
-                    if like <= 0.0 { continue }
-                    let x = q.at[k].to_f64()
-                    let y = q.at[k + 1].to_f64()
-                    now.push(Maybe { there: true, x, y, look: l, cost: 1.0 - like + (if near is .Some(g) { ASTRAY * std.num.min(outside_of(g, x, y), 1.0) } else { 0.0 }), sum: 0.0, from: 0 })
-                }
+        for s in from {
+            let q = found[s.1]
+            if f >= q.have.len() || !q.have[f] { continue }
+            looked = true
+            for i in 0..HITS {
+                let k = (f * HITS + i) * 3
+                let like = q.at[k + 2].to_f64()
+                if like <= 0.0 { continue }
+                let x = q.at[k].to_f64()
+                let y = q.at[k + 1].to_f64()
+                all.push(Maybe { there: true, x, y, look: s.0, cost: 1.0 - like + (if near is .Some(g) { ASTRAY * std.num.min(outside_of(g, x, y), 1.0) } else { 0.0 }), sum: 0.0, from: 0 })
             }
         }
-        for l in 0..looks.len { if looks[l].frame == f { now = [Maybe { there: true, x: looks[l].x + looks[l].w / 2.0, y: looks[l].y + looks[l].h / 2.0, look: l, cost: 0.0, sum: 0.0, from: 0 }]; looked = true } }
-        if all.len() > 0 {
-            let was = all[all.len() - 1].clone()
-            for i in 0..now.len() {
-                let best = std.f64.MAX
-                for j in 0..was.len() {
-                    let step = if !now[i].there && !was[j].there { 0.0 } else if !now[i].there || !was[j].there { JUMP } else {
-                        let dx = now[i].x - was[j].x
-                        let dy = now[i].y - was[j].y
-                        JUMP * std.num.min(std.f64.sqrt(dx * dx + dy * dy) / slack, 1.0) + (if now[i].look != was[j].look { 0.02 } else { 0.0 })
-                    }
-                    if was[j].sum + step < best { best = was[j].sum + step; now[i].from = j }
+        for l in 0..looks.len { if looks[l].frame == f { all.truncate(here); all.push(Maybe { there: true, x: looks[l].x + looks[l].w / 2.0, y: looks[l].y + looks[l].h / 2.0, look: l, cost: 0.0, sum: 0.0, from: 0 }); looked = true } }
+        for i in here..all.len() {
+            let m = all[i]
+            if f == lo { all[i].sum = m.cost; continue }
+            let best = std.f64.MAX
+            for j in was..here {
+                let w = all[j]
+                let step = if !m.there && !w.there { 0.0 } else if !m.there || !w.there { JUMP } else {
+                    let dx = m.x - w.x
+                    let dy = m.y - w.y
+                    JUMP * std.num.min(std.f64.sqrt(dx * dx + dy * dy) / slack, 1.0) + (if m.look != w.look { 0.02 } else { 0.0 })
                 }
-                now[i].sum = best + now[i].cost
+                if w.sum + step < best { best = w.sum + step; m.from = j }
             }
-        } else { for i in 0..now.len() { now[i].sum = now[i].cost } }
-        all.push(move now)
+            m.sum = best + m.cost
+            all[i] = m
+        }
+        was = here
         searched.push(looked)
     }
-    let seen: Vec<Option<Seen>> = Vec.filled<Option<Seen>>(all.len(), .None)
-    let i: u64 = 0
-    let n = all.len()
-    for j in 0..all[n - 1].len() { if all[n - 1][j].sum < all[n - 1][i].sum { i = j } }
+    let seen: Vec<Option<Seen>> = Vec.filled<Option<Seen>>(n, .None)
+    let i = was
+    for j in was..all.len() { if all[j].sum < all[i].sum { i = j } }
     for back in 0..n {
-        let f = n - 1 - back
-        let m = all[f][i]
+        let m = all[i]
         if m.there {
             let e = looks[m.look]
-            seen[f] = .Some(Seen { at: Pose { x: m.x, y: m.y }, l: e.w / 2.0, t: e.h / 2.0, r: e.w / 2.0, b: e.h / 2.0 })
+            seen[n - 1 - back] = .Some(Seen { at: Pose { x: m.x, y: m.y }, l: e.w / 2.0, t: e.h / 2.0, r: e.w / 2.0, b: e.h / 2.0 })
         }
         i = m.from
     }
@@ -89,7 +95,7 @@ pub fn chosen(id: u64, looks: [Example], found: [Found], guide: [Option<Seen>], 
     let last: Option<Seen> = .None
     for f in 0..n { if seen[f] is .Some(s) { last = .Some(s) } else if searched[f] && last is .Some(s) { seen[f] = .Some(Seen { sure: false, ..s }) } }
     bridge(mut seen)
-    Path { id, first: lo, seen: move seen }
+    Path.of(id, lo, move seen)
 }
 
 /// How far a place lies outside a box, in half sizes of the box. 0 inside.

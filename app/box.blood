@@ -47,17 +47,6 @@ pub fn App.rub_look(mut a: App) {
     if !left.is_empty() { a.look_again(p.0, left, a.h_.now.objects[i].first, a.h_.now.objects[i].last) }
 }
 
-/// Chooses every pattern's path again from what has been found.
-pub fn App.choose(mut a: App, found: [core.Found]) {
-    for i in 0..a.h_.now.objects.len() {
-        let .Pattern { looks } = a.h_.now.objects[i].kind else { continue }
-        let o = a.h_.now.objects[i].clone()
-        let near: Vec<Option<core.Seen>> = []
-        if o.guide is .Some(g) { for f in o.first..o.last + 1 { near.push(a.h_.now.path(a.paths, g, f)) } }
-        a.paths.put(core.chosen(o.id, looks, found, near, o.first, o.last, a.wide / 24.0))
-    }
-}
-
 /// The box being drawn.
 priv fn frame_look(a: App, mut v: ui.View<Msg>, room: f64) {
     let .Box { x, y } = a.grab else { return }

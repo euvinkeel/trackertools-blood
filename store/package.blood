@@ -1,0 +1,7 @@
+/// Where the owner's work is kept, for the window and for AI agents alike.
+Package {
+    name: "store"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Env]
+    deps: [Dep { name: "core", source: .Workspace }]
+}

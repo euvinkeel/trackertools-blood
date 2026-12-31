@@ -1,0 +1,9 @@
+namespace app
+
+test "a line does what a person would" {
+    assert pulls("down 10 20.5 right") == [.Event { kind: 3, mods: 0, a: 160, b: 328 }, .Event { kind: 4, mods: 0x10000, a: 160, b: 328 }]
+    assert pulls("key s") == [.Event { kind: 8, mods: 0, a: 115, b: 115 }] && pulls("key z ctrl shift") == [.Event { kind: 7, mods: 3, a: 122, b: 0 }]
+    assert pulls("  shot C:/my shots/a b.png ") == [.Shot { file: "C:/my shots/a b.png" }]
+    assert pulls("text é b").len() == 3 && pulls("size 800 600") == [.Size { w: 800, h: 600 }]
+    for bad in ["", "jump", "key", "key Nothing", "shot", "size 1 1"] { assert pulls(bad).is_empty() }
+}

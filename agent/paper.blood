@@ -1,0 +1,157 @@
+/// The picture `look` draws on.
+namespace agent
+
+struct Paper { w: u64, h: u64, px: Vec<u8> }
+
+/// A tile: where it is on the paper, and what part of the video it shows, `k` points for a pixel.
+@derive(Copy) struct On { x: i64, y: i64, w: i64, h: i64, part: Part, k: f64 }
+
+/// The window's colours.
+priv const TINTS: [u32; 8] = [0x4FA3FF, 0xFF8A4C, 0x5FD38D, 0xE879C6, 0xF2C94C, 0x9B8CFF, 0x4DD0E1, 0xFF6B6B]
+priv const WHITE: u32 = 0xFFFFFF
+
+fn Paper.new(w: u64, h: u64) -> Paper { let px: Vec<u8> = Vec.with_capacity<u8>(w * h * 4); for _ in 0..w * h { px.push(24u8); px.push(24u8); px.push(26u8); px.push(255u8) }; Paper { w, h, px } }
+
+priv fn Paper.dot(mut p: Paper, x: i64, y: i64, rgb: u32, a: f64) {
+    if x < 0 || y < 0 || x >= p.w.to_i64() || y >= p.h.to_i64() { return }
+    let i = (y.to_u64() * p.w + x.to_u64()) * 4
+    for c in 0..3u64 { let v = ((rgb >> (16 - 8 * c).to_u32()) & 255).to_f64(); p.px[i + c] = (p.px[i + c].to_f64() * (1.0 - a) + v * a + 0.5).to_u8() }
+}
+
+/// A dot of a tile, given by its place there.
+priv fn Paper.put(mut p: Paper, on: On, x: i64, y: i64, rgb: u32, a: f64) { if x >= 0 && y >= 0 && x < on.w && y < on.h { p.dot(on.x + x, on.y + y, rgb, a) } }
+
+/// The part of the frame, from a picture of the whole frame that is `sw` x `sh`.
+fn Paper.paint(mut p: Paper, px: [u8], sw: u64, sh: u64, wide: f64, hd: bool, on: On) {
+    let k = sw.to_f64() / wide
+    let half = sw / 2
+    let u0 = sw * sh
+    let v0 = u0 + half * (sh / 2)
+    let (rv, gu, gv, bu): (f64, f64, f64, f64) = if hd { (1.793, 0.213, 0.533, 2.112) } else { (1.596, 0.392, 0.813, 2.017) }
+    for y in 0..on.h.to_u64() {
+        let sy = std.num.clamp((on.part.y + (y.to_f64() + 0.5) / on.k) * k - 0.5, 0.0, (sh - 1).to_f64())
+        let y0 = sy.to_u64()
+        let y1 = std.num.min(y0 + 1, sh - 1)
+        let fy = sy - y0.to_f64()
+        let cy = std.num.min(y0 / 2, sh / 2 - 1)
+        for x in 0..on.w.to_u64() {
+            let sx = std.num.clamp((on.part.x + (x.to_f64() + 0.5) / on.k) * k - 0.5, 0.0, (sw - 1).to_f64())
+            let x0 = sx.to_u64()
+            let x1 = std.num.min(x0 + 1, sw - 1)
+            let fx = sx - x0.to_f64()
+            let top = px[y0 * sw + x0].to_f64() * (1.0 - fx) + px[y0 * sw + x1].to_f64() * fx
+            let low = px[y1 * sw + x0].to_f64() * (1.0 - fx) + px[y1 * sw + x1].to_f64() * fx
+            let l = 1.164 * (top * (1.0 - fy) + low * fy - 16.0)
+            let c = cy * half + std.num.min(x0 / 2, half - 1)
+            let u = px[u0 + c].to_f64() - 128.0
+            let v = px[v0 + c].to_f64() - 128.0
+            let i = ((on.y.to_u64() + y) * p.w + on.x.to_u64() + x) * 4
+            p.px[i] = std.num.clamp(l + rv * v, 0.0, 255.0).to_u8()
+            p.px[i + 1] = std.num.clamp(l - gu * u - gv * v, 0.0, 255.0).to_u8()
+            p.px[i + 2] = std.num.clamp(l + bu * u, 0.0, 255.0).to_u8()
+        }
+    }
+}
+
+/// The distance between two lines of the grid: a round number of video pixels, far enough apart for its number.
+fn step(k: f64) -> f64 {
+    let s = 1.0
+    while true { for m in [1.0f64, 2.0, 5.0] { if s * m * k >= 64.0 { return s * m } }; s = s * 10.0 }
+    s
+}
+
+fn Paper.grid(mut p: Paper, on: On) {
+    let s = step(on.k)
+    let g = std.f64.ceil(on.part.x / s) * s
+    while g < on.part.x + on.part.w { let x = ((g - on.part.x) * on.k).to_i64(); for y in 0..on.h { p.put(on, x, y, if y % 8 < 4 { WHITE } else { 0u32 }, 0.22) }; g += s }
+    g = std.f64.ceil(on.part.y / s) * s
+    while g < on.part.y + on.part.h { let y = ((g - on.part.y) * on.k).to_i64(); for x in 0..on.w { p.put(on, x, y, if x % 8 < 4 { WHITE } else { 0u32 }, 0.22) }; g += s }
+}
+
+/// The video's own pixel numbers along the top and the left.
+fn Paper.rulers(mut p: Paper, on: On) {
+    let s = step(on.k)
+    let g = std.f64.ceil(on.part.x / s) * s
+    while g < on.part.x + on.part.w {
+        let x = on.x + ((g - on.part.x) * on.k).to_i64()
+        for i in 1..5i64 { p.dot(x, on.y - i, WHITE, 0.8) }
+        let t = "${g.to_u64()}"
+        // The last one may not reach into the next tile.
+        if x + 3 + t.len().to_i64() * 12 <= on.x + on.w + 2 { p.write(x + 3, on.y - 18, t, WHITE) }
+        g += s
+    }
+    g = std.f64.ceil(on.part.y / s) * s
+    while g < on.part.y + on.part.h {
+        let y = on.y + ((g - on.part.y) * on.k).to_i64()
+        for i in 1..5i64 { p.dot(on.x - i, y, WHITE, 0.8) }
+        let t = "${g.to_u64()}"
+        if y + 14 <= on.y + on.h { p.write(on.x - 6 - t.len().to_i64() * 12, y, t, WHITE) }
+        g += s
+    }
+}
+
+/// The frame's number in the tile's corner.
+fn Paper.label(mut p: Paper, on: On) { let t = "F${on.part.frame}"; p.tag(on, 4, 4, t, WHITE) }
+
+/// An object as the window draws it: its box, or a cross where it has none, and its number.
+fn Paper.object(mut p: Paper, o: core.Object, s: core.Seen, on: On) {
+    let rgb = TINTS[o.id % 8]
+    let turn = if o.tracked() { 0.0 } else { s.at.turn }
+    let base = core.Pose { x: s.at.x, y: s.at.y, scale: 1.0, turn }
+    let at: Vec<(f64, f64)> = []
+    for c in [(-s.l, -s.t), (s.r, -s.t), (s.r, s.b), (-s.l, s.b)] { let q = base.carry(core.Pose { x: c.0, y: c.1 }); at.push(((q.x - on.part.x) * on.k, (q.y - on.part.y) * on.k)) }
+    let x = (s.at.x - on.part.x) * on.k
+    let y = (s.at.y - on.part.y) * on.k
+    if s.l + s.r > 0.0 { for i in 0..4u64 { p.line(on, at[i], at[(i + 1) % 4], rgb, !s.sure) } }
+    p.line(on, (x - 6.0, y), (x + 6.0, y), rgb, false)
+    p.line(on, (x, y - 6.0), (x, y + 6.0), rgb, false)
+    // The number goes over the box's corner, or inside if there is no room.
+    let ly = if at[0].1 >= 18.0 { at[0].1 - 18.0 } else { at[0].1 + 3.0 }
+    let lx = if s.l + s.r > 0.0 { at[0].0 } else { at[0].0 + 8.0 }
+    if x > -40.0 && y > -40.0 && x < on.w.to_f64() + 40.0 && y < on.h.to_f64() + 40.0 {
+        let t = "#${o.id}"
+        p.tag(on, std.num.clamp(lx.to_i64(), 0, std.num.max(on.w - t.len().to_i64() * 12 - 4, 0)), std.num.clamp(ly.to_i64(), 0, std.num.max(on.h - 18, 0)), t, rgb)
+    }
+}
+
+priv fn Paper.line(mut p: Paper, on: On, a: (f64, f64), b: (f64, f64), rgb: u32, broken: bool) {
+    let long = std.num.max(std.f64.abs(b.0 - a.0), std.f64.abs(b.1 - a.1))
+    // Far outside there is nothing to see, however long the line.
+    let n = std.num.min(std.f64.ceil(long).to_u64(), 20_000)
+    for pass in 0..2u64 {
+        for i in 0..n + 1 {
+            if broken && i % 12 >= 7 { continue }
+            let u = if n == 0 { 0.0 } else { i.to_f64() / n.to_f64() }
+            let x = std.f64.round(a.0 + (b.0 - a.0) * u).to_i64()
+            let y = std.f64.round(a.1 + (b.1 - a.1) * u).to_i64()
+            if pass == 0 { for dx in -1..3i64 { for dy in -1..3i64 { if dx == -1 || dx == 2 || dy == -1 || dy == 2 { p.put(on, x + dx, y + dy, 0u32, 0.3) } } } }
+            else { p.put(on, x, y, rgb, 1.0); p.put(on, x + 1, y, rgb, 1.0); p.put(on, x, y + 1, rgb, 1.0); p.put(on, x + 1, y + 1, rgb, 1.0) }
+        }
+    }
+}
+
+/// Text on a dark patch, inside a tile.
+priv fn Paper.tag(mut p: Paper, on: On, x: i64, y: i64, t: str, rgb: u32) {
+    for b in 0..18i64 { for a in 0..t.len().to_i64() * 12 + 4 { p.put(on, x + a, y + b, 0x101012u32, 0.75) } }
+    p.write(on.x + x + 3, on.y + y + 2, t, rgb)
+}
+
+/// Digits, `#` and `F`, 5 x 7 dots each, drawn twice as large. A row is five bits.
+priv const GLYPHS: [[u8; 7]; 12] = [
+    [14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [31, 2, 4, 2, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2]
+    [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12]
+    [10, 10, 31, 10, 31, 10, 10], [31, 16, 16, 30, 16, 16, 16]
+]
+
+fn Paper.write(mut p: Paper, x: i64, y: i64, t: str, rgb: u32) {
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let g = if b >= 48u8 && b <= 57u8 { (b - 48u8).to_u64() } else if b == 35u8 { 10 } else { 11 }
+        for r in 0..7u64 { for c in 0..5u64 {
+            if (GLYPHS[g][r] >> (4 - c).to_u8()) & 1u8 == 0u8 { continue }
+            let ax = x + (i * 12 + c * 2).to_i64()
+            let ay = y + (r * 2).to_i64()
+            for q in 0..4i64 { p.dot(ax + q % 2, ay + q / 2, rgb, 1.0) }
+        } }
+    }
+}

@@ -4,55 +4,107 @@ namespace core
 /// A turned picture and its size: RGBA, clear where the picture doesn't reach.
 pub struct Turned { pub px: Vec<u8>, pub w: u64, pub h: u64 }
 
-/// The `w` x `h` RGBA picture `px`, turned clockwise by `turn` radians and made `scale` times its size, about its middle.
-pub fn turned(px: [u8], w: u64, h: u64, turn: f64, scale: f64) -> Turned {
+/// How a `w` x `h` RGBA picture is turned into one of `ow` x `oh`. Each row can be worked out on its own.
+@derive(Copy) pub struct Turning { w: u64, h: u64, pub ow: u64, pub oh: u64, c: f64, s: f64 }
+
+/// Clockwise by `turn` radians and `scale` times its size, about its middle.
+pub fn Turning.new(w: u64, h: u64, turn: f64, scale: f64) -> Turning {
     let c = std.f64.cos(turn)
     let s = std.f64.sin(turn)
     let fw = w.to_f64() * scale
     let fh = h.to_f64() * scale
     let ow = std.num.clamp(std.f64.ceil(std.f64.abs(fw * c) + std.f64.abs(fh * s) - 0.0001), 1.0, 4096.0).to_u64()
     let oh = std.num.clamp(std.f64.ceil(std.f64.abs(fw * s) + std.f64.abs(fh * c) - 0.0001), 1.0, 4096.0).to_u64()
-    let out: Vec<u8> = Vec.filled<u8>(ow * oh * 4, 0u8)
     let k = 1.0 / std.num.max(scale, 0.000001)
-    for y in 0..oh {
-        for x in 0..ow {
-            let dx = (x.to_f64() + 0.5 - ow.to_f64() / 2.0) * k
-            let dy = (y.to_f64() + 0.5 - oh.to_f64() / 2.0) * k
-            let sx = dx * c + dy * s + w.to_f64() / 2.0 - 0.5
-            let sy = dy * c - dx * s + h.to_f64() / 2.0 - 0.5
-            if sx <= -1.0 || sy <= -1.0 || sx >= w.to_f64() || sy >= h.to_f64() { continue }
-            let x0 = std.f64.floor(sx)
-            let y0 = std.f64.floor(sy)
-            let u = (sx - x0).to_f32()
-            let v = (sy - y0).to_f32()
-            // Colours are weighed by how solid they are, so clear pixels don't darken the edges.
-            let r: f32 = 0.0
-            let g: f32 = 0.0
-            let b: f32 = 0.0
-            let a: f32 = 0.0
-            for j in 0..4u64 {
-                let qx = x0.to_i64() + (j % 2).to_i64()
-                let qy = y0.to_i64() + (j / 2).to_i64()
-                if qx < 0 || qy < 0 || qx >= w.to_i64() || qy >= h.to_i64() { continue }
-                let p = (qy.to_u64() * w + qx.to_u64()) * 4
-                let part = (if j % 2 == 0 { 1.0 - u } else { u }) * (if j / 2 == 0 { 1.0 - v } else { v }) * px[p + 3].to_f32()
-                a += part
-                r += part * px[p].to_f32()
-                g += part * px[p + 1].to_f32()
-                b += part * px[p + 2].to_f32()
-            }
-            if a < 0.5 { continue }
-            let p = (y * ow + x) * 4
-            out[p] = byte(r / a)
-            out[p + 1] = byte(g / a)
-            out[p + 2] = byte(b / a)
-            out[p + 3] = byte(a)
-        }
-    }
-    Turned { px: move out, w: ow, h: oh }
+    Turning { w, h, ow, oh, c: c * k, s: s * k }
 }
 
-priv fn byte(v: f32) -> u8 { std.num.clamp(v + 0.5, 0.0, 255.0).to_u32().to_u8() }
+/// Where `from + x * by` lies inside -1 to `size`: the first such `x`, and the one after the last, of `n`.
+priv fn within(from: f64, by: f64, size: f64, n: f64) -> (f64, f64) {
+    if std.f64.abs(by) < 0.0000001 { return if from > -1.0 && from < size { (0.0, n) } else { (0.0, 0.0) } }
+    let a = (-1.0 - from) / by
+    let b = (size - from) / by
+    (std.num.clamp(std.f64.floor(std.num.min(a, b)), 0.0, n), std.num.clamp(std.f64.ceil(std.num.max(a, b)) + 1.0, 0.0, n))
+}
+
+/// Writes row `y` of the turned picture `px` into `row`.
+@overflow(wrap)
+pub fn Turning.row(t: Turning, px: [u8], y: u64, mut row: [u8]) {
+    let dx = 0.5 - t.ow.to_f64() / 2.0
+    let dy = y.to_f64() + 0.5 - t.oh.to_f64() / 2.0
+    let sx = dx * t.c + dy * t.s + t.w.to_f64() / 2.0 - 0.5
+    let sy = dy * t.c - dx * t.s + t.h.to_f64() / 2.0 - 0.5
+    let (a, b) = within(sx, t.c, t.w.to_f64(), t.ow.to_f64())
+    let (d, e) = within(sy, -t.s, t.h.to_f64(), t.ow.to_f64())
+    let from = std.num.max(a, d).to_u64()
+    let to = std.num.max(std.num.min(b, e).to_u64(), from)
+    for x in 0..from { std.bytes.store_u32_le_slice(mut row, x * 4, 0u32) }
+    for x in to..t.ow { std.bytes.store_u32_le_slice(mut row, x * 4, 0u32) }
+    // Places in the picture, in 65536ths of a pixel.
+    let bx = (t.c * 65536.0).to_i64()
+    let by = (-t.s * 65536.0).to_i64()
+    let fx = ((sx + t.c * from.to_f64()) * 65536.0).to_i64()
+    let fy = ((sy - t.s * from.to_f64()) * 65536.0).to_i64()
+    let line = t.w * 4
+    for x in from..to {
+        let x0 = fx >> 16
+        let y0 = fy >> 16
+        let u = ((fx >> 8) & 255).to_u32()
+        let v = ((fy >> 8) & 255).to_u32()
+        fx += bx
+        fy += by
+        let c: u32 = if x0 >= 0 && y0 >= 0 && x0 + 1 < t.w.to_i64() && y0 + 1 < t.h.to_i64() {
+            let p = y0.to_u64() * line + x0.to_u64() * 4
+            colour(std.bytes.load_u32_le(px, p), std.bytes.load_u32_le(px, p + 4), std.bytes.load_u32_le(px, p + line), std.bytes.load_u32_le(px, p + line + 4), u, v)
+        } else { colour(t.at(px, x0, y0), t.at(px, x0 + 1, y0), t.at(px, x0, y0 + 1), t.at(px, x0 + 1, y0 + 1), u, v) }
+        std.bytes.store_u32_le_slice(mut row, x * 4, c)
+    }
+}
+
+/// A pixel, or clear outside the picture.
+priv fn Turning.at(t: Turning, px: [u8], x: i64, y: i64) -> u32 {
+    if x < 0 || y < 0 || x >= t.w.to_i64() || y >= t.h.to_i64() { 0u32 } else { std.bytes.load_u32_le(px, (y.to_u64() * t.w + x.to_u64()) * 4) }
+}
+
+/// The colour between four pixels, `u` and `v` 256ths of the way across and down.
+@inline @overflow(wrap)
+priv fn colour(a: u32, b: u32, c: u32, d: u32, u: u32, v: u32) -> u32 {
+    if (a & b & c & d) >= 0xFF000000u32 {
+        // Two colours at a time, with room for the sum between them.
+        let m: u32 = 0x00FF00FF
+        let r0 = (((a & m) * (256u32 - u) + (b & m) * u) >> 8) & m
+        let r1 = (((c & m) * (256u32 - u) + (d & m) * u) >> 8) & m
+        let g0 = ((((a >> 8) & m) * (256u32 - u) + ((b >> 8) & m) * u) >> 8) & m
+        let g1 = ((((c >> 8) & m) * (256u32 - u) + ((d >> 8) & m) * u) >> 8) & m
+        return ((((r0 * (256u32 - v) + r1 * v) >> 8) & m) | ((g0 * (256u32 - v) + g1 * v) & 0xFF00FF00u32)) | 0xFF000000u32
+    }
+    if (a | b | c | d) < 0x01000000u32 { return 0u32 }
+    // Colours are weighed by how solid they are, so clear pixels don't darken the edges.
+    let wa = (256u32 - u) * (256u32 - v) * (a >> 24)
+    let wb = u * (256u32 - v) * (b >> 24)
+    let wc = (256u32 - u) * v * (c >> 24)
+    let wd = u * v * (d >> 24)
+    let all = wa + wb + wc + wd
+    if all < 32768u32 { return 0u32 }
+    // Down to 16 bits, so a colour times all the weight still fits.
+    let ia = wa >> 8
+    let ib = wb >> 8
+    let ic = wc >> 8
+    let id = wd >> 8
+    let k = ia + ib + ic + id
+    let r = ((a & 255u32) * ia + (b & 255u32) * ib + (c & 255u32) * ic + (d & 255u32) * id + k / 2u32) / k
+    let g = (((a >> 8) & 255u32) * ia + ((b >> 8) & 255u32) * ib + ((c >> 8) & 255u32) * ic + ((d >> 8) & 255u32) * id + k / 2u32) / k
+    let l = (((a >> 16) & 255u32) * ia + ((b >> 16) & 255u32) * ib + ((c >> 16) & 255u32) * ic + ((d >> 16) & 255u32) * id + k / 2u32) / k
+    r | (g << 8) | (l << 16) | (((all + 32768u32) >> 16) << 24)
+}
+
+/// The `w` x `h` RGBA picture `px`, turned clockwise by `turn` radians and made `scale` times its size, about its middle.
+pub fn turned(px: [u8], w: u64, h: u64, turn: f64, scale: f64) -> Turned {
+    let t = Turning.new(w, h, turn, scale)
+    let out: Vec<u8> = Vec.filled<u8>(t.ow * t.oh * 4, 0u8)
+    for y in 0..t.oh { t.row(px, y, mut out[y * t.ow * 4..(y + 1) * t.ow * 4]) }
+    Turned { px: move out, w: t.ow, h: t.oh }
+}
 
 test "a picture turned a quarter clockwise" {
     // Red on the left, green on the right.
@@ -67,4 +119,21 @@ test "a picture turned a quarter clockwise" {
     assert g == r + 1
     let same = turned(px, 2, 1, 0.0, 1.0)
     assert same.px == px && same.w == 2
+}
+
+test "a turned picture keeps its colour up to its edge, half clear or not" {
+    for a in [255u8, 128u8] {
+        let px: Vec<u8> = []
+        for _ in 0..40u64 * 20 { px.push(200u8); px.push(100u8); px.push(50u8); px.push(a) }
+        let t = turned(px, 40, 20, 0.5, 1.5)
+        let seen: u64 = 0
+        for i in 0..t.w * t.h {
+            if t.px[i * 4 + 3] == 0u8 { continue }
+            assert core.gap(t.px[i * 4].to_u64(), 200) <= 2 && core.gap(t.px[i * 4 + 1].to_u64(), 100) <= 2 && core.gap(t.px[i * 4 + 2].to_u64(), 50) <= 2
+            assert t.px[i * 4 + 3] <= a
+            if t.px[i * 4 + 3] >= a - 2u8 { seen += 1 }
+        }
+        // 60 x 30 on screen, less the soft edge.
+        assert seen > 1600 && seen < 1800
+    }
 }

@@ -153,3 +153,50 @@ test "a name typed letter by letter is one undo" {
     assert h.redo() && h.now.objects[0].name == "Car"
     assert h.do(.Rename { id: 1, name: "Cart" }, 10) && h.undo() && h.now.objects[0].name == "Car"
 }
+
+test "things made inside others stay under them, go up a level when those go, and can't make a circle" {
+    let h = History {}
+    for n in ["Runner", "Car", "Hand", "Ring"] { assert h.do(.Add { object: Object { id: 0, name: n.clone(), first: 0, last: 9, kind: .Sketch { strokes: [], feel: Feel {} } } }, 10) }
+    assert h.do(.Guide { id: 3, by: .Some(1) }, 10) && h.do(.Guide { id: 4, by: .Some(3) }, 10)
+    let order: Vec<u64> = []
+    for o in h.now.objects { order.push(o.id) }
+    assert order == [1, 3, 4, 2]
+    assert h.now.above(4) == [3, 1]
+    assert !h.do(.Guide { id: 1, by: .Some(4) }, 10)
+    // Moving the runner takes the others along.
+    assert h.do(.Row { id: 2, to: 0 }, 10)
+    assert h.now.objects[0].id == 2 && h.now.objects[3].id == 4
+    assert h.do(.Remove { id: 3 }, 10)
+    assert h.now.above(4) == [1]
+}
+
+priv fn at_x(f: u64, x: f64) -> Pin { Pin { frame: f, at: Pose { x, y: 0.0 } } }
+
+test "deleting what something follows leaves it where it was, and sliding a bar off the start and back keeps its pins" {
+    let none = Paths {}
+    let h = History {}
+    assert h.do(.Add { object: Object { id: 0, name: "car", last: 99, pins: [at_x(0, 500.0)], kind: .Point } }, 100)
+    assert h.do(.Add { object: Object { id: 0, name: "logo", last: 99, pins: [at_x(0, 700.0)], kind: .Point } }, 100)
+    assert h.do(h.now.follow(none, 2, .Some(1), 0) ?? Command.In { at: .None }, 100)
+    for c in h.now.removal(none, 1, 0) { assert h.do(c, 100) }
+    assert h.now.objects.len() == 1 && (h.now.place(none, 2, 0) ?? Seen { at: Pose {} }).at.x == 700.0
+
+    let s = History {}
+    assert s.do(.Add { object: Object { id: 0, name: "m", first: 20, last: 60, pins: [at_x(0, 0.0), at_x(40, 400.0)], kind: .Point } }, 100)
+    // The curve bends a little where it was cut, but it starts at the same place, and no pin is lost.
+    let at_ten = (s.now.path(none, 1, 10) ?? Seen { at: Pose {} }).at.x
+    assert s.do(.Slide { id: 1, by: -10 }, 100) && (s.now.path(none, 1, 0) ?? Seen { at: Pose {} }).at.x == at_ten
+    assert s.do(.Slide { id: 1, by: 10 }, 100) && s.now.objects[0].pins.len() == 2 && (s.now.path(none, 1, 40) ?? Seen { at: Pose {} }).at.x == 400.0
+}
+
+test "only what is known from the start guides a tracker" {
+    let paint = Kind.Paint { strokes: [], dots: 9 }
+    let p = Project { objects: [
+        Object { id: 1, name: "A", kind: paint.clone() }
+        Object { id: 2, name: "on A", kind: .Point, follows: .Some(1) }
+        Object { id: 3, name: "free", kind: .Point }
+        Object { id: 4, name: "B", kind: paint.clone(), guide: .Some(2) }
+        Object { id: 5, name: "C", kind: paint, guide: .Some(3) }
+    ] }
+    assert p.hint(p.objects[3]) == .None && p.hint(p.objects[4]) == .Some(3)
+}

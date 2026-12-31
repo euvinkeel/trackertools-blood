@@ -9,7 +9,7 @@ priv const PLACES: u64 = 32
 priv const HEADER: u64 = 48
 
 /// The default speakers, at 48 kHz stereo. `block` places are reused in turn, and one is only reused after Windows has finished with it.
-pub linear struct Speaker { h: u64, memory: u64, written: u64 = 0, played: u64 = 0, last: u32 = 0, ready: [bool; 32] = [false; 32] }
+pub linear struct Speaker { h: u64, memory: u64, written: u64 = 0, played: u64 = 0, last: u32 = 0, ready: [bool; 32] = [false; 32], silent: Option<std.bytes.Bytes> = .None, since: u64 = 0 }
 
 /// None when there is nothing to play through.
 pub fn Speaker.open() -> Option<Speaker> needs { Os } {
@@ -21,8 +21,20 @@ pub fn Speaker.open() -> Option<Speaker> needs { Os } {
     .Some(Speaker { h, memory })
 }
 
+/// Speakers nobody hears: they take sound as fast as real ones would, and keep it.
+pub fn Speaker.silent(now: u64) -> Speaker { Speaker { h: 0, memory: 0, silent: .Some(std.bytes.Bytes.new()), since: now } }
+
 /// Samples heard so far since opening.
-pub fn Speaker.heard(mut s: Speaker) -> u64 needs { Os } {
+pub fn Speaker.heard(mut s: Speaker) -> u64 needs { Os, std.sys.Clock } {
+    if s.silent is .Some(_) {
+        // Like real ones, they stop when there is nothing to play.
+        let now = std.sys.Clock.now()
+        let n = (now - s.since) * RATE / 1_000_000_000
+        let left = s.given() - s.played / 4
+        s.since = if n > left { now } else { s.since + n * 1_000_000_000 / RATE }
+        s.played += std.num.min(n, left) * 4
+        return s.played / 4
+    }
     let t = Position { kind: 4, value: 0, spare: 0 }
     if Os.wave_position(s.h, mut t, 12) == 0 && t.kind == 4 {
         s.played += t.value.wrapping_sub(s.last).to_u64()
@@ -34,13 +46,14 @@ pub fn Speaker.heard(mut s: Speaker) -> u64 needs { Os } {
 /// Samples handed over so far.
 pub fn Speaker.given(s: Speaker) -> u64 { s.written * BLOCK }
 
-pub fn Speaker.wants(mut s: Speaker) -> bool needs { Os } {
+pub fn Speaker.wants(mut s: Speaker) -> bool needs { Os, std.sys.Clock } {
     let heard = s.heard()
     s.given() < heard + AHEAD * BLOCK
 }
 
 /// Hands over one block of `BLOCK` stereo 16-bit samples. False if Windows refused it.
 pub fn Speaker.give(mut s: Speaker, pcm: [u8]) -> bool needs { Os } {
+    if s.silent is .Some(_) { s.keep(pcm); s.written += 1; return true }
     let i = s.written % PLACES
     let header = s.memory + i * HEADER
     let data = s.memory + PLACES * HEADER + i * BLOCK * 4
@@ -62,8 +75,30 @@ pub fn Speaker.give(mut s: Speaker, pcm: [u8]) -> bool needs { Os } {
 
 pub fn Speaker.close(move s: Speaker) needs { Os } {
     let Speaker { h, memory, ready, .. } = move s
+    if memory == 0 { return }
     let _ = Os.wave_reset(h)
     for i in 0..PLACES { if ready[i] { let _ = Os.wave_unprepare(h, memory + i * HEADER, 48) } }
     let _ = Os.wave_close(h)
     unblock(memory)
+}
+
+priv fn Speaker.keep(mut s: Speaker, pcm: [u8]) {
+    if move std.mem.take(mut s.silent) is .Some(all) {
+        // An hour at most.
+        if all.len() < 3600 * RATE * 4 { all.push_bytes(pcm) }
+        s.silent = .Some(move all)
+    }
+}
+
+/// All a silent one was given, as a WAV file.
+pub fn Speaker.wav(s: Speaker) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    if s.silent is .Some(all) {
+        let n = all.len().to_u32()
+        out.push_bytes(std.bytes.of_str("RIFF")); out.push_u32_le(n + 36); out.push_bytes(std.bytes.of_str("WAVEfmt "))
+        out.push_u32_le(16u32); out.push_u16_le(1u16); out.push_u16_le(2u16)
+        out.push_u32_le(RATE.to_u32()); out.push_u32_le((RATE * 4).to_u32()); out.push_u16_le(4u16); out.push_u16_le(16u16)
+        out.push_bytes(std.bytes.of_str("data")); out.push_u32_le(n); out.push_bytes(all.view_of())
+    }
+    out.view_of().to_vec()
 }

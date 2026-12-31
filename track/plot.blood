@@ -1,0 +1,164 @@
+/// Works out what has to be followed, and where every tracked object is. For an hour of video that takes longer than the window has between two refreshes, so it has a thread of its own.
+namespace track
+
+/// What the window hands over when the project has changed. `sketches`: the paths of those that have changed too.
+pub struct Asked { pub number: u64 = 0, pub project: core.Project = core.Project {}, pub sketches: Vec<core.Path> = [], pub wide: f64 = 1.0 }
+
+/// What the window and this thread tell each other. The answers are to the question with this `number`.
+pub struct Sheet {
+    pub ask: Option<Asked> = .None
+    pub number: u64 = 0
+    /// The plans with the guides worked in, but without `near`.
+    pub plans: Option<Vec<Plan>> = .None
+    pub paths: Vec<core.Path> = []
+    /// What the window no longer needs.
+    pub old: Vec<core.Path> = []
+    pub stop: bool = false
+}
+
+/// Works until the sheet says stop.
+pub fn plot(sheet: std.sync.Mutex<Sheet>, board: std.sync.Mutex<Board>) needs { std.tasks.Tasks, std.sys.Clock } {
+    let job = Asked {}
+    let paths = core.Paths {}
+    // The plans without `near`, which only the tracker needs.
+    let plans: Vec<Plan> = []
+    let hunts: Vec<Hunt> = []
+    // What the board has, without the dots' places.
+    let traces: Vec<core.Trace> = []
+    let found: Vec<core.Found> = []
+    let all = false
+    let known: (u64, u64) = (0, 0)
+    let next: u64 = 0
+    while !(sheet.with { mut s => s.stop }) {
+        if move (sheet.with { mut s => std.mem.replace(mut s.ask, .None) }) is .Some(q) {
+            job = move q
+            for p in std.mem.replace(mut job.sketches, []) { paths.put(p.clone()) }
+            let (full, looks) = track.plans(job.project, paths)
+            plans = light(full)
+            hunts = looks.clone()
+            let want: Vec<core.Stretch> = []
+            for p in move full { for s in move p.all { want.push(move s) } }
+            board.with { mut b => std.mem.swap(mut b.want, mut want); std.mem.swap(mut b.hunts, mut looks); b.told = true }
+            let back = light(plans)
+            sheet.with { mut s => s.number = job.number; s.plans = .Some(move back); s.old.append_move(move std.mem.replace(mut s.paths, [])) }
+            traces.retain { t => wanted(plans, t.key) }
+            found.retain { f => sought(hunts, f.key) }
+            all = true
+        }
+        let _ = sheet.with { mut s => std.mem.replace(mut s.old, []) }
+        let now = board.with { mut b => (b.version, b.finds) }
+        if !all && (now == known || std.sys.Clock.now() < next) { video.nap(5); continue }
+        let began = std.sys.Clock.now()
+        for o in job.project.objects {
+            // A newer question makes the rest of this one needless.
+            if (sheet.with { mut s => s.ask is .Some(_) || s.stop }) { break }
+            let path: Option<core.Path> = match o.kind {
+                .Paint { strokes, .. } => paint(board, plans, o.id, strokes, all, slack(job.wide.to_u64()), mut traces)
+                .Pattern { looks } => pattern(board, job, o, looks, all, paths, mut found)
+                _ => .None
+            }
+            let .Some(p) = path else { continue }
+            paths.put(p.clone())
+            // The one it takes the place of goes here, not while the window waits.
+            sheet.with { mut s =>
+                let at: Option<u64> = .None
+                for i in 0..s.paths.len() { if s.paths[i].id == p.id { at = .Some(i) } }
+                if at is .Some(i) { std.mem.swap(mut s.paths[i], mut p) } else { s.paths.push(core.Path { id: p.id }); let n = s.paths.len(); std.mem.swap(mut s.paths[n - 1], mut p) }
+            }
+        }
+        known = now
+        all = false
+        // At most ten times a second, and a tenth of the time.
+        next = std.sys.Clock.now() + std.num.max(100_000_000, (std.sys.Clock.now() - began) * 10)
+    }
+}
+
+priv fn wanted(plans: [Plan], key: str) -> bool { for p in plans { for s in p.all { if s.key == key { return true } } }; false }
+priv fn sought(hunts: [Hunt], key: str) -> bool { for h in hunts { if h.key == key { return true } }; false }
+
+priv fn light(plans: [Plan]) -> Vec<Plan> {
+    let out: Vec<Plan> = []
+    for p in plans {
+        let all: Vec<core.Stretch> = []
+        for s in p.all { all.push(core.Stretch { from: s.from, to: s.to, dots: s.dots.clone(), onto: s.onto.clone(), key: s.key.clone() }) }
+        out.push(Plan { id: p.id, all: move all })
+    }
+    out
+}
+
+/// The path of a painted object, if it has changed or `all` are wanted.
+priv fn paint(board: std.sync.Mutex<Board>, plans: [Plan], id: u64, strokes: [core.Brush], all: bool, far: f64, mut traces: Vec<core.Trace>) -> Option<core.Path> {
+    for p in plans {
+        if p.id != id { continue }
+        let new = all
+        for s in p.all {
+            let at: Option<u64> = .None
+            for i in 0..traces.len() { if traces[i].key == s.key { at = .Some(i) } }
+            let i = at ?? traces.len()
+            if at is .None {
+                if (board.with { mut b => b.find(s.key) is .None }) { continue }
+                traces.push(core.Trace { key: s.key.clone(), from: s.from, to: s.to, dots: [], remade: std.u64.MAX })
+            }
+            if copy_fits(board, mut traces[i]) { new = true }
+        }
+        return if new { .Some(core.traced(id, strokes, p.all, traces, far)) } else { .None }
+    }
+    .None
+}
+
+/// The path of a pattern, if more has been found or `all` are wanted.
+priv fn pattern(board: std.sync.Mutex<Board>, q: Asked, o: core.Object, looks: [core.Example], all: bool, paths: core.Paths, mut found: Vec<core.Found>) -> Option<core.Path> {
+    let new = all
+    for e in looks {
+        let key = e.key()
+        let at: Option<u64> = .None
+        for i in 0..found.len() { if found[i].key == key { at = .Some(i) } }
+        let i = at ?? found.len()
+        if at is .None { found.push(core.Found { key: key.clone(), have: [], at: [] }) }
+        if copy_found(board, mut found[i]) { new = true }
+    }
+    if !new { return .None }
+    let near: Vec<Option<core.Seen>> = []
+    if q.project.hint(o) is .Some(g) { for f in o.first..o.last + 1 { near.push(q.project.path(paths, g, f)) } }
+    .Some(core.chosen(o.id, looks, found, near, o.first, o.last, q.wide / 24.0))
+}
+
+/// Frames looked through while the board is held.
+priv const SOME: u64 = 20_000
+
+/// Brings `mine` up to what the board has of the same trace, a little at a time. True if there was anything new.
+priv fn copy_fits(board: std.sync.Mutex<Board>, mut mine: core.Trace) -> bool {
+    let new = false
+    let more = true
+    while more {
+        more = board.with { mut b =>
+            let .Some(i) = b.find(mine.key) else { return false }
+            if b.traces[i].remade != mine.remade { mine.remade = b.traces[i].remade; mine.fits.clear(); new = true }
+            let from = mine.fits.len()
+            let to = std.num.min(from + SOME, b.traces[i].fits.len())
+            for k in from..to { mine.fits.push(b.traces[i].fits[k]) }
+            if to > from || mine.done != b.traces[i].done { new = true }
+            mine.done = b.traces[i].done
+            mine.on = b.traces[i].on.clone()
+            to < b.traces[i].fits.len()
+        }
+    }
+    new
+}
+
+/// The same for what a look's search has found.
+fn copy_found(board: std.sync.Mutex<Board>, mut mine: core.Found) -> bool {
+    let frames = board.with { mut b => for q in b.found { if q.key == mine.key { return q.have.len() } }; 0 }
+    if mine.have.len() != frames { mine = core.Found.new(mine.key, frames) }
+    let new = false
+    let from: u64 = 0
+    while from < frames {
+        board.with { mut b => for q in b.found { if q.key == mine.key { for f in from..std.num.min(from + SOME, frames) { if q.have[f] && !mine.have[f] {
+            for k in f * core.HITS * 3..(f + 1) * core.HITS * 3 { mine.at[k] = q.at[k] }
+            mine.have[f] = true
+            new = true
+        } } } } }
+        from += SOME
+    }
+    new
+}

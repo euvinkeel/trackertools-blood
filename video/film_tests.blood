@@ -1,0 +1,121 @@
+/// Films on small clips made here, with the real FFmpeg. Without FFmpeg there is nothing to test.
+namespace video
+
+/// 20 frames of 0.1 s. Frame `n` is `n * 12` red, solid on the left and clear on the right.
+priv const HALF: [str; 4] = ["-f", "lavfi", "-i", "color=black:s=64x48:r=10:d=2,format=gbrap,geq=r='N*12':g=0:b=0:a='if(lt(X,32),255,0)'"]
+
+priv fn half(t: Tools, more: [str], file: str) needs { std.sys.Process } {
+    let all: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin", "-y"]
+    for a in HALF { all.push(a.clone()) }
+    for a in more { all.push(a.clone()) }
+    all.push(file.clone())
+    assert output(all) is .Some(_)
+}
+
+/// Runs the workers on `q` until `over`, for at most 8 seconds, and returns how it ended.
+priv fn show(t: Tools, root: str, move q: Films, over: |Films| -> bool) -> Films needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let films = std.sync.Mutex.new(move q)
+    let wake = std.sync.Channel.new<u8>(4)
+    scope {
+        let a = fork { load(films, t, root) { _ => .None } }
+        let b = fork { unpack(films, wake) }
+        for _ in 0..1600u64 { if (films.with { mut q => over(q) }) { break }; let _ = wake.try_send(1u8); nap(5) }
+        films.with { mut q => q.stop = true }
+        wake.close()
+        a.join_ok(); b.join_ok()
+    }
+    std.sync.Channel.release(move wake)
+    std.sync.Mutex.into_inner(move films)
+}
+
+priv fn wanting(file: str, n: u64) -> Films { let f = Film.new(file); f.want = [n]; f.reach = 9_000_000; Films { all: [move f] } }
+
+/// Is picture `n` here, with its own red on the left and nothing on the right?
+priv fn Film.right(f: Film, n: u64) -> bool {
+    let .Some(i) = f.near(n) else { return false }
+    let at = (f.pictures[i].w * 24 + 10) * 4
+    let far = at + 40 * 4
+    f.pictures[i].frame == n && core.gap(f.pictures[i].px[at].to_u64(), n * 12) < 9 && f.pictures[i].px[at + 3] == 255u8 && f.pictures[i].px[far + 3] == 0u8 && f.pictures[i].px.len() == f.pictures[i].w * f.pictures[i].h * 4
+}
+
+test "a see-through film shows the picture of the frame asked for, as ProRes, VP9 and PNG" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        half(t, ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"], "$dir/a.mov")
+        half(t, ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-lossless", "1", "-pix_fmt", "yuva420p"], "$dir/b.webm")
+        half(t, ["-c:v", "png"], "$dir/c.mov")
+        for name in ["a.mov", "b.webm", "c.mov"] {
+            let q = show(t, dir, wanting("$dir/$name", 15), { q => q.all[0].has(15) && q.all[0].reel.built == 20 })
+            assert q.trouble is .None && q.all[0].clear && q.all[0].w == 64.0 && q.all[0].long == 2_000_000
+            assert q.all[0].right(15)
+        }
+    }
+}
+
+test "a film built before is there at once, and only what the timeline uses is built" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        half(t, ["-c:v", "png"], "$dir/a.mov")
+        let q = wanting("$dir/a.mov", 2)
+        q.all[0].reach = 500_000
+        let p = show(t, dir, move q, { q => q.all[0].has(2) && q.task() is .Rest })
+        assert p.all[0].reel.is_built(5) && p.all[0].reel.built < 20
+        // No FFmpeg any more, only what is there.
+        let r = show(Tools { ffmpeg: "none.exe", ffprobe: t.ffprobe.clone() }, dir, wanting("$dir/a.mov", 3), { q => q.all[0].has(3) })
+        assert r.all[0].right(3)
+    }
+}
+
+test "when FFmpeg dies, a film's other frames stay unbuilt, and the next visit builds them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        half(t, ["-c:v", "png"], "$dir/a.mov")
+        let f = Film.new("$dir/a.mov")
+        let assert .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,width,height,color_space,duration:format=start_time", "-of", "default=nw=1", "$dir/a.mov"])
+        assert f.read(text)
+        let bad = dying(t, dir, f.jpegs(t, 0))
+        let q = show(bad, dir, wanting("$dir/a.mov", 19), { q => q.trouble is .Some(_) })
+        assert q.trouble is .Some(_) && !q.all[0].reel.is_built(19) && !q.all[0].due(19)
+        let r = show(t, dir, wanting("$dir/a.mov", 19), { q => q.all[0].has(19) })
+        assert r.trouble is .None && r.all[0].right(19)
+    }
+}
+
+test "a damaged picture of a film is built again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        half(t, ["-c:v", "png"], "$dir/a.mov")
+        let q = show(t, dir, wanting("$dir/a.mov", 4), { q => q.all[0].reel.built == 20 && q.task() is .Rest })
+        let file = "${q.all[0].reel.dir}/frames.bin"
+        std.sys.Fs.write_atomic(file, Vec.filled<u8>(std.sys.Fs.stat(file)?.len, 0u8))?
+        let r = show(t, dir, wanting("$dir/a.mov", 4), { q => q.all[0].has(4) })
+        assert r.trouble is .None && r.all[0].right(4)
+    }
+}
+
+test "a file that isn't there or isn't a picture is said to be unreadable, and an image is there whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools() else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        std.sys.Fs.write_atomic("$dir/b.mp4", std.bytes.of_str("not a video"))?
+        half(t, ["-frames:v", "1"], "$dir/c.png")
+        let q = Films { all: [Film.new("$dir/a.webm"), Film.new("$dir/b.mp4"), Film.new("$dir/c.png")] }
+        let r = show(t, dir, move q, { q => !(q.all[2].ready is .Opening) })
+        assert r.all[0].ready is .No && r.all[1].ready is .No && r.all[2].ready is .Yes
+        assert r.all[2].long == 0 && r.all[2].pictures[0].w == 64 && !r.all[2].due(0)
+    }
+}

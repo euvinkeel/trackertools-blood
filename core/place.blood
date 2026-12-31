@@ -4,8 +4,22 @@ namespace core
 /// What a tracker found on one frame: the point, the box round it as distances from the point, and how big and turned it is against where it began.
 @derive(Copy, Eq, Show) pub struct Seen { pub at: Pose, pub l: f64 = 0.0, pub t: f64 = 0.0, pub r: f64 = 0.0, pub b: f64 = 0.0, pub sure: bool = true }
 
-/// A tracker's path, from frame `first` on.
-@derive(Eq) pub struct Path { pub id: u64, pub first: u64 = 0, pub seen: Vec<Option<Seen>> = [] }
+/// Frames `from` up to `to`, all of them seen or all of them guessed.
+@derive(Copy, Eq, Show) pub struct Stay { pub from: u64, pub to: u64, pub sure: bool }
+
+/// A tracker's path, from frame `first` on. `stays` says the same in short, for drawing an hour of it at once.
+@derive(Eq) pub struct Path { pub id: u64, pub first: u64 = 0, pub seen: Vec<Option<Seen>> = [], pub stays: Vec<Stay> = [] }
+
+pub fn Path.of(id: u64, first: u64, move seen: Vec<Option<Seen>>) -> Path {
+    let stays: Vec<Stay> = []
+    for i in 0..seen.len() {
+        let .Some(s) = seen[i] else { continue }
+        let f = first + i
+        let n = stays.len()
+        if n > 0 && stays[n - 1].to == f && stays[n - 1].sure == s.sure { stays[n - 1].to = f + 1 } else { stays.push(Stay { from: f, to: f + 1, sure: s.sure }) }
+    }
+    Path { id, first, seen: move seen, stays: move stays }
+}
 
 pub fn Path.at(p: Path, f: u64) -> Option<Seen> { if f < p.first || f - p.first >= p.seen.len() { .None } else { p.seen[f - p.first] } }
 

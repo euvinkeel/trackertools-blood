@@ -40,7 +40,7 @@ namespace core
     pub name: str
     /// Where it gets its place from: it moves, turns and grows with this object.
     pub follows: Option<u64> = .None
-    /// The object that says roughly where to look.
+    /// What a tracked object was made inside of. If that was placed or sketched, it also says roughly where to look.
     pub guide: Option<u64> = .None
     /// The frames it is there: `first` up to and including `last`.
     pub first: u64 = 0
@@ -69,13 +69,56 @@ pub fn Project.index(p: Project, id: u64) -> Option<u64> {
     .None
 }
 
-/// Would `id` following `on` make a circle?
+/// What this object is inside of.
+pub fn Object.up(o: Object) -> Option<u64> { if o.follows is .Some(_) { o.follows } else { o.guide } }
+
+/// What `id` is inside of, and what that is inside of, and so on.
+pub fn Project.above(p: Project, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = id
+    while out.len() <= p.objects.len() {
+        let .Some(i) = p.index(at) else { break }
+        let .Some(up) = p.objects[i].up() else { break }
+        if p.index(up) is .None { break }
+        out.push(up)
+        at = up
+    }
+    out
+}
+
+/// What tells a tracker roughly where to look: a sketch, or something placed. Not something tracked, or placed on something tracked: that may not be known yet.
+pub fn Project.hint(p: Project, o: Object) -> Option<u64> {
+    let at = o.guide
+    for _ in 0..32u64 {
+        let .Some(g) = at else { return o.guide }
+        let .Some(i) = p.index(g) else { return .None }
+        match p.objects[i].kind { .Paint { .. } => return .None, .Pattern { .. } => return .None, _ => {} }
+        at = p.objects[i].follows
+    }
+    .None
+}
+
+/// Puts everything right under what it is inside of, and otherwise keeps the order.
+pub fn Project.sorted(p: Project) -> Vec<Object> {
+    let out: Vec<Object> = []
+    let todo: Vec<u64> = []
+    for i in 0..p.objects.len() { let k = p.objects.len() - 1 - i; if p.above(p.objects[k].id).is_empty() { todo.push(k) } }
+    while !todo.is_empty() {
+        let i = todo.pop() catch { std.NotFound { .. } => break }
+        out.push(p.objects[i].clone())
+        for j in 0..p.objects.len() { let k = p.objects.len() - 1 - j; if p.objects[k].up() == .Some(p.objects[i].id) { todo.push(k) } }
+    }
+    // A damaged file could hold a circle. Nothing is ever dropped.
+    if out.len() == p.objects.len() { out } else { p.objects.clone() }
+}
+
+/// Would `id` being inside `on` make a circle?
 pub fn Project.circles(p: Project, id: u64, on: u64) -> bool {
     let at = on
     for _ in 0..p.objects.len() + 1 {
         if at == id { return true }
         let .Some(i) = p.index(at) else { return false }
-        let .Some(up) = p.objects[i].follows else { return false }
+        let .Some(up) = p.objects[i].up() else { return false }
         at = up
     }
     true

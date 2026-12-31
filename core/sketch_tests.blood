@@ -122,3 +122,18 @@ test "reading the mouse once per refresh is enough, even at 60 a second" {
         assert std.f64.abs(p.at.x - q.at.x) < 3.0 && std.f64.abs(p.l - q.l) < 3.0
     }
 }
+
+test "a picture that hangs for a moment leaves no gap" {
+    let t = Take {}
+    // 60 frames a second, seen 200 times a second. From 0.5 to 0.8 s the picture hangs, then it catches up.
+    for i in 0..300u64 {
+        let at = i.to_f64() / 200.0
+        t.move_to(at, 100.0 + at * 300.0, 50.0)
+        t.show(at, if at > 0.5 && at < 0.8 { 30.999 } else { at * 60.0 }, true)
+    }
+    let p = sketched(1, [t], Feel {}, 60.0)
+    for f in 5..70u64 { assert p.at(f) is .Some(_) }
+    // Where the hand was when the video was there.
+    let mid = (p.at(40) ?? Seen { at: Pose {} }).at.x
+    assert std.f64.abs(mid - (100.0 + (40.5 / 60.0 + Feel {}.lag) * 300.0)) < 4.0
+}

@@ -1,40 +1,143 @@
-/// The images objects show.
+/// The pictures of images, GIFs and videos, on the graphics card.
 namespace app
 
-/// One object's image, decoded: one picture, or a GIF's many with the time each one ends, in microseconds.
-pub struct Film { pub id: u64, pub file: str, pub slot: u32, pub frames: Vec<image.Image> = [], pub ends: Vec<i64> = [], pub up: Option<u64> = .None, pub turn: f64 = 0.0, pub scale: f64 = 1.0 }
+/// The first and last slots for them.
+priv const SLOTS: (u32, u32) = (10u32, 60u32)
 
-/// The picture for `us` microseconds after the object starts. GIFs go round.
-pub fn Film.now(f: Film, us: i64) -> u64 {
-    if f.ends.len() < 2 { return 0 }
-    let whole = std.num.max(f.ends[f.ends.len() - 1], 1)
-    let t = (if us < 0 { 0i64 } else { us }) % whole
-    for i in 0..f.ends.len() { if t < f.ends[i] { return i } }
-    f.ends.len() - 1
+/// What one object has there: picture `up` of its file, turned and scaled like this.
+pub struct Card { id: u64, file: str, slot: u32, up: Option<u64> = .None, turn: f64 = 0.0, scale: f64 = 1.0 }
+
+/// The frames of the video whose pictures are worth having ready: the one on screen, the one asked for, and those after it. As many as the video itself has ready, since any of those may be on screen next.
+fn App.soon(a: App) -> Vec<u64> {
+    let to = a.player.want()
+    let out: Vec<u64> = [a.seen(), to]
+    let (n, by): (i64, i64) = if a.player.motion is .Play { rate } { (8i64, std.num.max(std.f64.round(std.f64.abs(rate)).to_i64(), 1)) } else { (3i64, 1i64) }
+    for k in 1..n + 1 { out.push(std.num.max(to.to_i64() + (if a.player.back { -k * by } else { k * by }), 0).to_u64()) }
+    if n < 8 { out.push(if a.player.back { to + 1 } else { std.num.max(to, 1) - 1 }) }
+    out
 }
 
-pub fn read_film(id: u64, slot: u32, file: str) -> Option<Film> needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => return .None }
-    let f = Film { id, slot, file: file.clone() }
-    let gif = bytes.len() > 6 && bytes[0] == 71u8 && bytes[1] == 73u8 && bytes[2] == 70u8
-    let ok = try {
-        if gif {
-            let r = image.gif_open(bytes, image.Caps.default())?
-            let t: i64 = 0
-            let held: u64 = 0
-            while image.gif_next(bytes, mut r)? is .Some(k) {
-                t += gif_us(k)
-                f.frames.push(r.frame().to_owned())
-                f.ends.push(t)
-                held += r.frame().pixels.len()
-                // A GIF that would fill the memory stops here and goes round sooner.
-                if held > 400_000_000 { break }
+/// Which pictures of `f` the timeline needs soon, most urgent first, `most` of them.
+fn App.wants(a: App, f: video.Film, soon: [u64], most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for g in soon {
+        for o in a.h_.now.objects {
+            let .Media { file, .. } = o.kind else { continue }
+            if file != f.file || !o.there(g) || g >= a.frames.len() { continue }
+            let n = f.at(a.frames.time(g) - a.frames.time(o.first))
+            if out.len() < most && !out.contains(n) { out.push(n) }
+        }
+    }
+    out
+}
+
+/// How long the timeline shows `file`, at most, in microseconds.
+fn App.longest(a: App, file: str) -> i64 {
+    let most: i64 = 0
+    for o in a.h_.now.objects { if o.kind is .Media { file: g, .. } && g == file { most = std.num.max(most, a.frames.time(o.last) - a.frames.time(o.first)) } }
+    most
+}
+
+/// Asks for the pictures that are needed, and puts the ones due now on the graphics card. True while one of those isn't there yet.
+fn show_films(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, films: std.sync.Mutex<video.Films>, wake: std.sync.Channel<u8>, mut cards: Vec<Card>, mut px: Vec<u8>) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
+    if a.frames.len() == 0 { return false }
+    let used: Vec<(u64, str)> = []
+    for o in a.h_.now.objects { if o.kind is .Media { file, .. } { used.push((o.id, file.clone())) } }
+    let k: u64 = 0
+    while k < cards.len() {
+        let kept = false
+        for u in used { if u.0 == cards[k].id && u.1 == cards[k].file { kept = true } }
+        if kept { k += 1; continue }
+        let id = cards[k].id
+        empty_slot(mut r, cards[k].slot)
+        a.shelf.retain { q => q.id != id }
+        let _ = cards.swap_remove(k) ?? Card { id, file: "", slot: 0u32 }
+    }
+    let soon = a.soon()
+    let late = false
+    let short = false
+    let made: Vec<(str, f64, f64, i64)> = []
+    films.with { mut q =>
+        q.all.retain { f => let keep = f.new; for u in used { if u.1 == f.file { keep = true } }; keep }
+        for u in used { if q.index(u.1) is .None { q.all.push(video.Film.new(u.1)) } }
+        if q.trouble is .Some(_) { a.trouble = std.mem.take(mut q.trouble) }
+        let moving: u64 = 0
+        for f in q.all { if !f.want.is_empty() && f.long > 0 { moving += 1 } }
+        for i in 0..q.all.len() {
+            if q.all[i].ready is .Opening { continue }
+            if q.all[i].new {
+                q.all[i].new = false
+                if q.all[i].ready is .Yes { made.push((q.all[i].file.clone(), q.all[i].w, q.all[i].h, q.all[i].long)) }
             }
-        } else { f.frames.push(image.decode(bytes, image.Caps.default())?) }
-        !f.frames.is_empty()
-    } catch { _ => false }
-    if ok { .Some(move f) } else { .None }
+            if q.all[i].ready is .No && !q.all[i].told { q.all[i].told = true; a.note = ""; a.trouble = .Some("${video.name(q.all[i].file)} is missing or can't be read.") }
+            let want = a.wants(q.all[i], soon, std.num.clamp(24 / std.num.max(moving, 1), 3, 8))
+            if want.is_empty() { q.all[i].rest() }
+            for n in want { if q.all[i].due(n) { short = true } }
+            q.all[i].want = move want
+            q.all[i].reach = a.longest(q.all[i].file)
+        }
+        for u in used { if a.show_card(mut r, q, u.0, u.1, mut cards, mut px) { late = true } }
+    }
+    if short { for _ in 0..2u64 { let _ = wake.try_send(1u8) } }
+    for m in made { a.add_media(m.0, m.1, m.2, m.3) }
+    late
 }
 
-/// How long a GIF frame lasts. Like browsers, anything up to a hundredth of a second is a tenth.
-priv fn gif_us(k: image.GifFrame) -> i64 { let ms = k.delay_ms.to_i64(); (if ms <= 10 { 100i64 } else { ms }) * 1000 }
+/// Puts the picture object `id` shows now on the graphics card, if it isn't there. True if it isn't ready.
+priv fn App.show_card(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, q: video.Films, id: u64, file: str, mut cards: Vec<Card>, mut px: Vec<u8>) -> bool needs { ui.WindowHost, std.tasks.Tasks } {
+    let f = a.seen()
+    let .Some(o) = a.h_.now.index(id) else { return false }
+    let .Some(i) = q.index(file) else { return false }
+    let .Some(s) = a.h_.now.place(a.paths, id, f) else { return false }
+    if q.all[i].ready is .No { a.shelve(Shown { id, slot: 0u32 }); return false }
+    let n = q.all[i].at(a.frames.time(f) - a.frames.time(a.h_.now.objects[o].first))
+    let late = q.all[i].due(n)
+    let .Some(p) = q.all[i].near(n) else { return late }
+    let at: Option<u64> = .None
+    for k in 0..cards.len() { if cards[k].id == id { at = .Some(k) } }
+    if at is .None {
+        let slot = SLOTS.0
+        while slot <= SLOTS.1 { let taken = false; for c in cards { if c.slot == slot { taken = true } }; if !taken { break }; slot += 1u32 }
+        if slot > SLOTS.1 { a.trouble = .Some("This version shows at most ${SLOTS.1 - SLOTS.0 + 1u32} images and videos."); return false }
+        cards.push(Card { id, file: file.clone(), slot })
+        at = .Some(cards.len() - 1)
+    }
+    let .Some(c) = at else { return false }
+    let up = q.all[i].pictures[p].frame
+    let w = q.all[i].pictures[p].w
+    let h = q.all[i].pictures[p].h
+    let turn = if std.f64.abs(s.at.turn) < 0.0005 { 0.0 } else { s.at.turn }
+    let dots = if r.window(ui.app.MAIN) is .Some(z) { z.scale.to_f64() } else { 1.0 }
+    // A turned picture is drawn here at the size it has on screen, and again when that changes by a tenth.
+    let scale = if turn == 0.0 { 1.0 } else { std.num.min(s.at.scale * a.zoom() * dots * q.all[i].w / w.to_f64(), 1.0) }
+    let same = std.f64.abs(cards[c].turn - turn) < 0.0005 && scale < cards[c].scale * 1.1 && scale > cards[c].scale * 0.9
+    if same && cards[c].up is .Some(u) && core.gap(u, n) <= core.gap(up, n) { return late }
+    let slot = ui.ExternalSlot { raw: cards[c].slot }
+    let card = Shown { id, slot: cards[c].slot }
+    let sent = false
+    if turn == 0.0 {
+        let _ = r.with_window(ui.app.MAIN) { mut v => sent = v.upload_external(slot, q.all[i].pictures[p].px, w, h, ui.PixelOrder.Rgba8) }
+    } else {
+        let t = core.Turning.new(w, h, turn, scale)
+        let line = t.ow * 4
+        px.resize_u8(line * t.oh, 0u8)
+        std.tasks.par_for_chunks_mut(mut px, line * 32) { m, mut part => for y in 0..part.len / line { t.row(q.all[i].pictures[p].px, m * 32 + y, mut part[y * line..(y + 1) * line]) } }
+        card.w = t.ow.to_f64() / scale / w.to_f64()
+        card.h = t.oh.to_f64() / scale / h.to_f64()
+        let _ = r.with_window(ui.app.MAIN) { mut v => sent = v.upload_external(slot, px, t.ow, t.oh, ui.PixelOrder.Rgba8) }
+    }
+    if !sent { return true }
+    a.shelve(card)
+    cards[c].up = .Some(up)
+    cards[c].turn = turn
+    cards[c].scale = scale
+    late
+}
+
+priv fn App.shelve(mut a: App, card: Shown) {
+    for i in 0..a.shelf.len() { if a.shelf[i].id == card.id { a.shelf[i] = card; return } }
+    a.shelf.push(card)
+}
+
+/// Frees what `slot` holds.
+fn empty_slot(mut r: ui.app.Runner<ui.app.Main, Msg>, slot: u32) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN) { mut v => v.clear_external(ui.ExternalSlot { raw: slot }) } }

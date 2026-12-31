@@ -1,6 +1,6 @@
-# trackertools in Blood: spec, draft 2 (2026-12-31)
+# trackertools in Blood: spec, draft 3 (2026-12-31)
 
-A complete rewrite, not a port. Draft 2 works in your spoken notes on draft 1; section 14 lists what changed.
+A complete rewrite, not a port. Steps 1 to 6 of section 13 are built. This draft says what was built, where that differs from draft 2, and what was measured. Section 14 lists what your notes changed.
 
 **[measured]** means I ran it on your PC. **[estimate]** is a judgement.
 
@@ -126,7 +126,9 @@ This is the part that has to feel great, so it comes first. DaVinci Resolve is t
 └────────────┴─────────────────────────────────────────┘
 ```
 
-One video, one timeline, one small toolbar. No panels to arrange. An object's few settings appear beside it when it's selected.
+One video, one timeline, one small toolbar. No panels to arrange. A strip under the toolbar shows the selected object's few settings, and what the app is doing.
+
+The thin bright line at the top of the timeline is the cache: grey is not ready, blue is ready, white is in memory.
 
 | Input | Does |
 |---|---|
@@ -134,10 +136,16 @@ One video, one timeline, one small toolbar. No panels to arrange. An object's fe
 | Wheel on the timeline / Shift+wheel | Zoom at the pointer / pan |
 | Wheel on the video / middle drag | Zoom / pan |
 | Space, or J K L | Play, or shuttle |
-| Left / Right | Step a frame |
-| S / P / T | Sketch / Paint / Pattern |
+| , and . | Slower and faster |
+| Left / Right, with Shift | Step a frame, or ten |
+| S / P / T / D / M | Sketch / Paint / Pattern / Point / Media |
+| [ and ], or Ctrl+wheel | Brush size |
+| Enter, or a double click | Go inside the object |
+| Shift+Enter | Out one level |
+| Escape | Leaves the tool, then the selection, then one level |
 | I / O | In and out points |
-| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+C | Copy the selected object's motion for Blender |
 | Delete | Delete the selected object |
 
 ---
@@ -154,7 +162,7 @@ Everything on the timeline is an object: a bar with a start, an end, and a posit
 | **Point** | A dot you place by hand | Your keys, smoothly joined |
 | **Media** | An image, GIF or video | Placed by hand, or follows another object |
 
-- Drop a file on the window to add it as Media. Drag a bar to move it, drag an end to trim it. Ends snap to the playhead and to other bars.
+- Press M to add Media. (Blood can't take files dropped on a window on Windows yet.) Drag a bar to move it, drag an end to trim it. Ends snap to the playhead and to other bars.
 - **Any object can follow any other.** Drag a logo's bar onto "Car" and the logo sticks to the car. This one rule replaces the Rust app's subjects, members, layers and nested views.
 - **You can always correct by hand.** Drag any object on the video to pin it on that frame. The path bends to pass through the pin.
 
@@ -164,7 +172,10 @@ Object  { id, name, color, follows: Option<Id>, guide: Option<Id>, first, last, 
 Kind    = Sketch { strokes } | Paint { strokes } | Pattern { looks } | Point | Media { file, size }
 ```
 
-**A sketch can guide any tracker.** `guide` names the sketch that says roughly where to look. That keeps a tracker off look-alikes elsewhere in the picture.
+**Inside.** One relation puts an object inside another: drop its bar on the other's, or make it while you are inside (section 6). It is set in under it on the timeline.
+- A point or an image inside something moves, turns and grows with it (`follows`).
+- A sketch, paint or pattern inside something keeps its own place in the video, because it was measured there (`guide`). If the outer one was sketched or placed, it also says roughly where to look, which keeps a tracker off look-alikes.
+- So trimming, redoing or deleting the outer one never moves something you tracked. What was inside goes up one level.
 
 One function answers "where is this object on this frame?" The viewport, timeline and export all use it.
 
@@ -182,7 +193,17 @@ Hold the mouse on something and follow it while the video plays. This carries ov
 - **Playback slows down by itself** before a hard part.
 - **The raw hand movement is kept**, so every setting can be changed afterwards.
 
-The mouse is read about 1,000 times a second from Blood itself. Draft 1 said that would need native code; it doesn't.
+The mouse is read once per screen refresh. Tests showed that is enough even at 60 Hz.
+
+**Sketches inside sketches.** Follow something roughly, then press Enter to go inside. The picture now rides along with it and zooms in, so the thing stands nearly still and your hand only has to follow what is left. Sketch again in there for the fine part, as deep as you like.
+
+- What is round it is darker, with a line in its colour. `Video › Runner › Hand` at the top left shows where you are, and each name is a way back.
+- Going in and out glides for 0.3 seconds. The zoom stays the same while you are inside: a zoom that breathes would change what your hand means.
+- Every tool works in there, and what you make belongs there.
+- A hand movement counts by its size on screen, so the settings feel the same at every depth.
+- The app never goes in or out by itself.
+
+**[measured]** In a simulation, the same shaky hand was off by 6.7 pixels outside and 2.5 inside. The Rust app measured about three times better too. The design follows Figma, Unity's prefab mode, Mocha's stabilised view and Resolve's path bar. No study was found that compares tracing by hand in a riding picture with tracing in a still one.
 
 ---
 
@@ -190,12 +211,14 @@ The mouse is read about 1,000 times a second from Blood itself. Draft 1 said tha
 
 The plain template tracker, including the cursor tracker, as one tool in pure Blood with no AI model.
 
-1. Press T and drag a box or brush over the thing.
-2. It finds the best match on every frame, near the guide if there is one.
+1. Press T and drag a box round the thing.
+2. Every frame is searched on its own for the likeliest places. Then the likeliest path through them all is chosen, near the guide if there is one.
 3. If the thing changes shape (an arrow becomes a hand), show it the new look. One tracker can hold several.
 4. Where nothing matches well, it says so and holds its position instead of guessing.
 
 **Done when** it matches the Rust app on your hand-tracked cursor clips.
+
+**[measured]** Within 3 pixels of your hand-made tracks: 96.4% of frames on the long clip with two looks, and 85.3% on the first clip with four. The Rust app's recorded numbers are 87 to 88% and 59%, but with one look, so that isn't a like-for-like race. With one look, this one gets about 70 to 78% on the long clip. It searches 110 to 240 frames a second.
 
 ---
 
@@ -206,6 +229,12 @@ The plain template tracker, including the cursor tracker, as one tool in pure Bl
 3. If it drifts, go to that frame and paint again. Only the affected stretch is redone.
 
 **Many dots, one motion.** Hundreds of dots vote on how the object moved, turned and scaled. Dots that disagree with the rest are ignored. Between two paints, only dots that travel from the first to the second count. This logic works well in the Rust app and is worth carrying over.
+
+**What was built.** CoTracker3, with Meta's own weights, in about 400 lines of Python that are ours (`track/model.py`, `track/worker.py`). It needs only PyTorch, so none of the packages below are installed. Each painted thing gets a close-up that moves, turns and zooms with it, and if it is lost, the whole picture is searched for its look.
+
+**[measured]** On clips with known motion, 4K at 23.976 and 1080p at 30 and 60 frames a second, painted in the middle and tracked both ways: half of the frames within 0.12 pixels (counted at 1080p), the worst 0.31. After being hidden completely, it is found again within 2 to 5 frames. About 70 to 110 frames a second with 87 dots. **2,000 dots run at 39 frames a second, which misses the target of 60.**
+
+What follows is the research from before that decision.
 
 **The model.** I found no CoTracker newer than CoTracker3. The newest useful version of it is [fastforks/cotracker](https://huggingface.co/fastforks/cotracker): the same model, tidied up to run faster.
 - **Use its plain mode only.** That mode is ordinary Python you can read, with no precompiled files. The author's figures make it about 1.8 times faster than the original for the online version, with almost the same accuracy. I haven't run it here.
@@ -241,8 +270,10 @@ The likely split: the model says **what and roughly where** on a few frames, and
 
 ## 10. Getting the motion out
 
-- **Copy for Blender**, in the format your Blender add-on already reads.
-- **JSON**, for everything else.
+- **Copy for Blender** (Ctrl+C), in the format your Blender add-on already reads. Frames where the thing wasn't seen are left out, and Blender goes straight between their neighbours.
+- **Save JSON** puts every frame in a file beside the video, with what was seen and what was guessed. It never writes over a file.
+
+**[measured]** A tracked cursor was copied from the window, pasted with your add-on in Blender 5.3, and stood in the middle of the picture in all four frames that were rendered.
 
 After Effects, Resolve and rendered video with media burned in come later, if you miss them.
 
@@ -262,9 +293,16 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 |---|---|---|
 | `core` | Project, commands, undo, timing, sketch, pattern matching, dot voting | No. Pure and fully testable |
 | `video` | Proxy, FFmpeg, decoding | Yes |
-| `win` | Calls Windows: sound, mouse, file picker, free disk space. Decides nothing | Yes |
-| `track` | Talks to the CoTracker program | Yes |
-| `app` | Window, timeline, `tt` commands | Yes |
+| `win` | Calls Windows: sound, file picker, free disk space. Decides nothing | Yes |
+| `track` | Talks to the CoTracker program, searches for patterns, works out paths | Yes |
+| `store` | The project's file, shared by the window and AI agents | Yes |
+| `app` | The window and the timeline. Also runs without a window | Yes |
+| `agent` | The MCP server | Yes |
+| `bench` | Measures the workers on a real clip | Yes |
+
+**Without a window.** `trackertools CLIP --headless` is the whole app with no window and no sound, driven by lines of text: `down 300 200`, `key Enter`, `state`, `shot picture.png`. Everything is tested that way, so tests don't take over the screen, the mouse or the speakers.
+
+**Long videos.** Everything the window does between two refreshes stays under 1 ms for an hour at 60 frames a second with 20 objects **[measured without the graphics card]**. Longer work, such as a paint's path, has threads of its own.
 
 Blood is pre-alpha and had three releases in the last three days, so the project pins 0.0.28 and upgrades on purpose. Windows support is marked experimental.
 
@@ -282,7 +320,9 @@ Each step is something you can use, and the next one doesn't start until it's do
 | **4. Paint** | Paint something and get its motion | It matches or beats the Rust app on your own clips |
 | **5. Pattern** | Track a cursor or logo | It matches the Rust app on your cursor clips |
 | **6. Out** | Copy to Blender, export JSON | A real shot lines up in Blender |
-| **7. AI** | Let a model drive | Planned after step 4, with real results in hand |
+| **7. AI** | Let a model drive | The door is open: the MCP server. The rest is planned with real results in hand |
+
+Steps 1 to 6 are built.
 
 ---
 

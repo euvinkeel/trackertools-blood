@@ -1,0 +1,69 @@
+namespace core
+
+/// A runner: across the picture at 600 pixels a second, bobbing. Its hand waves, 40 pixels round a point up and to the right of it.
+priv fn runner(f: f64) -> (f64, f64) { (200.0 + 10.0 * f, 540.0 + 60.0 * std.f64.sin(f / 9.0)) }
+priv fn waving(f: f64) -> (f64, f64) { let (x, y) = runner(f); (x + 90.0 + 40.0 * std.f64.cos(f / 14.0), y - 70.0 + 40.0 * std.f64.sin(f / 14.0)) }
+
+/// The mouse following that hand a quarter of a second late, in a picture that rides along with the runner.
+priv fn hand(ride: [f64], zoom: f64) -> Take {
+    let t = Take { zoom, ride: ride.to_vec() }
+    for i in 0..601u64 {
+        let at = i.to_f64() / 200.0
+        let f = at * 60.0
+        t.show(at, f, true)
+        let seen = std.num.max(f - 15.0, 0.0)
+        let (x, y) = waving(seen)
+        let (rx, ry) = runner(seen)
+        t.move_to(at, x - rx, y - ry)
+    }
+    t
+}
+
+test "something followed inside a rough sketch is a place in the video, whatever becomes of the rough one" {
+    let ride: Vec<f64> = []
+    for f in 0..200u64 { let (x, y) = runner(f.to_f64()); ride.push(x); ride.push(y) }
+    let p = sketched(2, [hand(ride, 4.0)], Feel {}, 60.0)
+    let worst = 0.0
+    let widest = 0.0
+    for f in 30..140u64 {
+        let assert .Some(s) = p.at(f)
+        let (x, y) = waving(f.to_f64())
+        worst = std.num.max(worst, std.f64.sqrt((s.at.x - x) * (s.at.x - x) + (s.at.y - y) * (s.at.y - y)))
+        widest = std.num.max(widest, s.l + s.r)
+    }
+    assert worst < 4.0
+    // The box is as big as the hand's movement in there, not as the runner's across the picture.
+    assert widest < 90.0
+    // Kept in a file and read again, it is the same. Takes from before this still read.
+    let t = hand(ride, 4.0)
+    let assert .Some(u) = Take.parse(t.text())
+    assert u == t
+    let assert .Some(old) = Take.parse("{\"hand\":[0.0,1.0,2.0],\"clock\":[0.0,3.0,1.0],\"sized\":true}")
+    assert old.zoom == 1.0 && old.ride.is_empty()
+}
+
+test "the picture rides calmly, and stays where the ride ended" {
+    let p = Project { objects: [Object { id: 1, name: "Runner", first: 0, last: 99, kind: .Sketch { strokes: [], feel: Feel {} } }] }
+    let paths = Paths {}
+    let seen: Vec<Option<Seen>> = []
+    // A steady walk with a shake of 5 pixels.
+    for f in 0..100u64 { seen.push(.Some(Seen { at: Pose { x: 100.0 + 2.0 * f.to_f64() + (if f % 2 == 0 { 5.0 } else { -5.0 }), y: 50.0 }, l: 20.0, r: 20.0, t: 30.0, b: 30.0 })) }
+    paths.put(Path.of(1, 10, move seen))
+    let assert .Some(a) = p.ride(paths, 1, 60, 60.0)
+    assert std.f64.abs(a.0 - 200.0) < 0.5
+    let assert .Some(b) = p.ride(paths, 1, 500, 60.0)
+    let assert .Some(c) = p.ride(paths, 1, 109, 60.0)
+    assert b == c
+    assert p.span(paths, 1) == .Some((20.0, 30.0))
+    assert p.ride(paths, 7, 60, 60.0) == .None
+}
+
+test "one view turns into another, gently" {
+    let a = View { x: 0.0, y: 0.0, k: 1.0 }
+    let b = View { x: 100.0, y: 50.0, k: 8.0 }
+    assert a.toward(b, 0.0) == a
+    let c = a.toward(b, 1.0)
+    assert std.f64.abs(c.x - 100.0) < 0.001 && std.f64.abs(c.k - 8.0) < 0.001
+    let m = a.toward(b, 0.5)
+    assert m.k > 2.5 && m.k < 3.2 && m.x > 50.0 && m.x < 100.0
+}

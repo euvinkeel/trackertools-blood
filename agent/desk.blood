@@ -1,0 +1,144 @@
+/// The open video as the agent's side knows it: the project, where everything is, and what the agent did.
+namespace agent
+
+/// Why a tool can't do what was asked. The agent reads it.
+@derive(Eq, Show) pub enum No { No { why: str } }
+
+pub struct Desk {
+    pub path: str = ""
+    pub info: video.Info = video.Info {}
+    pub frames: core.Frames = core.Frames { at: [] }
+    pub shop: store.Store = store.Store {}
+    pub now: core.Project = core.Project {}
+    pub paths: core.Paths = core.Paths {}
+    pub plans: Vec<track.Plan> = []
+    pub hunts: Vec<track.Hunt> = []
+    /// The board's versions `paths` was worked out from.
+    known: Option<(u64, u64)> = .None
+    /// The project before and after each of the agent's changes in this visit.
+    pub steps: Vec<(core.Project, core.Project)> = []
+    pub trouble: Option<str> = .None
+}
+
+priv const EDITS: [str; 10] = ["add_point", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo"]
+
+/// Does what a call asks.
+pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    if d.path.is_empty() { return mcp.Tool.Result.error("No video is open. Start with open_video.") }
+    let edits = false
+    for e in EDITS { if e == call.name { edits = true } }
+    // Whoever changes the project keeps everyone else from writing it meanwhile, and starts from what is in the file.
+    let lock: Option<std.sys.Fs.Lock> = if edits { d.shop.lock(3000) } else { .None }
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    if edits && lock is .None { return mcp.Tool.Result.error("Another program is writing this video's project, or its folder can't be written to: ${d.shop.dir}. Try again.") }
+    match d.shop.news() {
+        .Nothing => {}
+        .New { project } => { d.now = project.clone(); d.shop.was = move project; d.hand(board, mark) }
+        .Lost => return mcp.Tool.Result.error("This video's project can't be read: ${d.shop.dir}/project.json")
+    }
+    d.work(board)
+    if !edits {
+        return try {
+            match call.name {
+                "look" => d.look(call, reel, tools)?
+                "status" | "open_video" => mcp.Tool.Result.text(d.status(call, board)?)
+                "path" => mcp.Tool.Result.text(d.path_of(call)?)
+                "export" => mcp.Tool.Result.text(d.export(call)?)
+                _ => mcp.Tool.Result.error("There is no tool ${call.name}.")
+            }
+        } catch { No.No { why } => mcp.Tool.Result.error(why) }
+    }
+    if d.shop.broken { return mcp.Tool.Result.error("This video's project can't be read or copied, so nothing can be changed.") }
+    let before = d.now.clone()
+    let said: str = try { if call.name == "undo" { d.undo()? } else { d.edit(call, tools)? } } catch { No.No { why } => { d.now = before; return mcp.Tool.Result.error(why) } }
+    if d.now == before { return mcp.Tool.Result.text(said) }
+    if !d.shop.write(d.now) { d.now = before; return mcp.Tool.Result.error("Can't write the project to ${d.shop.dir}. Nothing was changed.") }
+    if call.name != "undo" { d.steps.push((move before, d.now.clone())) }
+    d.hand(board, mark)
+    mcp.Tool.Result.text(said)
+}
+
+/// The arguments of a call.
+fn read<T: std.Json>(call: mcp.Tool.Call) -> T fails { No } { call.decode<T>() catch { bad => fail No.No { why: "Wrong arguments: ${bad.format()}" } } }
+
+/// Takes back the agent's last change. What the owner changed since stays.
+fn Desk.undo(mut d: Desk) -> str fails { No } {
+    let (before, after) = d.steps.pop() catch { std.NotFound { .. } => fail No.No { why: "There is nothing of yours to undo in this visit." } }
+    d.now = store.merge(after, d.now, before)
+    let gone: Vec<str> = []
+    for o in after.objects { if d.now.index(o.id) is .None { gone.push(called(o)) } }
+    if gone.is_empty() { "Undone. ${d.steps.len()} more of your changes can be undone." } else { "Undone: ${joined(gone, ", ")} is gone. ${d.steps.len()} more of your changes can be undone." }
+}
+
+/// Tells the trackers what to follow, now that the project has changed.
+pub fn Desk.hand(mut d: Desk, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>) needs { std.sys.Fs } {
+    let known = d.shop.mark
+    mark.with { mut m => m = known }
+    d.paths.all.retain { p => d.now.index(p.id) is .Some(_) }
+    let (takes, _) = d.shop.takes(d.now)
+    for o in d.now.objects {
+        let .Sketch { strokes, feel } = o.kind else { continue }
+        let mine: Vec<core.Take> = []
+        for n in strokes { for t in takes { if t.0 == n { mine.push(t.1.clone()) } } }
+        d.paths.put(core.sketched(o.id, mine, feel, d.frames.rate()))
+    }
+    let (plans, hunts) = track.plans(d.now, d.paths)
+    let want: Vec<core.Stretch> = []
+    for p in plans { for s in p.all { want.push(s.clone()) } }
+    d.plans = move plans
+    d.hunts = hunts.clone()
+    board.with { mut b => std.mem.swap(mut b.want, mut want); std.mem.swap(mut b.hunts, mut hunts) }
+    d.known = .None
+    d.work(board)
+}
+
+/// Works out where everything tracked is, if the trackers found more.
+pub fn Desk.work(mut d: Desk, board: std.sync.Mutex<track.Board>) {
+    let wide = d.info.width
+    board.with { mut b =>
+        if d.known == .Some((b.version, b.finds)) { return }
+        d.known = .Some((b.version, b.finds))
+        for o in d.now.objects {
+            match o.kind {
+                .Paint { strokes, .. } => for p in d.plans { if p.id == o.id { d.paths.put(core.traced(o.id, strokes, p.all, b.traces, track.slack(wide))) } }
+                .Pattern { looks } => {
+                    let near: Vec<Option<core.Seen>> = []
+                    if d.now.hint(o) is .Some(g) { for f in o.first..o.last + 1 { near.push(d.now.path(d.paths, g, f)) } }
+                    d.paths.put(core.chosen(o.id, looks, b.found, near, o.first, o.last, wide.to_f64() / 24.0))
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// How many frames of `id` the trackers have been through, of how many, and whether that is all. None for something placed by hand.
+fn Desk.gone(d: Desk, board: std.sync.Mutex<track.Board>, id: u64) -> Option<(u64, u64, bool)> {
+    let .Some(i) = d.now.index(id) else { return .None }
+    let out: Option<(u64, u64, bool)> = .None
+    board.with { mut b =>
+        match d.now.objects[i].kind {
+            .Paint { .. } => {
+                let some: u64 = 0
+                let all: u64 = 0
+                let whole = true
+                for p in d.plans { if p.id == id { for s in p.all {
+                    all += s.long()
+                    let have: u64 = 0
+                    if b.find(s.key) is .Some(k) { have = std.num.min(b.traces[k].have(), s.long()); if b.traces[k].done && b.traces[k].reaches(s) { have = s.long() } }
+                    some += have
+                    if have < s.long() { whole = false }
+                } } }
+                out = .Some((some, all, whole))
+            }
+            .Pattern { looks } => {
+                let some: u64 = 0
+                let all: u64 = 0
+                for e in looks { let key = e.key(); for f in d.now.objects[i].first..d.now.objects[i].last + 1 { all += 1; for q in b.found { if q.key == key && f < q.have.len() && q.have[f] { some += 1 } } } }
+                out = .Some((some, all, some >= all))
+            }
+            _ => {}
+        }
+    }
+    out
+}

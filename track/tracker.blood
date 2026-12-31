@@ -18,8 +18,9 @@ pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools
         if !(reel.with { mut r => r.frames.len() > 0 }) || (board.with { mut b => b.state is .Broken { .. } }) { video.nap(30); continue }
         if !cleaned && (board.with { mut b => b.told }) { cleaned = true; tidy(board) }
         load(board, reel)
-        if (board.with { mut b => b.next().is_empty() }) { video.nap(15); continue }
+        if (board.with { mut b => let rest = b.next().is_empty(); if rest && b.state is .Elsewhere { b.state = .Resting }; rest }) { video.nap(15); continue }
         if !h.there() { board.with { mut b => b.state = .Missing }; video.nap(100); continue }
+        if busy(h.dir) { elsewhere(board); continue }
         match serve(board, reel, tools, h) {
             .None => { failed = 0 }
             .Some(why) => {
@@ -31,10 +32,15 @@ pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools
     }
 }
 
-/// Reads the traces kept from an earlier visit.
+/// Another program is tracking. What it finishes is on the disk, so that is read again every now and then.
+priv fn elsewhere(board: std.sync.Mutex<Board>) needs { std.tasks.Tasks } { board.with { mut b => b.state = .Elsewhere; b.missed = [] }; video.nap(250) }
+
+/// Reads the traces kept from an earlier visit, or made by another program.
 priv fn load(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>) needs { std.sys.Fs } {
     let far = slack(reel.with { mut r => r.info.width })
+    forget(board)
     let (dir, left) = board.with { mut b =>
+        b.far = far
         let v: Vec<core.Stretch> = []
         for s in b.want { if b.find(s.key) is .None && !b.missed.contains(s.key) { v.push(s.clone()) } }
         (b.dir.clone(), move v)
@@ -44,8 +50,17 @@ priv fn load(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>) nee
         let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => { board.with { mut b => b.missed.push(s.key.clone()) }; continue } }
         let .Some(t) = from_bytes(s, bytes) else { board.with { mut b => b.missed.push(s.key.clone()) }; continue }
         t.fit(far)
-        t.land(s.onto, far)
-        board.with { mut b => b.traces.push(t.clone()); b.version += 1 }
+        if t.done { t.land(s.onto, far) }
+        board.with { mut b => b.traces.push(move t); b.version += 1 }
+    }
+}
+
+/// Lets go of traces nobody wants that take more than 100 MB each. They are on the disk.
+priv fn forget(board: std.sync.Mutex<Board>) {
+    let gone: Vec<core.Trace> = []
+    board.with { mut b =>
+        let i: u64 = 0
+        while i < b.traces.len() { if b.traces[i].at.len() > 25_000_000 && !b.wants(b.traces[i].key) { gone.push(b.traces.swap_remove(i) catch { std.NotFound { .. } => break }) } else { i += 1 } }
     }
 }
 
@@ -68,16 +83,28 @@ priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, to
     let number: u32 = 0
     let ready = false
     let began = std.sys.Clock.now()
-    while !(board.with { mut b => b.stop || b.install }) {
-        if !ready {
+    if true {
+        let .Some(mine) = turn(h.dir) else { elsewhere(board); return .None }
+        defer std.sys.Fs.Lock.release(move mine)
+        while !ready {
+            if (board.with { mut b => b.stop || b.install }) { return .None }
             match video.pull(mut child, mut inbox) { .End => return .Some(last_words(mut child)), _ => {} }
             if std.sys.Clock.now() - began > 120_000_000_000 { return .Some("CoTracker didn't start within two minutes.") }
             match take(mut inbox) { .Some(.Ready) => { ready = true }, .Some(.Wrong { why }) => return .Some(why), _ => {} }
-            continue
         }
+    }
+    while !(board.with { mut b => b.stop || b.install }) {
+        // The search has found that the video can't be read.
+        if (board.with { mut b => b.state is .Broken { .. } }) { video.nap(30); continue }
+        load(board, reel)
+        if (board.with { mut b => b.next().is_empty() }) { board.with { mut b => b.state = .Resting }; video.nap(10); continue }
+        let .Some(mine) = turn(h.dir) else { elsewhere(board); continue }
+        defer std.sys.Fs.Lock.release(move mine)
+        // Another program may have finished some of it a moment ago.
+        board.with { mut b => b.missed = [] }
         load(board, reel)
         let work = board.with { mut b => b.next() }
-        if work.is_empty() { board.with { mut b => b.state = .Resting }; video.nap(10); continue }
+        if work.is_empty() { continue }
         number += 1u32
         if follow(board, reel, tools, mut child, mut inbox, number, work) is .Some(why) { return .Some(why) }
     }
@@ -129,11 +156,10 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
     let z = work[0].to
     for s in work { a = if back { std.num.max(a, s.from) } else { std.num.min(a, s.from) }; z = if back { std.num.min(z, s.to) } else { std.num.max(z, s.to) } }
     let total = core.gap(a, z) + 1
-    let traces: Vec<core.Trace> = []
-    let bases: Vec<u64> = []
+    let parts: Vec<Part> = []
     let head = std.bytes.Bytes.new()
     let n: u64 = 0
-    for s in work { bases.push(n); n += s.dots.len() / 2; traces.push(core.Trace.new(s)) }
+    for s in work { parts.push(begin(board, s, n)); n += s.dots.len() / 2 }
     head.push_byte(82u8)
     head.push_u32_le(number)
     head.push_u32_le(w.to_u32())
@@ -171,8 +197,6 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
         b.state = .Working
         b.done = 0
         b.total = total
-        for t in traces { if b.find(t.key) is .Some(i) { b.traces[i] = core.Trace { key: t.key.clone(), from: t.from, to: t.to, dots: t.dots.clone(), on: t.on.clone() } } else { b.traces.push(t.clone()) } }
-        b.version += 1
     }
     let line = std.sync.Channel.new<Raw>(8)
     let wrong: Option<str> = .None
@@ -185,7 +209,7 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
         let told = false
         while !over {
             // Dropped as soon as something in it isn't wanted any more.
-            if (board.with { mut b => let keep = !b.stop; for t in traces { if !b.wants(t.key) { keep = false } }; !keep }) { break }
+            if (board.with { mut b => let keep = !b.stop; for p in parts { if !b.wants(p.key) { keep = false } }; !keep }) { break }
             let idle = true
             if out < total && out < got + AHEAD {
                 match line.try_recv() {
@@ -210,9 +234,9 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
                     .Done { run } => { if run == number { over = true } }
                     .Window { run, first, frames, dots, from } => {
                         if run == number {
-                            read(inbox.view_of(), first, frames, dots, from, a, back, bases, mut traces, 1.0 / kx, 1.0 / ky)
+                            read(inbox.view_of(), first, frames, dots, from, a, mut parts, 1.0 / kx, 1.0 / ky)
                             got = first + frames
-                            publish(board, work, mut traces, far)
+                            for j in 0..parts.len() { publish(board, mut parts[j], far) }
                             let ns = std.num.max(std.sys.Clock.now() - began, 1)
                             board.with { mut b => b.done = got; b.rate = got.to_f64() * 1_000_000_000.0 / ns.to_f64() }
                         }
@@ -226,49 +250,119 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
         feed.join_ok()
     }
     std.sync.Channel.release(move line)
+    // What a dropped run found is kept, if it is worth going on from.
+    for p in parts { if !p.done { save(board, p.key) } }
     wrong
 }
 
-/// Puts a window's numbers in the traces they belong to.
-priv fn read(b: [u8], first: u64, frames: u64, dots: u64, from: u64, a: u64, back: bool, bases: [u64], mut traces: Vec<core.Trace>, kx: f64, ky: f64) {
+/// One stretch of a run. Its trace is on the board, and only what has just come in is here.
+priv struct Part { key: str, from: u64, to: u64, base: u64, onto: Vec<core.Brush>, dots: Vec<f64>, on: Vec<u64>, was: core.Shift, rows: Vec<f32> = [], got: u64 = 0, skip: bool, done: bool = false }
+
+/// Makes room on the board for all that `s` will bring. `base`: the number of its first dot in the run. A stretch that goes on where its trace stopped keeps what was found up to there. Large pieces of memory are never taken or given back while the board is held.
+priv fn begin(board: std.sync.Mutex<Board>, s: core.Stretch, base: u64) -> Part {
+    let old = core.Trace.new(s)
+    board.with { mut b => if b.find(s.key) is .Some(i) { std.mem.swap(mut old, mut b.traces[i]) } else { b.traces.push(core.Trace { key: s.key.clone(), from: s.from, to: s.to, dots: [] }) } }
+    let kept = if old.have() > 0 && old.from != s.from { core.gap(old.from, s.from) + 1 } else { 0 }
+    let t = if kept > 0 { move old } else { core.Trace { remade: old.remade, ..core.Trace.new(s) } }
+    let n = t.dots.len() / 2
+    t.to = s.to
+    t.done = false
+    t.remade += 1
+    t.at.truncate(kept * n * 3)
+    t.fits.truncate(kept)
+    t.at.reserve(((core.gap(t.from, t.to) + 1) * n * 3) - t.at.len())
+    let p = Part { key: s.key.clone(), from: s.from, to: s.to, base, onto: s.onto.clone(), dots: t.dots.clone(), on: t.on.clone(), was: core.latest(t.fits) ?? core.Shift {}, skip: kept > 0 }
+    board.with { mut b => if b.find(s.key) is .Some(i) { std.mem.swap(mut t, mut b.traces[i]) }; b.version += 1 }
+    p
+}
+
+/// Puts a window's numbers in the stretches they belong to.
+priv fn read(b: [u8], first: u64, frames: u64, dots: u64, from: u64, a: u64, mut parts: Vec<Part>, kx: f64, ky: f64) {
     let rows = from + dots * 4
-    for j in 0..bases.len {
-        let n = traces[j].dots.len() / 2
+    for j in 0..parts.len() {
+        let n = parts[j].dots.len() / 2
         // A stretch's dots come and go together, so they stand in a row.
         let at: Option<u64> = .None
-        for k in 0..dots { if std.bytes.load_u32_le(b, from + k * 4).to_u64() == bases[j] { at = .Some(k); break } }
+        for k in 0..dots { if std.bytes.load_u32_le(b, from + k * 4).to_u64() == parts[j].base { at = .Some(k); break } }
         let .Some(k0) = at else { continue }
-        let start = core.gap(a, traces[j].from)
+        let start = core.gap(a, parts[j].from)
         for i in 0..frames {
             let f = first + i
-            if f < start || f - start != traces[j].have() || f - start > core.gap(traces[j].from, traces[j].to) { continue }
+            if f < start || f - start != parts[j].got || f - start > core.gap(parts[j].from, parts[j].to) { continue }
+            parts[j].got += 1
+            // The frame it goes on from is known.
+            if parts[j].skip && f == start { continue }
             for k in k0..k0 + n {
                 let p = rows + (i * dots + k) * 12
-                traces[j].at.push((std.f32.from_bits(std.bytes.load_u32_le(b, p)).to_f64() * kx).to_f32())
-                traces[j].at.push((std.f32.from_bits(std.bytes.load_u32_le(b, p + 4)).to_f64() * ky).to_f32())
-                traces[j].at.push(std.f32.from_bits(std.bytes.load_u32_le(b, p + 8)))
+                parts[j].rows.push((std.f32.from_bits(std.bytes.load_u32_le(b, p)).to_f64() * kx).to_f32())
+                parts[j].rows.push((std.f32.from_bits(std.bytes.load_u32_le(b, p + 4)).to_f64() * ky).to_f32())
+                parts[j].rows.push(std.f32.from_bits(std.bytes.load_u32_le(b, p + 8)))
             }
         }
     }
 }
 
 /// Fits what is new and hands it to the board. A finished stretch is saved.
-priv fn publish(board: std.sync.Mutex<Board>, work: [core.Stretch], mut traces: Vec<core.Trace>, far: f64) needs { std.sys.Fs } {
-    for j in 0..work.len {
-        if traces[j].done || traces[j].have() == traces[j].fits.len() { continue }
-        let was = traces[j].fits.len()
-        traces[j].fit(far)
-        let ended = traces[j].have() == work[j].long()
-        if ended { traces[j].land(work[j].onto, far); traces[j].done = true }
-        let dir = board.with { mut b =>
-            if b.find(traces[j].key) is .Some(i) {
-                for v in traces[j].at[was * traces[j].dots.len() / 2 * 3..traces[j].at.len()] { b.traces[i].at.push(v) }
-                if ended { b.traces[i].fits = traces[j].fits.clone(); b.traces[i].on = traces[j].on.clone(); b.traces[i].done = true }
-                else { for v in traces[j].fits[was..traces[j].fits.len()] { b.traces[i].fits.push(v) } }
-            }
-            b.version += 1
-            b.dir.clone()
+priv fn publish(board: std.sync.Mutex<Board>, mut p: Part, far: f64) needs { std.sys.Fs } {
+    let ended = p.got == core.gap(p.from, p.to) + 1
+    if p.done || (p.rows.is_empty() && !ended) { return }
+    let rows = std.mem.replace(mut p.rows, [])
+    let row = p.dots.len() / 2 * 3
+    let fits = core.fits_of(p.dots, p.on, rows, p.was, far)
+    p.was = core.latest(fits) ?? p.was
+    board.with { mut b => if b.find(p.key) is .Some(i) { b.traces[i].at.append_copy(rows); b.traces[i].fits.append_copy(fits) }; b.version += 1 }
+    if !ended { return }
+    p.done = true
+    if !p.onto.is_empty() && rows.len() >= row {
+        // It has reached the next paint: only the dots that landed on it count, all the way from the first.
+        let on = core.landed(rows[rows.len() - row..rows.len()], p.onto, far)
+        let all: Vec<Option<core.Shift>> = []
+        let was = core.Shift {}
+        let at: u64 = 0
+        while true {
+            let some = piece(board, p.key, at * row, FRAMES * row)
+            if some.is_empty() { break }
+            let more = core.fits_of(p.dots, on, some, was, far)
+            was = core.latest(more) ?? was
+            all.append_copy(more)
+            at += FRAMES
         }
-        if ended { try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/${traces[j].key}.bin", to_bytes(traces[j]).view_of())? } catch { std.sys.IoError { .. } => {} } }
+        board.with { mut b => if b.find(p.key) is .Some(i) { std.mem.swap(mut all, mut b.traces[i].fits); b.traces[i].on = on.clone(); b.traces[i].remade += 1 } }
     }
+    board.with { mut b => if b.find(p.key) is .Some(i) { b.traces[i].done = true }; b.version += 1 }
+    save(board, p.key)
+}
+
+/// Frames taken from the board at once, so the window never waits long for it.
+priv const FRAMES: u64 = 500
+
+priv fn piece(board: std.sync.Mutex<Board>, key: str, from: u64, long: u64) -> Vec<f32> {
+    board.with { mut b =>
+        let .Some(i) = b.find(key) else { return [] }
+        let n = b.traces[i].at.len()
+        b.traces[i].at[std.num.min(from, n)..std.num.min(from + long, n)].to_vec()
+    }
+}
+
+/// Writes a trace to its file, as far as it goes. One that has only just begun isn't worth it.
+priv fn save(board: std.sync.Mutex<Board>, key: str) needs { std.sys.Fs } {
+    let job: Option<(str, u64, std.bytes.Bytes)> = board.with { mut b =>
+        let .Some(i) = b.find(key) else { return .None }
+        let have = b.traces[i].have()
+        if have == 0 || (!b.traces[i].done && have < ENOUGH) { return .None }
+        let to = if b.traces[i].to < b.traces[i].from { b.traces[i].from - (have - 1) } else { b.traces[i].from + have - 1 }
+        .Some((b.dir.clone(), b.traces[i].dots.len() / 2 * 3, head(b.traces[i].from, to, b.traces[i].dots)))
+    }
+    let .Some(q) = job else { return }
+    let (dir, row, out) = q
+    let at: u64 = 0
+    while true {
+        let some = piece(board, key, at, FRAMES * row)
+        if some.is_empty() { break }
+        for v in some { out.push_u32_le(v.to_bits()) }
+        at += some.len()
+    }
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/$key.bin", out.view_of())? } catch { std.sys.IoError { .. } => {} }
+    // From now on it can be read from there.
+    board.with { mut b => b.missed.retain { k => k != key } }
 }

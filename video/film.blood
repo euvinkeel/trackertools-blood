@@ -1,0 +1,374 @@
+/// What is shown on top of the video: images, GIFs and other videos. The window says which pictures it wants, and two kinds of worker get them ready.
+namespace video
+
+@derive(Copy, Eq) pub enum Ready { Opening, Yes, No }
+
+/// One file. A GIF or video is built like the main video, every frame a JPEG, only smaller. An image is its one picture.
+pub struct Film {
+    pub file: str
+    pub ready: Ready = .Opening
+    /// Set when the owner just picked it: it gets an object once its size is known.
+    pub new: bool = false
+    /// The owner was told that it can't be shown.
+    pub told: bool = false
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// How long it lasts, in microseconds. 0: an image.
+    pub long: i64 = 0
+    /// How much of it the timeline uses, in microseconds. No more than that is built.
+    pub reach: i64 = 0
+    /// The pictures wanted, most urgent first, those being decoded, and those here.
+    pub want: Vec<u64> = []
+    pub busy: Vec<u64> = []
+    pub pictures: Vec<Picture> = []
+    pub reel: Reel
+    /// It has see-through parts. They are built as a second picture under the first.
+    pub clear: bool = false
+    /// The width of its pictures, and the program that reads its transparency, if FFmpeg's usual one doesn't.
+    wide: u64 = 0
+    codec: str = ""
+    /// Nothing more can be built, for want of room.
+    stuck: bool = false
+}
+
+pub struct Films { pub all: Vec<Film> = [], pub trouble: Option<str> = .None, pub stop: bool = false }
+
+/// The most pixels in one picture: 1280 x 720.
+priv const MOST: f64 = 921_600.0
+/// Times are rounded, so a frame may start this much early.
+priv const SLACK: i64 = 1_000
+
+pub fn Film.new(file: str) -> Film { Film { file: file.clone(), reel: Reel { path: file.clone(), dir: "" } } }
+
+pub fn Films.index(q: Films, file: str) -> Option<u64> {
+    for i in 0..q.all.len() { if q.all[i].file == file { return .Some(i) } }
+    .None
+}
+
+/// The owner picked `file`. One that couldn't be read is tried again.
+pub fn Films.pick(mut q: Films, file: str) {
+    let i = q.index(file) ?? q.all.len()
+    if i == q.all.len() { q.all.push(Film.new(file)) } else if q.all[i].ready is .No { q.all[i] = Film.new(file) }
+    q.all[i].new = true
+}
+
+/// The picture for `us` microseconds after its object starts. It goes round.
+pub fn Film.at(f: Film, us: i64) -> u64 {
+    if f.long <= 0 { return 0 }
+    f.reel.frames.showing(f.reel.frames.time(0) + (std.num.max(us, 0) + SLACK) % f.long)
+}
+
+/// The place of picture `n`, or of the nearest one there is.
+pub fn Film.near(f: Film, n: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..f.pictures.len() {
+        if best is .Some(b) && core.gap(f.pictures[b].frame, n) <= core.gap(f.pictures[i].frame, n) { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+/// Lets go of every picture but an image's.
+pub fn Film.rest(mut f: Film) { f.want = []; if f.long > 0 { f.pictures = [] } }
+
+pub fn Film.has(f: Film, n: u64) -> bool {
+    for p in f.pictures { if p.frame == n { return true } }
+    false
+}
+
+/// Is picture `n` still to come?
+pub fn Film.due(f: Film, n: u64) -> bool { f.long > 0 && !f.has(n) && (f.reel.is_built(n) || (f.reel.is_hole(n) && !f.stuck)) }
+
+/// The first wanted frame that isn't built.
+priv fn Film.lacks(f: Film) -> Option<u64> {
+    if f.long == 0 || f.stuck || !(f.ready is .Yes) { return .None }
+    for n in f.want { if f.reel.is_hole(n) { return .Some(n) } }
+    .None
+}
+
+/// The frames the timeline uses: all before this one.
+priv fn Film.used(f: Film) -> u64 { if f.reach >= f.long { f.reel.frames.len() } else { f.at(f.reach) + 1 } }
+
+@derive(Eq) enum Task { Stop, Rest, Open { file: str }, Build { file: str, from: u64 } }
+
+/// Opening comes first, then what is wanted now, then the rest.
+fn Films.task(q: Films) -> Task {
+    if q.stop { return .Stop }
+    for f in q.all { if f.ready is .Opening { return .Open { file: f.file.clone() } } }
+    for f in q.all { if f.lacks() is .Some(n) { return .Build { file: f.file.clone(), from: n } } }
+    for f in q.all {
+        if f.long == 0 || f.stuck || !(f.ready is .Yes) || f.reel.built >= f.reel.spots.len() { continue }
+        for n in 0..f.used() { if f.reel.is_hole(n) { return .Build { file: f.file.clone(), from: n } } }
+    }
+    .Rest
+}
+
+/// Should building film `i`, now at frame `n`, make way for something more urgent?
+fn Films.leave(q: Films, i: u64, n: u64) -> bool {
+    if q.stop { return true }
+    for f in q.all { if f.ready is .Opening { return true } }
+    if q.all[i].lacks() is .Some(w) { return w < n || w > n + 240 }
+    for f in q.all { if f.lacks() is .Some(_) { return true } }
+    n >= q.all[i].used()
+}
+
+/// Opens files and builds their pictures, one at a time.
+pub fn load(films: std.sync.Mutex<Films>, tools: Tools, root: str, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    while true {
+        match (films.with { mut q => q.task() }) {
+            .Stop => return
+            .Rest => nap(20)
+            .Open { file } => {
+                let f = open(films, tools, file, root)
+                films.with { mut q => if q.index(file) is .Some(i) { f.new = q.all[i].new; f.want = q.all[i].want.clone(); f.reach = q.all[i].reach; q.all[i] = move f } }
+            }
+            .Build { file, from } => {
+                if low(free(root)) { films.with { mut q => q.stick(file, "Less than 10 GB free, so ${name(file)} can't be shown.") } }
+                else { build_film(films, tools, file, from) { low(free(root)) } }
+            }
+        }
+    }
+}
+
+priv fn Films.stick(mut q: Films, file: str, why: str) {
+    if q.index(file) is .Some(i) { q.all[i].stuck = true }
+    q.trouble = .Some(why.clone())
+}
+
+pub fn name(file: str) -> str { let parts = file.split("/"); parts[parts.len() - 1].clone() }
+
+/// Reads an image whole. Anything else, and an image Blood can't read, goes through FFmpeg.
+priv fn open(films: std.sync.Mutex<Films>, tools: Tools, file: str, root: str) -> Film needs { std.sys.Fs, std.sys.Process } {
+    let f = Film.new(file)
+    let low = file.lower()
+    for end in [".png", ".jpg", ".jpeg", ".webp", ".bmp"] {
+        if !low.ends_with(end) { continue }
+        let read: Option<image.Image> = try { .Some(image.decode(std.sys.Fs.read(file)?, image.Caps.default())?) } catch { _ => .None }
+        if move read is .Some(p) {
+            f.w = p.w.to_f64()
+            f.h = p.h.to_f64()
+            let image.Image { w, h, pixels } = move p
+            f.pictures.push(Picture { frame: 0, px: move pixels, w: w.to_u64(), h: h.to_u64() })
+            f.ready = .Yes
+            return f
+        }
+    }
+    f.ready = if f.probe(films, tools, root) { .Yes } else { .No }
+    f
+}
+
+/// Finds out what a GIF or video is, and takes up what an earlier visit built.
+priv fn Film.probe(mut f: Film, films: std.sync.Mutex<Films>, tools: Tools, root: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if !there(f.file) { return false }
+    let .Some(text) = ask([tools.ffprobe.clone(), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,width,height,color_space,duration:stream_tags=alpha_mode:stream_side_data=rotation:format=start_time,duration", "-of", "default=nw=1", f.file.clone()]) { films.with { mut q => q.stop } } else { return false }
+    if !f.read(text) { return false }
+    let mark = try { let s = std.sys.Fs.stat(f.file)?; "${f.file}|${s.len}|${s.modified.ns}|film" } catch { std.sys.IoError { .. } => return false }
+    f.reel.dir = "$root/${core.fingerprint(mark)}"
+    let info = f.reel.info
+    let tall = f.reel.tall
+    let old = std.sys.Fs.read("${f.reel.dir}/index.bin") ?? []
+    if !f.reel.from_bytes(old, f.size()) {
+        let .Some(frames) = times_until(tools, f.file) { films.with { mut q => q.stop } } else { return false }
+        f.reel.spots = Vec.filled<core.Spot>(frames.len(), core.Spot {})
+        f.reel.frames = frames
+    }
+    f.reel.info = info
+    f.reel.tall = tall
+    // Without a length of its own, it is as long as the file, unless that has longer sound.
+    let last = f.reel.frames.time(f.reel.frames.len()) - f.reel.frames.time(0)
+    let step = f.reel.frames.step().to_i64()
+    if f.long == 0 { f.long = if std.num.max(info.length, last + step) - std.num.min(info.length, last + step) < step { info.length } else { last + step } }
+    f.long = std.num.max(f.long, last + 1)
+    true
+}
+
+/// The length of the file its pictures are in.
+priv fn Film.size(f: Film) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat("${f.reel.dir}/frames.bin")?.len } catch { std.sys.IoError { .. } => 0 } }
+
+/// Reads ffprobe's `name=value` lines, and settles the size of its pictures.
+fn Film.read(mut f: Film, text: str) -> bool {
+    let .Some(info) = read_info(text) else { return false }
+    f.reel.info = info
+    let codec = ""
+    let timed = false
+    for line in text.lines() {
+        // The stream's own comes before the file's.
+        if line.starts_with("duration=") && f.long == 0 && !timed { timed = true; f.long = core.micros(line[9..line.len()].trim()) ?? 0 }
+        if line.starts_with("codec_name=") { codec = line[11..line.len()].trim().clone() }
+        // Every format with an `a` in its name has transparency, but for these two.
+        if line.starts_with("pix_fmt=") { let p = line[8..line.len()]; if p.contains("a") && !p.contains("gray") && !p.contains("bayer") { f.clear = true } }
+        if line.starts_with("TAG:alpha_mode=1") { f.clear = true; f.codec = if codec == "vp8" { "libvpx" } else { "libvpx-vp9" } }
+    }
+    if on_side(text) { f.reel.info = Info { width: info.height, height: info.width, ..info } }
+    f.w = f.reel.info.width.to_f64()
+    f.h = f.reel.info.height.to_f64()
+    let k = std.num.min(std.f64.sqrt(MOST / (f.w * f.h)), 1.0)
+    f.wide = even(f.w * k)
+    f.reel.tall = even(f.h * k)
+    true
+}
+
+priv fn even(v: f64) -> u64 { std.num.max((v / 2.0 + 0.5).to_u64() * 2, 2) }
+
+/// FFmpeg turning its frames from `from` on into JPEGs. It gets a few threads: the main video comes first.
+fn Film.jpegs(f: Film, tools: Tools, from: u64) -> Vec<str> {
+    let args: Vec<str> = []
+    for a in reading(tools, f.file, f.reel.info, f.reel.start(from)) {
+        if a == "-i" { args.push("-threads"); args.push("4"); if !f.codec.is_empty() { args.push("-c:v"); args.push(f.codec.clone()) } }
+        args.push(a.clone())
+    }
+    let matrix = if f.reel.info.hd { "in_color_matrix=bt709:" } else { "" }
+    let scale = "scale=${f.wide}:${f.reel.tall}:flags=area:${matrix}out_color_matrix=bt601:out_range=pc"
+    let how = if f.clear { "$scale,format=yuva444p,split[a][b];[b]alphaextract,format=yuvj444p[c];[a]format=yuvj444p[d];[d][c]vstack" } else { scale }
+    for a in ["-vf", how, "-fps_mode", "passthrough", "-c:v", "mjpeg", "-threads", "4", "-pix_fmt", if f.clear { "yuvj444p" } else { "yuvj420p" }, "-q:v", "2", "-avoid_negative_ts", "disabled", "-cluster_time_limit", "100", "-f", "matroska", "-"] { args.push(a.clone()) }
+    args
+}
+
+/// Takes up what another window built since. Not once something was damaged: the list still has that.
+priv fn Film.catch_up(mut f: Film, list: [u8], size: u64) {
+    if !f.reel.bad.is_empty() { return }
+    let r = Reel { path: "", dir: "" }
+    if r.from_bytes(list, size) && r.frames == f.reel.frames && r.built > f.reel.built { f.reel.spots = r.spots; f.reel.built = r.built }
+}
+
+/// Builds from frame `from` until frames already built, the end of what is used, something more urgent, or `full` says the disk is.
+priv fn build_film(films: std.sync.Mutex<Films>, tools: Tools, file: str, from: u64, full: || -> bool) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let dir = films.with { mut q => if q.index(file) is .Some(i) { q.all[i].reel.dir.clone() } else { "" } }
+    if dir.is_empty() { return }
+    let lock: Option<std.sys.Fs.Lock> = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.try_lock_path("$dir/index.bin")? } catch { std.sys.IoError { .. } => { films.with { mut q => q.stick(file, "Can't write to $dir.") }; return } }
+    let list = std.sys.Fs.read("$dir/index.bin") ?? []
+    let end: u64 = try { std.sys.Fs.stat("$dir/frames.bin")?.len } catch { std.sys.IoError { .. } => 0 }
+    // None: what is wanted has been built by now, by another window.
+    let job: Option<(Vec<str>, bool)> = films.with { mut q =>
+        let .Some(i) = q.index(file) else { return .None }
+        q.all[i].catch_up(list, end)
+        if q.all[i].reel.is_hole(from) { .Some((q.all[i].jpegs(tools, from), q.all[i].reel.built == 0)) } else { .None }
+    }
+    // Another window is building it: read along.
+    let .Some(l) = move lock else { nap(100); return }
+    defer std.sys.Fs.Lock.release(move l)
+    let .Some((args, first)) = move job else { return }
+    if first { end = 0 }
+    let out: std.os.Fd = std.sys.Fs.open("$dir/frames.bin", if first { .Truncate } else { .Append }) catch { std.sys.IoError { .. } => { films.with { mut q => q.stick(file, "Can't write to $dir.") }; return } }
+    defer std.sys.Fs.close_quiet(move out)
+    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => { films.with { mut q => q.stick(file, "FFmpeg didn't start.") }; return } }
+    defer std.sys.IoChild.abort(move child)
+    defer keep(films, file, dir)
+    let stream = core.Stream.new()
+    let into = std.bytes.Bytes.new()
+    // The next frame expected, the last picture written, and where the list was last saved.
+    let next = from
+    let spare = core.Spot {}
+    let mark = end
+    while true {
+        into.clear()
+        match pull(mut child, mut into) {
+            .Data => {}
+            .Wait => { if (films.with { mut q => if q.index(file) is .Some(i) { q.leave(i, next) } else { true } }) { return }; continue }
+            .End => break
+        }
+        stream.feed(into.view_of())
+        while stream.next() is .Some(shot) {
+            let bytes = stream.held.view_range(shot.from, shot.to)
+            // None: it is no longer wanted, or reading began too late.
+            let f: Option<u64> = films.with { mut q =>
+                let .Some(i) = q.index(file) else { return .None }
+                let n = q.all[i].reel.frames.nearest(shot.ms * 1000)
+                if n < next { return .Some(n) }
+                if spare.len == 0 && n > from && q.all[i].reel.lead_more(from) { return .None }
+                if q.all[i].reel.is_hole(n) { .Some(n) } else { .None }
+            }
+            let .Some(n) = f else { return }
+            if n < next { continue }
+            let wrote = try { std.sys.Fs.write_all(out, bytes)?; true } catch { std.sys.IoError { .. } => false }
+            if !wrote { films.with { mut q => q.stick(file, "Can't write to $dir.") }; return }
+            let spot = core.Spot { at: end, len: bytes.len }
+            end += bytes.len
+            let over = films.with { mut q =>
+                let .Some(i) = q.index(file) else { return true }
+                // A frame the file lists but FFmpeg can't decode shows the picture before it.
+                q.all[i].reel.fill(next, n, if spare.len > 0 { spare } else { spot })
+                q.all[i].reel.fill(n, n + 1, spot)
+                q.all[i].reel.fails = 0
+                q.leave(i, n + 1)
+            }
+            spare = spot
+            next = n + 1
+            if over { return }
+            if end > mark + STRETCH { mark = end; keep(films, file, dir); if full() { return } }
+        }
+    }
+    let well = ended_well(mut child)
+    films.with { mut q =>
+        let .Some(i) = q.index(file) else { return }
+        if well && spare.len > 0 { let n = q.all[i].reel.spots.len(); q.all[i].reel.fill(next, n, spare); return }
+        // It crashed after some pictures: go on from there.
+        if spare.len > 0 || q.all[i].reel.lead_more(from) { return }
+        q.all[i].reel.fails += 1
+        if well || q.all[i].reel.fails >= 3 { q.all[i].reel.skip(from); q.trouble = .Some("FFmpeg can't read ${name(file)} from frame $from on.") }
+    }
+}
+
+/// Saves the list of what is built.
+priv fn keep(films: std.sync.Mutex<Films>, file: str, dir: str) needs { std.sys.Fs } {
+    let list: Option<std.bytes.Bytes> = films.with { mut q => if q.index(file) is .Some(i) { .Some(q.all[i].reel.to_bytes()) } else { .None } }
+    if list is .Some(b) { try { std.sys.Fs.write_atomic("$dir/index.bin", b.view_of())? } catch { std.sys.IoError { .. } => {} } }
+}
+
+struct Job { file: str, frame: u64, spot: core.Spot, from: str, clear: bool }
+
+/// The most urgent picture that is built and not here. Its old pixels come from a picture no longer wanted.
+fn Films.next(mut q: Films, mut px: Vec<u8>) -> Option<Job> {
+    if q.stop { return .None }
+    for rank in 0..16u64 {
+        for i in 0..q.all.len() {
+            if q.all[i].long == 0 || rank >= q.all[i].want.len() { continue }
+            let n = q.all[i].want[rank]
+            if !q.all[i].reel.is_built(n) || q.all[i].busy.contains(n) || q.all[i].has(n) { continue }
+            q.all[i].busy.push(n)
+            for k in 0..q.all[i].pictures.len() {
+                if q.all[i].pictures.len() <= q.all[i].want.len() { break }
+                if !q.all[i].want.contains(q.all[i].pictures[k].frame) { let p = q.all[i].pictures.swap_remove(k) ?? Picture {}; px = std.mem.take(mut p.px); break }
+            }
+            return .Some(Job { file: q.all[i].file.clone(), frame: n, spot: q.all[i].reel.spots[n], from: "${q.all[i].reel.dir}/frames.bin", clear: q.all[i].clear })
+        }
+    }
+    .None
+}
+
+/// Decodes the pictures the window wants. `wake` gets a token whenever there may be work.
+pub fn unpack(films: std.sync.Mutex<Films>, wake: std.sync.Channel<u8>) needs { std.sys.Fs } {
+    let px: Vec<u8> = []
+    while true {
+        let task = films.with { mut q => q.next(mut px) }
+        let .Some(j) = task else {
+            if (films.with { mut q => q.stop }) { return }
+            let _ = wake.recv() ?? break
+            continue
+        }
+        let (w, h) = layers(j.from, j.spot, j.clear, mut px)
+        films.with { mut q =>
+            let .Some(i) = q.index(j.file) else { return }
+            q.all[i].busy.retain { n => n != j.frame }
+            // A damaged one is built again, once.
+            if w == 0 { q.all[i].reel.spoil(j.frame, j.spot); if q.all[i].reel.trouble is .Some(_) { q.trouble = .Some("A part of ${name(j.file)} can't be shown.") } }
+            else if q.all[i].want.len() > 0 { q.all[i].pictures.push(Picture { frame: j.frame, px: std.mem.take(mut px), w, h }) }
+        }
+    }
+}
+
+/// Reads one picture, and puts the transparency under it where it belongs.
+priv fn layers(file: str, s: core.Spot, clear: bool, mut px: Vec<u8>) -> (u64, u64) needs { std.sys.Fs } {
+    let .Some(z) = picture(file, s, mut px) else { return (0, 0) }
+    let w = z.0.to_u64()
+    if !clear { return (w, z.1.to_u64()) }
+    let h = z.1.to_u64() / 2
+    lay(mut px, w * h)
+    (w, h)
+}
+
+/// The first `n` pixels take how solid they are from the `n` after them. JPEG isn't exact, so nearly clear is clear and nearly solid is solid.
+priv fn lay(mut px: Vec<u8>, n: u64) {
+    for i in 0..n { let a = px[(n + i) * 4]; px[i * 4 + 3] = if a < 6u8 { 0u8 } else if a > 249u8 { 255u8 } else { a } }
+    px.truncate(n * 4)
+}

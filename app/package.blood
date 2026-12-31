@@ -8,6 +8,7 @@ Package {
     ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
         Dep { name: "core", source: .Workspace }
+        Dep { name: "store", source: .Workspace, caps: [.Clock, .Fs, .Env] }
         Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "win", source: .Workspace, allow_ffi: true }

@@ -1,0 +1,159 @@
+/// The tools that only tell: what there is, how far the trackers are, and where things are.
+namespace agent
+
+@derive(std.Json) struct Wait { wait_seconds: f64 = 0.0 }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Along { object: u64, first: Option<u64> = .None, last: Option<u64> = .None, every: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Out { object: u64, format: str = "json" }
+
+/// Longer than this, and the agent's side may give up on the answer.
+priv const LONGEST: f64 = 45.0
+/// Rows `path` gives at most.
+priv const ROWS: u64 = 1000
+
+fn tenth(v: f64) -> str { let r = std.f64.round(v * 10.0) / 10.0; if r == std.f64.round(r) { "${r.to_i64()}" } else { "$r" } }
+fn fine(v: f64) -> str { let r = std.f64.round(v * 1000.0) / 1000.0; if r == std.f64.round(r) { "${r.to_i64()}" } else { "$r" } }
+
+/// The video in a few lines, and what is in its project.
+pub fn Desk.about(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
+    let n = d.frames.len()
+    let s = "${d.path}\n${d.info.width} x ${d.info.height} pixels, $n frames (0 to ${n - 1}), ${fine(d.frames.rate())} frames a second, ${tenth((d.frames.end() - d.frames.time(0)).to_f64() / 1_000_000.0)} seconds.\n"
+    if d.now.in_ is .Some(a) { s.push("The owner set In to frame $a.\n") }
+    if d.now.out is .Some(b) { s.push("The owner set Out to frame $b.\n") }
+    if d.trouble is .Some(t) { s.push("$t\n") }
+    s.push(d.listed(board))
+    s
+}
+
+/// Every object, one a line, things inside others further in.
+priv fn Desk.listed(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
+    if d.now.objects.is_empty() { return "No objects yet." }
+    let s = "Objects:"
+    for o in d.now.objects {
+        let what = match o.kind {
+            .Point => "point"
+            .Media { file, w, h } => "image $file, ${tenth(w)} x ${tenth(h)}"
+            .Sketch { .. } => "sketch, followed by the owner's hand"
+            .Paint { strokes, .. } => "paint, painted on ${frames_of(core.paints(strokes))}"
+            .Pattern { looks } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "pattern, shown on ${frames_of(f)}" }
+        }
+        s.push("\n${"  ".repeat(d.now.above(o.id).len())}${called(o)}: $what; there on frames ${o.first} to ${o.last}")
+        if o.pins.len() > 0 { let f: Vec<u64> = []; for p in o.pins { f.push(p.frame) }; s.push("; pinned on ${frames_of(f)}") }
+        if o.up() is .Some(up) { s.push("; inside #$up") }
+        if d.gone(board, o.id) is .Some(g) {
+            let seen: u64 = 0
+            for f in o.first..o.last + 1 { if d.now.place(d.paths, o.id, f) is .Some(p) && p.sure { seen += 1 } }
+            s.push(if g.2 { "; done, seen on $seen of ${o.last + 1 - o.first} frames" } else { "; ${g.0 * 100 / std.num.max(g.1, 1)}% followed so far" })
+        }
+    }
+    s
+}
+
+/// `frames 3, 7, 12`, and not more than a handful.
+priv fn frames_of(all: [u64]) -> str {
+    let s = if all.len == 1 { "frame " } else { "frames " }
+    for i in 0..std.num.min(all.len, 12) { s.push(if i > 0 { ", ${all[i]}" } else { "${all[i]}" }) }
+    if all.len > 12 { s.push(" and ${all.len - 12} more") }
+    s
+}
+
+/// Whether everything has been followed, or, without `paint`, every pattern searched for.
+priv fn Desk.settled(d: Desk, board: std.sync.Mutex<track.Board>, paint: bool) -> bool {
+    for o in d.now.objects { if (paint || !(o.kind is .Paint { .. })) && d.gone(board, o.id) is .Some(g) && !g.2 { return false } }
+    true
+}
+
+/// Waits until everything has been followed, or as long as asked, and tells what there is.
+fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { No } {
+    if call.name == "open_video" { return d.about(board) }
+    let a = read<Wait>(call)?
+    // Asking again is the agent's way to try again.
+    board.with { mut b => if b.state is .Broken { .. } { b.state = .Resting } }
+    let end = std.sys.Clock.now() + (std.num.clamp(a.wait_seconds, 0.0, LONGEST) * 1_000_000_000.0).to_u64()
+    let state = board.with { mut b => b.state.clone() }
+    // Paint that can't be followed isn't worth waiting for, but patterns are.
+    while !d.settled(board, !(state is .Missing || state is .Broken { .. })) && std.sys.Clock.now() < end {
+        let began = std.sys.Clock.now()
+        d.work(board)
+        // For an hour of video that takes a while, and the trackers have to wait for it.
+        video.nap(std.num.max(100, ((std.sys.Clock.now() - began) / 1_000_000 * 5).to_i64()))
+        state = board.with { mut b => b.state.clone() }
+    }
+    d.work(board)
+    let how = if d.settled(board, true) { "Nothing is left to follow." } else {
+        let (done, total, rate, sought, to_seek, seek_rate) = board.with { mut b => (b.done, b.total, b.rate, b.sought, b.to_seek, b.seek_rate) }
+        match state {
+            .Missing => "Paint can't be followed yet: CoTracker isn't installed. The owner can install it in the trackertools window: paint something there and press \"Set it up\" (a 2.8 GB download). Patterns, points and images work without it."
+            .Broken { why } => "Following paint went wrong: $why Ask for status again to retry."
+            .Elsewhere => "The trackertools window is tracking at the moment. What it finds is used here too."
+            .Installing { what } => "Installing CoTracker: $what."
+            .Starting => "CoTracker is starting, which takes a few seconds."
+            _ => if to_seek > 0 { "Searching for patterns: $sought of $to_seek frames, ${seek_rate.to_u64()} a second." } else { "Following paint: $done of $total frames of this run, ${rate.to_u64()} a second." }
+        }
+    }
+    "$how\n${d.listed(board)}"
+}
+
+/// Where an object is: which frames it was seen on, and a table of places.
+fn Desk.path_of(d: Desk, call: mcp.Tool.Call) -> str fails { No } {
+    let a = read<Along>(call)?
+    let o = d.now.objects[d.find(a.object)?]
+    let lo = std.num.max(a.first ?? o.first, o.first)
+    let hi = std.num.min(a.last ?? o.last, o.last)
+    if lo > hi { fail No.No { why: "${called(o)} is only there on frames ${o.first} to ${o.last}." } }
+    let every = std.num.max(a.every ?? std.num.max((hi - lo + 60) / 60, 1), 1)
+    let s = "${called(o)}, frames $lo to $hi."
+    s.push(d.ranges(o.id, lo, hi))
+    s.push("\n\nframe seconds x y left top right bottom scale angle seen")
+    let rows: u64 = 0
+    let f = lo
+    while f <= hi {
+        if rows == ROWS { s.push("\nCut off after $ROWS rows. Ask for the rest from frame $f on, or use export for all of it."); break }
+        if d.now.place(d.paths, o.id, f) is .Some(p) {
+            s.push("\n$f ${fine((d.frames.time(f) - d.frames.time(0)).to_f64() / 1_000_000.0)} ${tenth(p.at.x)} ${tenth(p.at.y)} ${tenth(p.at.x - p.l)} ${tenth(p.at.y - p.t)} ${tenth(p.at.x + p.r)} ${tenth(p.at.y + p.b)} ${fine(p.at.scale)} ${tenth(p.at.turn * 180.0 / 3.141592653589793)} ${if p.sure { "yes" } else { "guessed" }}")
+            rows += 1
+        }
+        f += every
+    }
+    if every > 1 { s.push("\nEvery ${every}th frame. Use every for another step.") }
+    s
+}
+
+/// The runs of frames it was seen on, only guessed on, and not found on.
+priv fn Desk.ranges(d: Desk, id: u64, lo: u64, hi: u64) -> str {
+    let all: [Vec<str>; 3] = [[], [], []]
+    let from = lo
+    let was: Option<u64> = .None
+    for f in lo..hi + 2 {
+        let now: Option<u64> = if f > hi { .None } else if d.now.place(d.paths, id, f) is .Some(p) { .Some(if p.sure { 0 } else { 1 }) } else { .Some(2) }
+        if now == was { continue }
+        if was is .Some(k) { all[k].push(if from + 1 == f { "$from" } else { "$from-${f - 1}" }) }
+        from = f
+        was = now
+    }
+    let s = ""
+    for k in 0..3u64 {
+        if all[k].is_empty() { continue }
+        s.push(["\nSeen on: ", "\nOnly guessed, because it was hidden or lost: ", "\nNot found on: "][k])
+        s.push(joined(all[k][0..std.num.min(all[k].len(), 60)], ", "))
+        if all[k].len() > 60 { s.push(" and ${all[k].len() - 60} more runs") }
+    }
+    s
+}
+
+/// Writes the object's motion to a file beside the video.
+fn Desk.export(d: Desk, call: mcp.Tool.Call) -> str needs { std.sys.Fs } fails { No } {
+    let a = read<Out>(call)?
+    let o = d.now.objects[d.find(a.object)?]
+    let from = core.Source { path: d.path.clone(), width: d.info.width.to_f64(), height: d.info.height.to_f64(), frames: d.frames.clone(), fps: if d.info.fps.0 > 0 { d.info.fps } else { d.frames.fraction() } }
+    let (text, end) = match a.format {
+        "json" => (core.as_json(d.now, d.paths, o.id, from), ".json")
+        "blender" => (core.for_blender(o.name, from, d.now.track(d.paths, o.id)), " for Blender.json")
+        _ => fail No.No { why: "format is \"json\" or \"blender\"." }
+    }
+    let .Some(t) = text else { fail No.No { why: "${called(o)} has no motion yet." } }
+    let .Some(file) = store.free_file(d.path, o.name, end) else { fail No.No { why: "There are too many exports beside the video." } }
+    try { std.sys.Fs.write_atomic(file, t)? } catch { std.sys.IoError { .. } => fail No.No { why: "Can't write $file." } }
+    "Saved $file"
+}
+
+fn joined(all: [str], by: str) -> str { let s = ""; for i in 0..all.len { if i > 0 { s.push(by) }; s.push(all[i]) }; s }

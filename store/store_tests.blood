@@ -1,0 +1,105 @@
+namespace store
+
+priv fn point(name: str, x: f64) -> core.Object { core.Object { id: 0, name: name.clone(), last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x } }], kind: .Point } }
+priv fn made(p: core.Project, all: Vec<core.Command>) -> core.Project { let q = p.clone(); for c in all { q = q.after(c, 100) ?? q.clone() }; q }
+priv fn names(p: core.Project) -> str { let s = ""; for o in p.objects { s.push("${o.id}${o.name} ") }; s }
+priv fn two() -> core.Project { made(core.Project {}, [.Add { object: point("a", 1.0) }, .Add { object: point("b", 2.0) }]) }
+
+test "two changes at the same time are both kept" {
+    let base = two()
+    let mine = made(base, [.Rename { id: 1, name: "car" }, .SetPin { id: 2, pin: core.Pin { frame: 10, at: core.Pose { x: 5.0 } } }])
+    let theirs = made(base, [.Trim { id: 1, first: 3, last: 50 }, .SetPin { id: 2, pin: core.Pin { frame: 20, at: core.Pose { x: 6.0 } } }, .In { at: .Some(4) }])
+    let q = merge(base, mine, theirs)
+    assert q.objects[0].name == "car" && q.objects[0].first == 3 && q.objects[0].last == 50
+    assert q.objects[1].pins.len() == 3 && q.in_ == .Some(4)
+}
+
+test "where both changed the same thing, mine stays" {
+    let base = two()
+    let mine = made(base, [.Rename { id: 1, name: "car" }, .SetPin { id: 2, pin: core.Pin { frame: 0, at: core.Pose { x: 5.0 } } }, .Remove { id: 1 }])
+    let theirs = made(base, [.Rename { id: 1, name: "bus" }, .SetPin { id: 2, pin: core.Pin { frame: 0, at: core.Pose { x: 6.0 } } }])
+    let q = merge(base, mine, theirs)
+    assert names(q) == "2b " && q.objects[0].pins[0].at.x == 5.0
+    // What they deleted stays if I changed it.
+    let r = merge(base, theirs, mine)
+    assert names(r) == "1bus 2b " && r.objects[1].pins[0].at.x == 6.0
+}
+
+test "two new objects with the same number both stay" {
+    let base = two()
+    let mine = made(base, [.Add { object: point("m", 3.0) }])
+    let theirs = made(base, [.Add { object: point("t", 4.0) }, .Add { object: core.Object { follows: .Some(3), ..point("u", 4.0) } }])
+    let q = merge(base, mine, theirs)
+    assert names(q) == "1a 2b 5t 4u 3m " || names(q) == "1a 2b 3m 5t 4u "
+    assert q.objects[(q.index(4) ?? 0)].follows == .Some(5) && q.next == 6
+}
+
+test "what something was put inside of isn't lost, and nothing goes in a circle" {
+    let base = two()
+    let mine = made(base, [.Remove { id: 1 }])
+    let into = made(base, [.Follow { id: 2, on: .Some(1), pins: [core.Pin { frame: 0, at: core.Pose {} }] }])
+    assert names(merge(base, mine, into)) == "1a 2b "
+    let other = made(base, [.Follow { id: 1, on: .Some(2), pins: [core.Pin { frame: 0, at: core.Pose {} }] }])
+    let q = merge(base, into, other)
+    assert q.objects.len() == 2 && q.objects[q.index(2) ?? 0].follows == .Some(1) && q.objects[q.index(1) ?? 0].follows == .None
+}
+
+test "taking back one change leaves the ones made since" {
+    let before = two()
+    let after = made(before, [.Add { object: point("t", 4.0) }, .Remove { id: 1 }])
+    let now = made(after, [.Rename { id: 2, name: "mine" }])
+    assert names(merge(after, now, before)) == "1a 2mine "
+}
+
+test "the order is kept, whoever changed it" {
+    let base = made(two(), [.Add { object: point("c", 3.0) }])
+    let mine = made(base, [.Rename { id: 1, name: "x" }])
+    let theirs = made(base, [.Row { id: 3, to: 0 }])
+    assert names(merge(base, mine, theirs)) == "3c 1x 2b " && names(merge(base, theirs, mine)) == "3c 1x 2b "
+}
+
+test "two programs with one project: each finds the other's changes, and neither writes over them" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path().replace("\\", "/")
+        let (a, pa, _) = Store.open(root, "C:/clip.mp4", 1, "")
+        let (b, _, _) = Store.open(root, "C:/clip.mp4", 1, "")
+        let half: u64 = 600_000_000
+        pa = made(pa, [.Add { object: point("a", 1.0) }])
+        // Not at once, but soon.
+        assert a.keep(pa, 1, false) is .Same && !(std.sys.Fs.exists("${a.dir}/project.json") ?? true)
+        assert a.keep(pa, 1 + half, false) is .Same && (std.sys.Fs.exists("${a.dir}/project.json") ?? false)
+        let assert .New { project: pb } = b.news()
+        assert pb == pa && b.news() is .Nothing
+        // Both change it, and b writes first.
+        pb = made(pb, [.Rename { id: 1, name: "b's" }])
+        b.was = pa.clone()
+        assert b.write(pb)
+        pa = made(pa, [.Trim { id: 1, first: 5, last: 9 }])
+        let assert .Theirs { project: both } = a.keep(pa, 9 * half, true)
+        assert both.objects[0].name == "b's" && both.objects[0].first == 5
+        let assert .New { project: read } = b.news()
+        assert read == both
+        // While b holds the lock, a waits.
+        let assert .Some(lock) = b.lock(100)
+        pa = made(both, [.Rename { id: 1, name: "a's" }])
+        assert a.keep(pa, 20 * half, false) is .Same && a.keep(pa, 21 * half, false) is .Same && b.news() is .Nothing
+        std.sys.Fs.Lock.release(move lock)
+        assert a.keep(pa, 22 * half, false) is .Same && b.news() is .New { .. }
+    }
+}
+
+test "a project that can't be read is kept before anything is written over it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path().replace("\\", "/")
+        let (a, p, _) = Store.open(root, "C:/clip.mp4", 1, "")
+        std.sys.Fs.make_dir_all(a.dir)?
+        std.sys.Fs.write_atomic("${a.dir}/project.json", "{\"format\": 2}")?
+        let q = made(p, [.Add { object: point("a", 1.0) }])
+        assert a.keep(q, 77, true) is .Same
+        assert std.sys.Fs.read_text("${a.dir}/project.unread-77.json")? == "{\"format\": 2}"
+    }
+}

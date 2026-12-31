@@ -1,0 +1,62 @@
+namespace app
+
+test "a sketch that couldn't be saved is saved later, and the project waits for it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path().replace("\\", "/")
+        let a = opened()
+        let (s, _, _) = store.Store.open(root, "C:/v/clip.mp4", 1, "")
+        let good = s.dir.clone()
+        std.sys.Fs.write_atomic("$root/blocked", "a file, not a folder")?
+        s.dir = "$root/blocked"
+        a.takes.push((7, core.Take { hand: [0.0, 1.0, 1.0] }))
+        a.owed = [7]
+        assert a.do(.Add { object: core.Object { id: 0, name: "Sketch 1", last: 9, kind: .Sketch { strokes: [7], feel: core.Feel {} } } })
+        a.save(mut s, true)
+        assert a.unsaved is .Some(_) && a.owed.len() == 1
+        s.dir = good
+        a.save(mut s, true)
+        assert a.unsaved is .None && a.owed.is_empty()
+        let (t, back, why) = store.Store.open(root, "C:/v/clip.mp4", 2, "")
+        assert why is .None && t.takes(back).0.len() == 1
+    }
+}
+
+test "deleting during a drag does nothing" {
+    let a = opened()
+    a.on(.Use { tool: .Point })
+    down(mut a, 300.0, 200.0)
+    a.on(.Let)
+    let y = a.rows().y(0) + 5.0
+    a.on(.Hold { x: 500.0, y, button: .Left })
+    a.on(.Drag { x: 505.0, y })
+    a.on(.Delete)
+    assert a.h_.now.objects.len() == 1
+    a.on(.Drop)
+    a.on(.Delete)
+    assert a.h_.now.objects.is_empty()
+}
+
+test "a tiny window with an object selected can be drawn" {
+    let sizes: Vec<(f64, f64)> = [(1000.0, 200.0), (120.0, 728.0)]
+    for size in sizes {
+        let s = Bare { a: opened() }
+        s.a.on(.Use { tool: .Point })
+        down(mut s.a, 300.0, 200.0)
+        s.a.on(.Let)
+        s.a.vw = size.0
+        s.a.vh = size.1
+        let w = ui.Scene.open<Msg>(4096, size.0.to_f32(), size.1.to_f32())
+        let sh = ui.FakeShell {}
+        let _ = w.step(s, mut sh, ui.OutlineText {})
+    }
+}
+
+test "with a hundred points on screen, every one is drawn" {
+    let s = Bare { a: opened() }
+    for i in 0..100u64 { let _ = s.a.add(core.Object { id: 0, name: "p", last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 20.0 * i.to_f64(), y: 300.0 } }], kind: .Point }) }
+    let w = ui.Scene.open<Msg>(16384, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+}

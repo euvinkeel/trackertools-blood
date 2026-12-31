@@ -9,9 +9,14 @@ priv const WEIGHTS_SUM: str = "205d34789f19699d64b22cf93f9b697f15f28d4025240e315
 /// Where CoTracker is, or will be, and what its installer needs to know about this computer.
 @derive(Eq) pub struct Home { pub dir: str, pub python: str, pub weights: str, pub worker: str, sys: str, nvidia: bool, env: Vec<str> }
 
-/// `root` is the app's data folder, and `worker` the program that runs the model. `TT_PYTHON` and `TT_WEIGHTS` point somewhere else, for development.
-pub fn home(root: str, worker: str) -> Home needs { std.sys.Fs, std.sys.Env } {
+/// `root` is the app's data folder, and `own` the program that is running. `TT_PYTHON` and `TT_WEIGHTS` point somewhere else, for development.
+pub fn home(root: str, own: str) -> Home needs { std.sys.Fs, std.sys.Env } {
     let dir = "$root/cotracker"
+    // The program that runs the model lies beside the app, or, while developing, in the repo above it.
+    let cut: u64 = 0
+    for i in 0..own.len() { if own.byte(i) == 47u8 { cut = i + 1 } }
+    let near = own[0..cut].clone()
+    let worker = if video.there("${near}track/worker.py") { "${near}track/worker.py" } else { "${near}../track/worker.py" }
     // Everything the installer downloads and unpacks stays in this folder.
     let env: Vec<str> = ["UV_CACHE_DIR=$dir/work/uv", "UV_PYTHON_INSTALL_DIR=$dir/python", "UV_NO_CONFIG=1"]
     for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }

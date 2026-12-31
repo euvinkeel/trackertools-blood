@@ -56,7 +56,7 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
         let x = e.x.to_f64()
         let y = e.y.to_f64()
         match e.kind {
-            .Down { button, .. } => .Send(.Hold { x, y, button })
+            .Down { button, clicks } => .Send(if clicks == 2u32 { Msg.Dive { x, y } } else { Msg.Hold { x, y, button } })
             .Move => if a.grab is .Nothing { .Pass } else { .Send(.Drag { x, y }) }
             .Up { .. } | .Cancel => .Send(.Drop)
             .Wheel { dx, dy, .. } => {
@@ -93,27 +93,34 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 let on = a.on == .Some(id)
                 let l = std.num.max(a.lens.x(a.h_.now.objects[i].first.to_f64()), -20.0)
                 let r = std.num.min(std.num.max(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), l + 6.0), a.vw + 20.0)
+                // What is inside something is set in under it. While inside, everything else steps back.
+                let above = a.h_.now.above(id)
+                let deep = above.len().to_f64()
+                let far = if a.within is .Some(w) { id != w && !above.contains(w) } else { false }
                 let aim = a.landing == core.Landing.Onto { id }
-                let st = v.style(ui.Style { bg: .Some(tint(id).with_alpha(if on { 0.62 } else { 0.34 })), radius: 4.0, border_w: if on || aim { 1.5 } else { 0.0 }, border: .Some(if aim { grey(255u8) } else { tint(id) }) })
+                let st = v.style(ui.Style { bg: .Some(tint(id).with_alpha(if on { 0.62 } else if far { 0.13 } else { 0.34 })), radius: 4.0, border_w: if on || aim { 1.5 } else { 0.0 }, border: .Some(if aim { grey(255u8) } else { tint(id) }) })
                 if r > 0.0 && l < a.vw {
                     v.stack_ix(id * 2, ui.Box { pad: at_pad(l, y + 1.5), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: st, w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (rows.each - 3.0).to_f32() } }) }
                 }
                 let name = a.h_.now.objects[i].name.clone()
-                if a.h_.now.objects[i].follows is .Some(up) && a.h_.now.index(up) is .Some(j) { name.push("  →  ${a.h_.now.objects[j].name}") }
-                if a.h_.now.objects[i].guide is .Some(g) && a.h_.now.index(g) is .Some(j) { name.push("  ·  near ${a.h_.now.objects[j].name}") }
+                if deep > 0.0 { name = "└  $name" }
                 // The name stays in view while any of the bar is.
-                let x = if r < 0.0 { 6.0 } else { std.num.max(l, 0.0) + 7.0 }
+                let x = if r < 0.0 { 6.0 } else { std.num.max(l, 0.0) + 7.0 } + std.num.max(deep - 1.0, 0.0) * 16.0
                 v.stack_ix(id * 2 + 1, ui.Box { pad: at_pad(std.num.min(x, a.vw - 120.0), y + rows.each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v =>
-                    v.text("name", name, v.style(ui.Style { color: .Some(grey(if on { 255u8 } else { 215u8 })), font }))
+                    v.text("name", name, v.style(ui.Style { color: .Some(grey(if on { 255u8 } else if far { 120u8 } else { 215u8 })), font }))
                 }
             }
             // Under a tracked bar: white where it was found, black where it wasn't seen, nothing where it hasn't been looked for.
             for i in 0..a.h_.now.objects.len() {
                 let y = rows.y(i) - HEAD + rows.each - 3.5
                 if !a.h_.now.objects[i].tracked() || y < 0.0 || y > tall { continue }
-                v.stack_ix(1_000_000 + a.h_.now.objects[i].id, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                    v.canvas("found", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
-                        for r in a.found(i) { c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(245u8).with_alpha(0.85) } else { grey(8u8) } }) }
+                let runs = a.found(i)
+                // A canvas takes 256 strokes.
+                for n in 0..(runs.len() + 249) / 250 {
+                    v.stack_ix(1_000_000 + a.h_.now.objects[i].id * 100 + n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                        v.canvas("found", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
+                            for q in n * 250..std.num.min((n + 1) * 250, runs.len()) { let r = runs[q]; c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(245u8).with_alpha(0.85) } else { grey(8u8) } }) }
+                        }
                     }
                 }
             }
@@ -146,16 +153,20 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
 pub fn App.found(a: App, i: u64) -> Vec<Run> {
     let out: Vec<Run> = []
     let .Some(k) = a.paths.index(a.h_.now.objects[i].id) else { return out }
+    let stays = a.paths.all[k].stays
     let l = std.num.max(a.lens.x(a.h_.now.objects[i].first.to_f64()), 0.0)
     let r = std.num.min(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), a.vw)
     let x = l
-    while x < r && out.len() < 250 {
+    let at: u64 = 0
+    while x < r {
         let to = std.num.min(x + 2.0, r)
         let f = std.num.max(a.lens.frame(x + 0.01), 0.0).to_u64()
         let end = std.num.max(a.lens.frame(to - 0.01), 0.0).to_u64()
+        while at < stays.len() && stays[at].to <= f { at += 1 }
         let there = false
         let sure = true
-        while f <= end { if a.paths.all[k].at(f) is .Some(s) { there = true; if !s.sure { sure = false } }; f += 1 }
+        let j = at
+        while j < stays.len() && stays[j].from <= end { there = true; if !stays[j].sure { sure = false }; j += 1 }
         if there {
             let n = out.len()
             if n > 0 && out[n - 1].sure == sure && out[n - 1].r >= x { out[n - 1].r = to } else { out.push(Run { l: x, r: to, sure }) }

@@ -119,7 +119,7 @@ test "drawing an app with everything in it doesn't fail" {
     s.a.on(.Use { tool: .Point })
     down(mut s.a, 300.0, 200.0)
     s.a.on(.Let)
-    s.a.add_media("c:/x.png", 300.0, 200.0)
+    s.a.add_media("c:/x.png", 300.0, 200.0, 0)
     s.a.shelf.push(Shown { id: 2, slot: 10u32 })
     s.a.show_settings = true
     press(mut s, .Char { ch: 105 }, ui.Mods {})

@@ -1,0 +1,95 @@
+namespace agent
+
+priv fn sample() -> Desk {
+    let at: Vec<i64> = []
+    for i in 0..300i64 { at.push(i * 33_333) }
+    Desk { path: "C:/clip.mp4", info: video.Info { width: 1920, height: 1080 }, frames: core.Frames { at }, now: core.Project { video: "C:/clip.mp4" } }
+}
+priv fn text(d: Desk) -> str { let s = ""; for o in d.now.objects { s.push("${called(o)} ${o.first}-${o.last}; ") }; s }
+
+test "a point goes through its pins, and what is put inside it sticks to it" {
+    let d = sample()
+    let _ = d.add_point(NewPoint { pins: [Spot { frame: 10, x: 100.0, y: 100.0 }, Spot { frame: 0, x: 0.0, y: 50.0 }] })?
+    let up = d.now.objects[0].id
+    let _ = d.add_point(NewPoint { pins: [Spot { frame: 10, x: 110.0, y: 105.0 }], name: .Some("tip"), inside: .Some(up) })?
+    let tip = d.now.objects[1].id
+    let assert .Some(a) = d.now.place(d.paths, tip, 0)
+    assert a.at.x == 10.0 && a.at.y == 55.0 && text(d) == "#11 Point 1 0-299; #22 tip 0-299; "
+    // Moved by hand, in the video's pixels.
+    let _ = d.pin(Pins { object: tip, pins: [Spot { frame: 0, x: 7.0, y: 7.0, angle: .Some(90.0) }] })?
+    let assert .Some(b) = d.now.place(d.paths, tip, 0)
+    assert std.f64.abs(b.at.x - 7.0) < 0.001 && std.f64.abs(b.at.turn - 1.5707963) < 0.0001
+    let _ = d.delete(up)?
+    assert d.now.objects.len() == 1 && d.now.objects[0].follows is .None
+}
+
+test "paint again on a frame replaces it, and a pin there gives way" {
+    let d = sample()
+    let _ = d.add_paint(NewPaint { frame: 100, strokes: [Stroke { radius: 10.0, points: [[50.0, 50.0], [80.0, 50.0]] }], first: .Some(90), last: .Some(110) })?
+    let id = d.now.objects[0].id
+    let assert .Some(c) = d.now.after(.SetPin { id, pin: core.Pin { frame: 120, at: core.Pose {} } }, 300)
+    d.now = c
+    let _ = d.add_paint(NewPaint { frame: 120, object: .Some(id), strokes: [Stroke { radius: 5.0, points: [[60.0, 60.0]] }] })?
+    let _ = d.add_paint(NewPaint { frame: 120, object: .Some(id), strokes: [Stroke { radius: 6.0, points: [[61.0, 60.0]] }] })?
+    let o = d.now.objects[0].clone()
+    let assert .Paint { strokes, dots } = o.kind.clone()
+    assert strokes.len() == 2 && strokes[1].size == 6.0 && dots == 200 && o.pins.is_empty() && o.last == 120 && o.first == 90
+    let _ = d.clear(OnFrame { object: id, frame: 120 })?
+    let assert .Paint { strokes: left, .. } = d.now.objects[0].kind.clone()
+    assert left.len() == 1 && (try d.clear(OnFrame { object: id, frame: 100 })) is .Err(_)
+}
+
+test "what can't be is refused, with the reason" {
+    let d = sample()
+    let r = try d.add_paint(NewPaint { frame: 5, strokes: [Stroke { radius: 5.0, points: [[2000.0, 5.0]] }] })
+    let assert .Err(No.No { why }) = r
+    assert why.contains("1920 x 1080")
+    assert (try d.add_pattern(NewPattern { frame: 300, box: [0.0, 0.0, 50.0, 50.0] })) is .Err(_)
+    assert (try d.add_pattern(NewPattern { frame: 3, box: [10.0, 10.0, 12.0, 50.0] })) is .Err(_)
+    assert (try d.change(Change { object: 4 })) is .Err(_) && d.now.objects.is_empty()
+}
+
+test "undo takes back what the agent did, not what the owner did since" {
+    let d = sample()
+    let before = d.now.clone()
+    let _ = d.add_point(NewPoint { pins: [Spot { frame: 0, x: 1.0, y: 1.0 }] })?
+    d.steps.push((move before, d.now.clone()))
+    let assert .Some(p) = d.now.after(.Add { object: core.Object { id: 0, name: "mine", kind: .Point, pins: [core.Pin { frame: 0, at: core.Pose {} }] } }, 300)
+    d.now = p
+    let _ = d.undo()?
+    assert text(d) == "#12 mine 0-0; " && (try d.undo()) is .Err(_)
+}
+
+test "tiles fill the picture, and no more" {
+    let (c, r, k) = laid(1, 1920.0, 1080.0)
+    assert c == 1 && r == 1 && k * 1920.0 + 54.0 <= 1480.0 && k > 0.74
+    let (c, r, k) = laid(6, 100.0, 100.0)
+    assert c * r >= 6 && c.to_f64() * (k * 100.0 + 54.0) <= 1480.0 && r.to_f64() * (k * 100.0 + 20.0) <= 1100.0
+    assert laid(1, 16.0, 16.0).2 == 8.0 && step(0.75) == 100.0 && step(8.0) == 10.0
+}
+
+test "every tool's description is sound" { let all = hands()?; assert all.len() == 15 }
+
+test "once the owner changes the project, what was wanted before isn't tracked any more" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().replace("\\", "/")
+        let board = std.sync.Mutex.new(track.Board { want: [core.Stretch { from: 0, to: 9, dots: [1.0, 1.0] }] })
+        let mark = std.sync.Mutex.new(store.stamp(dir))
+        let kept = false
+        let left: u64 = 9
+        scope {
+            let t = fork { watch(dir, mark, board) }
+            video.nap(700)
+            kept = board.with { mut b => b.want.len() == 1 }
+            let _ = std.sys.Fs.write_atomic("$dir/project.json", "{}") ?? ()
+            video.nap(700)
+            left = board.with { mut b => b.stop = true; b.want.len() }
+            t.join_ok()
+        }
+        let _ = std.sync.Mutex.into_inner(move board)
+        let _ = std.sync.Mutex.into_inner(move mark)
+        assert kept && left == 0
+    }
+}

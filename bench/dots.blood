@@ -1,4 +1,4 @@
-/// Follows dots in a clip whose motion is known, without a window: `bench CLIP CACHE dots HOW-MANY FRAME [X Y RADIUS]`.
+/// Follows dots in a clip whose motion is known, without a window: `bench CLIP CACHE dots HOW-MANY FRAME [X Y RADIUS [LAST]]`. With LAST, first only up to that frame, then the rest.
 namespace bench
 
 fn dots(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
@@ -16,14 +16,17 @@ fn dots(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.C
         let brush = core.Brush { frame: at, size: number_at(args, 7, high / 8.0), xy: [number_at(args, 5, wide / 2.0), number_at(args, 6, high / 2.0)] }
         let all = core.stretches([brush.clone()], most, 0, n - 1)
         let count = all[0].dots.len() / 2
-        board.with { mut b => b.want = all.clone() }
+        let short = args.len > 8
+        board.with { mut b => b.want = if short { core.stretches([brush.clone()], most, 0, number_at(args, 8, 0.0).to_u64()) } else { all.clone() } }
         let began = std.sys.Clock.now()
         let first: u64 = 0
         let last: u64 = 0
         while true {
             let (done, state, moved) = board.with { mut b => (b.next().is_empty(), b.state.clone(), b.done) }
             if moved > 0 && first == 0 { first = std.sys.Clock.now() }
-            if done { last = std.sys.Clock.now(); break }
+            if done && short { short = false; board.with { mut b => b.want = all.clone(); b.done = 0 }; first = 0; began = std.sys.Clock.now(); continue }
+            // From the disk there is no first answer.
+            if done { last = std.sys.Clock.now(); if first == 0 { first = last }; break }
             if state is .Broken { why } { std.sys.Stdio.eprintln("broken: $why"); break }
             if state is .Missing { std.sys.Stdio.eprintln("CoTracker isn't there. Set TT_PYTHON and TT_WEIGHTS."); break }
             video.nap(5)

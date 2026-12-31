@@ -1,65 +1,46 @@
-/// Where the owner's work is kept: a folder for each video, with the project in it as plain text.
+/// The window's side of the project's file: saving, and taking over what someone else, such as an AI agent, changed in it.
 namespace app
 
-pub struct Store { pub dir: str = "", pub was: core.Project = core.Project {}, pub since: u64 = 0, pub broken: bool = false }
-
-/// Finds the project of a video, by the video's name and size, so moving the video doesn't lose it. Also what went wrong, if something did.
-pub fn Store.open(root: str, path: str, now: u64) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {
-    let name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
-    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
-    let fresh = core.Project { video: path.clone() }
-    let s = Store { dir: "$root/projects/${core.fingerprint("$name|$size")}", was: fresh.clone() }
-    let file = "${s.dir}/project.json"
-    if !(std.sys.Fs.exists(file) ?? false) { return (move s, move fresh, .None) }
-    let text = try { std.sys.Fs.read_text(file)? } catch { _ => "" }
-    if core.Project.read(text) is .Some(p) {
-        // The last visit's project stays beside it, in case this visit goes wrong.
-        try { std.sys.Fs.write_atomic("${s.dir}/project.before.json", text)? } catch { std.sys.IoError { .. } => {} }
-        let q = p.clone()
-        q.video = path.clone()
-        s.was = q.clone()
-        return (move s, move q, .None)
+/// Saves the project when it's due, and takes in changes made outside. Never in the middle of a drag.
+fn App.save(mut a: App, mut s: store.Store, at_once: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if !at_once && !(a.grab is .Nothing) { return }
+    let now = std.sys.Clock.now()
+    // A sketch's takes go first, so the project never names one that isn't there.
+    if a.owed.len() > 0 {
+        if !at_once && now - a.tried < 500_000_000 { return }
+        a.tried = now
+        a.owed.retain { n => let ok = false; for t in a.takes { if t.0 == n { ok = s.take(n, t.1) } }; !ok }
+        if a.owed.len() > 0 { a.unsaved = .Some("Can't save the sketch to ${s.dir}."); return }
+        a.tried = 0
     }
-    // Never write over something that can't be read: it may be from a newer version.
-    let kept = "${s.dir}/project.unread-$now.json"
-    let moved = try { std.sys.Fs.write_atomic(kept, std.sys.Fs.read(file)?)?; true } catch { std.sys.IoError { .. } => false }
-    if !moved { s.broken = true; return (move s, move fresh, .Some("This video's project can't be read or copied, so nothing will be saved.")) }
-    (move s, move fresh, .Some("This video's project couldn't be read. It was kept as project.unread-$now.json, and a new one started."))
-}
-
-/// Every take the project uses, and a number no take has had.
-pub fn Store.takes(s: Store, p: core.Project) -> (Vec<(u64, core.Take)>, u64) needs { std.sys.Fs } {
-    let all: Vec<(u64, core.Take)> = []
-    let next: u64 = 1
-    let there = std.sys.Fs.list(s.dir) catch { std.sys.IoError { .. } => return (move all, next) }
-    for e in there {
-        let rest = e.name.strip_prefix("take-") catch { std.NotFound { .. } => continue }
-        let digits = rest.strip_suffix(".json") catch { std.NotFound { .. } => continue }
-        let n: u64 = digits.parse_u64() ?? 0
-        next = std.num.max(next, n + 1)
-        let used = false
-        for o in p.objects { if o.kind is .Sketch { strokes, .. } && strokes.contains(n) { used = true } }
-        if used && core.Take.parse(std.sys.Fs.read_text("${s.dir}/${e.name}") catch { _ => "" }) is .Some(t) { all.push((n, move t)) }
+    // A number is never used twice, even after undo: someone else may still mean the old object by it.
+    a.h_.now.next = std.num.max(a.h_.now.next, s.was.next)
+    match s.keep(a.h_.now, now, at_once) {
+        .Same => {}
+        .Failed => { a.unsaved = .Some("Can't save the project to ${s.dir}.") }
+        .Theirs { project } => {
+            for t in s.takes(project).0 { let have = false; for q in a.takes { if q.0 == t.0 { have = true } }; if !have { a.takes.push((t.0, t.1.clone())) } }
+            a.take_in(project)
+        }
     }
-    (move all, next)
+    if a.h_.now == s.was { a.unsaved = .None }
 }
 
-/// Saves a take in a file of its own. Takes are never changed or deleted.
-pub fn Store.take(s: Store, n: u64, t: core.Take) -> bool needs { std.sys.Fs } {
-    if s.broken { return false }
-    try { std.sys.Fs.make_dir_all(s.dir)?; std.sys.Fs.write_atomic("${s.dir}/take-$n.json", t.text())?; true } catch { std.sys.IoError { .. } => false }
+/// The project as someone else left it, as one step of undo.
+pub fn App.take_in(mut a: App, p: core.Project) {
+    if !become(mut a.h_, p) { return }
+    a.note = "Changed by another program. Ctrl+Z takes it back."
+    if a.on is .Some(id) && p.index(id) is .None { a.on = .None }
+    if a.within is .Some(id) && p.index(id) is .None { a.enter(.None) }
+    if a.frames.len() > 0 { a.work() }
 }
 
-/// Saves the project half a second after its last change, or at once when `now_` is set. False if it couldn't.
-pub fn Store.keep(mut s: Store, p: core.Project, now: u64, at_once: bool) -> bool needs { std.sys.Fs } {
-    if s.broken || s.dir.is_empty() || p == s.was { s.since = 0; return true }
-    if s.since == 0 { s.since = now }
-    if !at_once && now - s.since < 500_000_000 { return true }
-    s.since = 0
-    try {
-        std.sys.Fs.make_dir_all(s.dir)?
-        std.sys.Fs.write_atomic("${s.dir}/project.json", p.text())?
-        s.was = p.clone()
-        true
-    } catch { std.sys.IoError { .. } => false }
+/// The whole project becomes `p`, as one step.
+priv fn become(mut h: core.History, p: core.Project) -> bool {
+    if h.held || h.now == p { return false }
+    h.past.push(h.now.clone())
+    h.future = []
+    h.naming = .None
+    h.now = p.clone()
+    true
 }

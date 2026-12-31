@@ -1,0 +1,44 @@
+namespace app
+
+/// 100 frames of 20 ms, with a film of 12 frames of 41.7 ms in the middle.
+priv fn filmed() -> (App, video.Film) {
+    let at: Vec<i64> = []
+    for i in 0..100i64 { at.push(i * 20_000) }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0, vh: 728.0 }
+    let f = video.Film.new("c:/a.mov")
+    f.ready = .Yes
+    for i in 0..12i64 { f.reel.frames.at.push(i * 41_708) }
+    f.long = 12 * 41_708
+    (move a, move f)
+}
+
+test "a film's bar is as long as the film, and stops where the video does" {
+    let (a, f) = filmed()
+    a.add_media("c:/a.mov", 640.0, 360.0, f.long)
+    // Frame 25 starts at 0.5 s, just before the film ends.
+    assert a.h_.now.objects[0].first == 0 && a.h_.now.objects[0].last == 24
+    assert a.longest("c:/a.mov") == 480_000 && a.longest("c:/b.mov") == 0
+    a.player.scrub(a.frames, 90)
+    a.add_media("c:/a.mov", 640.0, 360.0, f.long)
+    assert a.h_.now.objects[1].first == 90 && a.h_.now.objects[1].last == 99
+}
+
+test "the pictures got ready are those of the frame on screen, then of the ones after it, by time" {
+    let (a, f) = filmed()
+    a.add_media("c:/a.mov", 640.0, 360.0, f.long)
+    a.player.scrub(a.frames, 10)
+    a.player.release()
+    a.player.shown = .Some(10)
+    // 0.2 s in: picture 4 is up until 0.2085.
+    assert a.wants(f, a.soon(), 8) == [4, 5, 6]
+    a.player.play(a.frames, 1.0)
+    let w = a.wants(f, a.soon(), 8)
+    assert w[0] == 4 && w.contains(8) && a.wants(f, a.soon(), 3).len() == 3
+    // Just before it starts, its first picture is got ready.
+    let _ = a.do(.Slide { id: 1, by: 14 })
+    assert a.wants(f, a.soon(), 8)[0] == 0
+    // Outside its bar nothing is needed.
+    a.player.scrub(a.frames, 70)
+    a.player.shown = .Some(70)
+    assert a.wants(f, a.soon(), 8).is_empty()
+}

@@ -14,8 +14,12 @@ Track things in videos. Read `docs/SPEC.md` first: it holds the owner's decision
 ## Working here
 
 - Blood is pinned to 0.0.28 in `.toolchain/` (`tools/get-blood`). Do not use the copy on PATH.
+- Going inside an object is only a view (`core/ride.blood`, `app/ride.blood`): every tracked path is in pixels of the video, always.
+- **Never open the window, the speakers or the real mouse and keyboard to test.** The owner is using this PC. `trackertools CLIP --headless` is the whole app without them: it reads lines like `down 300 200` and `key Enter`, answers `state` as JSON, and saves `shot FILE` (`app/puppet.blood`). `TT_SOUND=FILE.wav` keeps what would have been heard. Always with a `TT_DATA_DIR` of your own.
 - Loop: `tools/blood test core`, `test video`, `test win`, `test app`; then `tools/blood check` once at the end.
 - `bench CLIP CACHE [auto|720|1080|original] [first number|gaps]` runs the video workers on a real clip without a window. Clips made by `tools/clips` have each frame's number painted in, so it checks every picture.
+- `bench CLIP CACHE dots …` and `bench CLIP CACHE pattern …` run the trackers without a window. `TT_PYTHON` and `TT_WEIGHTS` point them, and the app, at a CoTracker that is already installed.
+- The text for Blender is agreed with the euvinvse add-on. Tell it before changing `core.for_blender`.
 - The app's data is in `%LOCALAPPDATA%\trackertools-blood`. It belongs to the owner: never delete or change it. Set `TT_DATA_DIR` for development runs.
 - `%LOCALAPPDATA%\trackertools` belongs to the Rust app. Never touch it.
 - The app is built without a terminal. To read its self-check, redirect the output: `trackertools CLIP --check SHOTS 2>&1 | cat`.

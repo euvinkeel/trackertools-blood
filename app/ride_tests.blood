@@ -1,0 +1,111 @@
+namespace app
+
+/// 300 frames of a 1920 x 1080 video at 60 a second, in a window where one point is two pixels.
+priv fn film() -> App {
+    let at: Vec<i64> = []
+    for i in 0..300i64 { at.push(i * 16_667) }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 960.0, vh: 698.0 }
+    a.fit()
+    a
+}
+
+/// A runner that crosses the picture, and the hand it waves.
+priv fn runner(f: f64) -> (f64, f64) { (300.0 + 4.0 * f, 540.0 + 90.0 * std.f64.sin(f / 21.0)) }
+priv fn waving(f: f64) -> (f64, f64) { let (x, y) = runner(f); (x + 60.0 + 30.0 * std.f64.cos(f / 25.0), y - 50.0 + 30.0 * std.f64.sin(f / 25.0)) }
+
+/// Follows something on screen as a person does: a quarter of a second late, and never quite on it.
+priv fn trace(mut a: App, what: fn(f64) -> (f64, f64), wild: f64) {
+    a.tool = .Sketch
+    a.player.scrub(a.frames, 0)
+    a.player.release()
+    a.player.shown = .Some(0)
+    a.look_along(1.0)
+    let trail: Vec<(f64, f64)> = []
+    for i in 0..299u64 {
+        let f = i.to_f64()
+        a.player.shown = .Some(i)
+        a.look_along(1.0 / 60.0)
+        let (x, y) = what(f)
+        trail.push(a.outside(x, y))
+        let (sx, sy) = trail[if i > 15 { i - 15 } else { 0 }]
+        let hx = sx + 3.0 * std.f64.sin(f / 7.3) + 2.0 * std.f64.sin(f / 3.1) + wild * std.f64.sin(f * 0.9)
+        let hy = sy + 3.0 * std.f64.cos(f / 6.1) + 2.0 * std.f64.cos(f / 2.7) + wild * std.f64.cos(f * 0.9)
+        if i == 0 { a.on(.Press { x: hx, y: hy, button: .Left, clicks: 1, mods: ui.Mods { shift: true } }); a.player.play(a.frames, 1.0) } else { a.on(.Move { x: hx, y: hy, mods: ui.Mods {} }) }
+        a.follow_on(1_000_000_000 + i * 16_667_000)
+        a.player.tick(a.frames, 16_667.0, .Nothing)
+    }
+    a.on(.Let)
+    a.player.rest()
+}
+
+priv fn off(a: App, id: u64, what: fn(f64) -> (f64, f64)) -> f64 {
+    let sum: f64 = 0.0
+    let n: f64 = 0.0
+    for f in 20..270u64 { if a.h_.now.place(a.paths, id, f) is .Some(s) { let (x, y) = what(f.to_f64()); sum += (s.at.x - x) * (s.at.x - x) + (s.at.y - y) * (s.at.y - y); n += 1.0 } }
+    if n < 240.0 { 9999.0 } else { std.f64.sqrt(sum / n) }
+}
+
+test "the same shaky hand is much closer inside a rough sketch, which can then change or go" {
+    let a = film()
+    trace(mut a, runner, 14.0)
+    assert a.h_.now.objects.len() == 1 && off(a, 1, runner) < 12.0
+    trace(mut a, waving, 0.0)
+    let outside = off(a, 2, waving)
+    a.on = .Some(1)
+    a.on(.Into)
+    assert a.within == .Some(1) && a.on == .None
+    trace(mut a, waving, 0.0)
+    let inside = off(a, 3, waving)
+    assert inside < outside * 0.6
+    assert a.h_.now.above(3) == [1]
+    // Whatever becomes of the rough one, the fine one stays.
+    let was = a.h_.now.place(a.paths, 3, 100)
+    a.on = .Some(1)
+    a.on(.Knob { what: .Steady, up: true })
+    assert a.h_.now.place(a.paths, 3, 100) == was
+    a.on = .Some(1)
+    a.on(.Delete)
+    assert a.within == .None && a.h_.now.objects.len() == 2 && a.h_.now.place(a.paths, 3, 100) == was
+    a.on(.Undo)
+    assert a.h_.now.objects.len() == 3
+}
+
+test "in by a double click or Enter, out by Escape once nothing else is left to give up" {
+    let a = film()
+    trace(mut a, runner, 14.0)
+    a.player.scrub(a.frames, 150)
+    a.player.release()
+    a.player.shown = .Some(150)
+    a.look_along(1.0)
+    let f = a.seen()
+    let assert .Some(s) = a.h_.now.place(a.paths, 1, f)
+    let (x, y) = a.outside(s.at.x, s.at.y)
+    a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} })
+    a.on(.Let)
+    a.on(.Press { x, y, button: .Left, clicks: 2, mods: ui.Mods {} })
+    a.on(.Let)
+    assert a.within == .Some(1)
+    // The glide starts where the picture was, and ends with the runner in the middle.
+    let (bx, by) = a.outside(s.at.x, s.at.y)
+    assert std.f64.abs(bx - x) < 0.5 && std.f64.abs(by - y) < 0.5
+    a.look_along(1.0)
+    let (mx, my) = a.outside(a.eye.0, a.eye.1)
+    assert std.f64.abs(mx - a.vw / 2.0) < 0.001 && std.f64.abs(my - a.room() / 2.0) < 0.001
+    // A point put here belongs to the runner and moves with it.
+    a.on(.Use { tool: .Point })
+    let (wx, wy) = a.inside(500.0, 100.0)
+    down(mut a, 500.0, 100.0)
+    a.on(.Let)
+    assert a.h_.now.objects[1].follows == .Some(1)
+    let assert .Some(p) = a.h_.now.place(a.paths, 2, f)
+    assert std.f64.abs(p.at.x - wx) < 0.01 && std.f64.abs(p.at.y - wy) < 0.01
+    a.on(.Use { tool: .Paint })
+    a.on(.Escape)
+    a.on(.Escape)
+    assert a.within == .Some(1) && a.on == .None
+    a.on(.Escape)
+    assert a.within == .None && a.on == .Some(1)
+    a.look_along(1.0)
+    a.look_along(0.01)
+    assert a.view == .None
+}

@@ -8,19 +8,20 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
     let all = ui.Box { w: .Fixed { pt: a.vw.to_f32() }, h: .Fixed { pt: room.to_f32() } }
     v.stack("stage", ui.Box { style: back, ..all }) { mut v =>
         if a.w > 0 {
-            v.stack("video", ui.Box { pad: at_pad(l, t), ..all }) { mut v =>
+            if a.view is .Some(_) { riding(a, mut v) } else { v.stack("video", ui.Box { pad: at_pad(l, t), ..all }) { mut v =>
                 // Scaling about a point gives the same picture as scaling from the corner and then moving it.
                 let spread = 1.0 - a.look.scale
                 let ax = if spread < 0.0 { a.look.x / (w * spread) } else { 0.5 }
                 let ay = if spread < 0.0 { a.look.y / (h * spread) } else { 0.5 }
                 let st = v.style(ui.Style { scale: a.look.scale.to_f32(), anchor_x: ax.to_f32(), anchor_y: ay.to_f32() })
                 v.image_styled("frame", ui.Size { w: w.to_f32(), h: h.to_f32() }, ui.ImageId.external(FRAME), st)
-            }
+            } }
             images(a, mut v)
             marks(a, mut v, room)
             hand(a, mut v, room)
             dots(a, mut v, room)
             frame_look(a, mut v, room)
+            crumbs(a, mut v, room)
         } else {
             v.stack("hello", ui.Box { pad: at_pad(24.0, 20.0), ..all }) { mut v =>
                 v.text("hint", if a.trouble is .Some(why) { why.clone() } else if a.name.is_empty() { "Open a video: Ctrl+O" } else { "Opening ${a.name}" }, v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(15.0, 0u8) }))
@@ -50,7 +51,7 @@ priv fn images(a: App, mut v: ui.View<Msg>) {
         let .Some(s) = a.h_.now.place(a.paths, id, f) else { continue }
         let card = Shown { id: 0, slot: 0u32 }
         for q in a.shelf { if q.id == id { card = q } }
-        if card.slot == 0u32 { continue }
+        if card.id == 0 { continue }
         let (cx, cy) = a.outside(s.at.x, s.at.y)
         let iw = w * card.w * s.at.scale * k
         let ih = h * card.h * s.at.scale * k
@@ -64,7 +65,9 @@ priv fn images(a: App, mut v: ui.View<Msg>) {
         let outer = v.style(ui.Style { scale: up.to_f32(), anchor_x: ax.to_f32(), anchor_y: ay.to_f32() })
         v.stack_ix(id, ui.Box { w: .Hug, h: .Hug, pad: at_pad(std.num.max(left, 0.0), std.num.max(top, 0.0)) }) { mut v =>
             v.stack("blown", ui.Box { style: outer, w: .Fixed { pt: (iw / up).to_f32() }, h: .Fixed { pt: (ih / up).to_f32() } }) { mut v =>
-                v.image("image", ui.Size { w: (iw / up).to_f32(), h: (ih / up).to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: card.slot }))
+                // A file that can't be read leaves a grey box, so its object can still be found.
+                if card.slot == 0u32 { v.canvas("gone", ui.Size { w: (iw / up).to_f32(), h: (ih / up).to_f32() }) { mut c, _ => c.line(pt(0.0, ih / up / 2.0), pt(iw / up, ih / up / 2.0), ui.canvas.StrokeStyle { width: (ih / up).to_f32(), ink: grey(128u8).with_alpha(0.35) }) } }
+                else { v.image("image", ui.Size { w: (iw / up).to_f32(), h: (ih / up).to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: card.slot })) }
             }
         }
     }
@@ -90,38 +93,47 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
             }
         }
     }
-    v.canvas("marks", all) { mut c, _ =>
-        for o in a.h_.now.objects {
-            let .Some(s) = a.h_.now.place(a.paths, o.id, f) else { continue }
-            let on = a.on == .Some(o.id)
-            let ink = tint(o.id)
-            let soft = if s.sure { 1.0f32 } else { 0.4 }
-            if s.r + s.l > 0.0 && (on || o.tracked()) {
-                let q = if o.tracked() { corners(core.Seen { at: core.Pose { x: s.at.x, y: s.at.y }, ..s }) } else { corners(s) }
-                let line = ui.canvas.StrokeStyle { width: if on { 1.75 } else { 1.0 }, ink: ink.with_alpha((if on { 1.0f32 } else { 0.7 }) * soft), dash_period: if s.sure { 0.0 } else { 8.0 }, dash_duty: if s.sure { 1.0 } else { 0.5 } }
-                for i in 0..4u64 {
-                    let p = a.outside(q[i].0, q[i].1)
-                    let r = a.outside(q[(i + 1) % 4].0, q[(i + 1) % 4].1)
-                    c.line(pt(p.0, p.1), pt(r.0, r.1), line)
-                    if on && !o.tracked() { c.arc(pt(p.0, p.1), 4.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 2.0, ink: grey(240u8) }) }
-                }
-            }
-            if !(o.kind is .Media { .. }) || on {
-                let p = a.outside(s.at.x, s.at.y)
-                let dark = ui.canvas.StrokeStyle { width: 3.5, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.55) }
-                let line = ui.canvas.StrokeStyle { width: if on { 2.0 } else { 1.5 }, ink: ink.with_alpha(soft) }
-                for st in [dark, line] {
-                    c.line(pt(p.0 - 8.0, p.1), pt(p.0 - 2.5, p.1), st)
-                    c.line(pt(p.0 + 2.5, p.1), pt(p.0 + 8.0, p.1), st)
-                    c.line(pt(p.0, p.1 - 8.0), pt(p.0, p.1 - 2.5), st)
-                    c.line(pt(p.0, p.1 + 2.5), pt(p.0, p.1 + 8.0), st)
+    // A canvas takes 256 strokes, and an object needs up to 16.
+    let each: u64 = 12
+    v.stack("marks", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        for n in 0..(a.h_.now.objects.len() + each - 1) / each {
+            v.stack_ix(n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.canvas("some", all) { mut c, _ =>
+                    for k in n * each..std.num.min((n + 1) * each, a.h_.now.objects.len()) {
+                        let o = a.h_.now.objects[k].clone()
+                        let .Some(s) = a.h_.now.place(a.paths, o.id, f) else { continue }
+                        let on = a.on == .Some(o.id)
+                        let ink = tint(o.id)
+                        let soft = if s.sure { 1.0f32 } else { 0.4 }
+                        if s.r + s.l > 0.0 && (on || o.tracked()) {
+                            let q = if o.tracked() { corners(core.Seen { at: core.Pose { x: s.at.x, y: s.at.y }, ..s }) } else { corners(s) }
+                            let line = ui.canvas.StrokeStyle { width: if on { 1.75 } else { 1.0 }, ink: ink.with_alpha((if on { 1.0f32 } else { 0.7 }) * soft), dash_period: if s.sure { 0.0 } else { 8.0 }, dash_duty: if s.sure { 1.0 } else { 0.5 } }
+                            for i in 0..4u64 {
+                                let p = a.outside(q[i].0, q[i].1)
+                                let r = a.outside(q[(i + 1) % 4].0, q[(i + 1) % 4].1)
+                                c.line(pt(p.0, p.1), pt(r.0, r.1), line)
+                                if on && !o.tracked() { c.arc(pt(p.0, p.1), 4.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 2.0, ink: grey(240u8) }) }
+                            }
+                        }
+                        if !(o.kind is .Media { .. }) || on {
+                            let p = a.outside(s.at.x, s.at.y)
+                            let dark = ui.canvas.StrokeStyle { width: 3.5, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.55) }
+                            let line = ui.canvas.StrokeStyle { width: if on { 2.0 } else { 1.5 }, ink: ink.with_alpha(soft) }
+                            for st in [dark, line] {
+                                c.line(pt(p.0 - 8.0, p.1), pt(p.0 - 2.5, p.1), st)
+                                c.line(pt(p.0 + 2.5, p.1), pt(p.0 + 8.0, p.1), st)
+                                c.line(pt(p.0, p.1 - 8.0), pt(p.0, p.1 - 2.5), st)
+                                c.line(pt(p.0, p.1 + 2.5), pt(p.0, p.1 + 8.0), st)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.place(a.paths, id, f) is .Some(s) {
         let p = a.outside(s.at.x - s.l, s.at.y - s.t)
-        let box = ui.Box { pad: at_pad(std.num.clamp(p.0, 4.0, a.vw - 120.0), std.num.clamp(p.1 - 24.0, 4.0, room - 24.0)), w: .Hug, h: .Hug }
+        let box = ui.Box { pad: at_pad(std.num.clamp(p.0, 4.0, std.num.max(a.vw - 120.0, 4.0)), std.num.clamp(p.1 - 24.0, 4.0, std.num.max(room - 24.0, 4.0))), w: .Hug, h: .Hug }
         v.stack("name", box) { mut v =>
             v.text("text", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: ui.Font.sized(12.5, 0u8) }))
         }

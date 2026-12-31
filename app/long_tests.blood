@@ -1,0 +1,159 @@
+/// One hour at 60 frames a second, with 20 objects: how long each thing the window's loop does takes. `tools/blood test app -k hour --release --show-output`.
+namespace app
+
+priv const HOUR: u64 = 216_000
+
+priv fn took(what: str, times: u64, f: () -> ()) needs { std.sys.Stdio } {
+    let worst: u64 = 0
+    let sum: u64 = 0
+    for _ in 0..times { let t = std.perf.now_ns(); f(); let d = std.perf.now_ns() - t; sum += d; worst = std.num.max(worst, d) }
+    std.sys.Stdio.eprintln("$what: mean ${sum / times / 1000} us, worst ${worst / 1000} us")
+}
+
+priv fn there(f: u64, sure: bool) -> core.Seen { core.Seen { at: core.Pose { x: 900.0 + 300.0 * std.f64.sin(f.to_f64() / 50.0), y: 500.0 }, l: 30.0, t: 30.0, r: 30.0, b: 30.0, sure } }
+
+priv fn line(id: u64) -> core.Path { let v: Vec<Option<core.Seen>> = Vec.with_capacity<Option<core.Seen>>(HOUR); for f in 0..HOUR { v.push(.Some(there(f, f % 997 > 40))) }; core.Path.of(id, 0, move v) }
+
+/// 5 paints, 3 patterns, 5 points with 60 pins each, 7 images that follow the paints. All of them as long as the video.
+priv fn hour() -> App {
+    let at: Vec<i64> = []
+    for i in 0..HOUR { at.push(i.to_i64() * 16_667) }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 1920, h: 1080, tall: 1080, wide: 1920.0, high: 1080.0, built: 1.0, vw: 2560.0, vh: 1400.0 }
+    a.fit()
+    for i in 0..20u64 {
+        let pins: Vec<core.Pin> = []
+        let follows: Option<u64> = .None
+        let kind: core.Kind = .Point
+        if i < 5 { kind = .Paint { strokes: [core.Brush { frame: 100_000, size: 43.0, xy: [900.0 + i.to_f64(), 500.0, 940.0, 500.0, 980.0, 520.0] }], dots: 200 }; pins = [core.Pin { frame: 5000, at: core.Pose { x: 900.0, y: 520.0 } }] }
+        else if i < 8 { kind = .Pattern { looks: [core.Example { frame: 1000, x: 900.0 + i.to_f64(), y: 500.0, w: 30.0, h: 40.0 }] } }
+        else if i < 13 { for k in 0..60u64 { pins.push(core.Pin { frame: k * 3600, at: core.Pose { x: 500.0 + (k * 37 % 400).to_f64(), y: 400.0 } }) } }
+        else { kind = .Media { file: "c:/x.png", w: 100.0, h: 50.0 }; follows = .Some(i - 12); pins = [core.Pin { frame: 0, at: core.Pose { x: 40.0 } }] }
+        let _ = a.add(core.Object { id: 0, name: "Object $i", follows, first: 0, last: HOUR - 1, pins: move pins, kind: move kind })
+        if i < 8 { a.paths.put(line(i + 1)) }
+    }
+    a.on = .Some(1)
+    a.player.aim = 100_020
+    a.player.shown = .Some(100_020)
+    a
+}
+
+@tag("slow") test "one hour: what the window's loop costs" {
+    provide { std.sys.Host } {
+        let s = Bare { a: hour() }
+        took("work out what to follow, after a change", 5) { => s.a.paint.of = core.Project {}; s.a.plan() }
+        took("the same, nothing changed", 100) { => s.a.work() }
+        let guided = s.a.h_.now.clone()
+        s.a.h_.now.objects[0].guide = .Some(9)
+        took("the same after a change, one paint with a guide", 3) { => s.a.paint.of = core.Project {}; s.a.plan() }
+        s.a.h_.now = move guided
+
+        let w = ui.Scene.open<Msg>(4096, 2560.0, 1400.0)
+        let sh = ui.FakeShell {}
+        took("draw everything", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        s.a.on = .None
+        took("draw, nothing selected", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        let full = std.mem.replace(mut s.a.paths, core.Paths {})
+        took("draw, nothing tracked yet", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        let some = std.mem.replace(mut s.a.h_.now, core.Project {})
+        took("draw, no objects", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        s.a.h_.now = move some
+        s.a.paths = move full
+        s.a.on = .Some(1)
+        took("found, one bar", 30) { => let n = s.a.found(0).len(); assert n > 0 }
+        took("place 20 objects", 100) { => for o in s.a.h_.now.objects { let _ = (s.a.h_.now.place(s.a.paths, o.id, 100_020) is .Some(_)).black_box() } }
+        took("path of 121 frames, tracked, 1 pin", 100) { => for g in 0..121u64 { let _ = (s.a.h_.now.place(s.a.paths, 1, 100_000 + g) is .Some(_)).black_box() } }
+        took("path of 121 frames, 60 pins", 100) { => for g in 0..121u64 { let _ = (s.a.h_.now.place(s.a.paths, 9, 100_000 + g) is .Some(_)).black_box() } }
+
+        took("ride on a tracked one", 100) { => let _ = (s.a.h_.now.ride(s.a.paths, 1, 100_020, 60.0) is .Some(_)).black_box() }
+        let hidden: Vec<Option<core.Seen>> = Vec.filled<Option<core.Seen>>(HOUR, .None)
+        hidden[0] = .Some(there(0, true))
+        let few = core.Paths { all: [core.Path.of(1, 0, move hidden)] }
+        took("ride on one found only an hour ago", 20) { => let _ = (s.a.h_.now.ride(few, 1, HOUR - 1, 60.0) is .Some(_)).black_box() }
+        took("go inside a tracked one", 20) { => let _ = (s.a.h_.now.span(s.a.paths, 1) is .Some(_)).black_box() }
+        took("copy an hour for Blender", 2) { => let _ = (s.a.motion("c:/x.mp4") is .Some(_)).black_box() }
+        took("an hour as JSON", 2) { => let _ = (core.as_json(s.a.h_.now, s.a.paths, 1, core.Source { path: "c:/x.mp4", width: 1920.0, height: 1080.0, frames: s.a.frames.clone(), fps: (60, 1) }) is .Some(_)).black_box() }
+
+        took("one edit", 100) { => let _ = s.a.do(.Rename { id: 1, name: "y" }); let _ = s.a.do(.Rename { id: 1, name: "x" }) }
+        took("copy the project", 100) { => let _ = s.a.project().objects.len().black_box() }
+        let same = s.a.project()
+        took("compare projects", 100) { => let _ = (same == s.a.h_.now).black_box() }
+        took("project as text", 20) { => let _ = s.a.h_.now.text().len().black_box() }
+
+        // The tracker's answers.
+        let strokes: Vec<core.Brush> = [core.Brush { frame: 100_000, size: 43.0, xy: [900.0, 500.0] }]
+        let all = core.stretches(strokes, 200, 0, HOUR - 1)
+        let traces: Vec<core.Trace> = []
+        for q in all {
+            let t = core.Trace.new(q)
+            for f in 0..q.long() { t.fits.push(.Some(core.Shift { x: f.to_f64() / 100.0, a: std.f64.cos(f.to_f64() / 1000.0), b: std.f64.sin(f.to_f64() / 1000.0) })) }
+            t.done = true
+            traces.push(move t)
+        }
+        took("off the loop: a paint's path from its traces", 5) { => s.a.paths.put(core.traced(1, strokes, all, traces, 2.0)) }
+
+        let looks: Vec<core.Example> = [core.Example { frame: 1000, x: 900.0, y: 500.0, w: 30.0, h: 40.0 }]
+        let q = core.Found.new(looks[0].key(), HOUR)
+        for f in 0..HOUR { let hits: Vec<core.Hit> = []; for i in 0..5u64 { hits.push(core.Hit { x: 100.0 + (f * (i + 1) % 1500).to_f64(), y: 300.0, like: 0.9 - 0.1 * i.to_f64() }) }; q.put(f, hits) }
+        took("off the loop: a pattern's path", 2) { => s.a.paths.put(core.chosen(6, looks, [q.clone()], [], 0, HOUR - 1, 80.0)) }
+        took("off the loop: copy what a look's search found", 3) { => let _ = q.clone().have.len().black_box() }
+
+        // What the window and `track.plot` hand each other.
+        let board = std.sync.Mutex.new(track.Board { traces: move traces })
+        let sheet = std.sync.Mutex.new(track.Sheet {})
+        took("trade, nothing new", 100) { => s.a.trade(board, sheet) }
+        took("trade, the project has changed", 20) { => s.a.paint.news = true; s.a.trade(board, sheet) }
+        for _ in 0..5u64 {
+            let ready: Vec<core.Path> = []
+            for i in 0..8u64 { ready.push(line(i + 1)) }
+            sheet.with { mut q => q.number = s.a.paint.number; q.paths = move ready }
+            took("trade, eight new paths", 1) { => s.a.trade(board, sheet) }
+        }
+        let _ = std.sync.Mutex.into_inner(move board)
+        let _ = std.sync.Mutex.into_inner(move sheet)
+
+        // The proxy.
+        let r = video.Reel { path: "a", dir: "b" }
+        r.info = video.Info { width: 1920, height: 1080, sound: true }
+        r.tall = 1080
+        r.frames = s.a.frames.clone()
+        for i in 0..HOUR { r.spots.push(core.Spot { at: i * 200_000, len: 200_000 }) }
+        r.built = HOUR
+        for i in 0..32u64 { r.held.push(.Ready { frame: 100_000 + i }) }
+        r.peaks.samples = HOUR * 800
+        let n = HOUR * 800 / 128
+        r.peaks.levels = []
+        while n > 0 { r.peaks.levels.push(Vec.filled<u8>(n, 99u8)); n = n / 4 }
+        let px: Vec<u8> = []
+        took("paint the sound", 20) { => paint_wave(s.a, r, 2560, 56, mut px) }
+        took("paint the cache", 20) { => paint_cache(s.a, r, 2560, mut px) }
+        took("the proxy's list as bytes", 5) { => let _ = r.to_bytes().len().black_box() }
+        let b = r.to_bytes()
+        took("the proxy's list from bytes", 5) { => assert r.from_bytes(b.view_of(), 1_000_000_000_000) }
+        took("copy the frames' times", 5) { => s.a.frames = r.frames.clone() }
+    }
+}
+
+test "a bar shows what was found the same way as asking every frame does" (seed: u64) {
+    let a = opened()
+    let seen: Vec<Option<core.Seen>> = []
+    for f in 0..90u64 { seen.push(if (f * 7919 + seed * 104_729) % 23 < 4 { .None } else { .Some(there(f, (f / 3 * 31 + seed) % 7 > 2)) }) }
+    let _ = a.add(core.Object { id: 0, name: "x", first: 4, last: 95, kind: .Pattern { looks: [] } })
+    a.paths.put(core.Path.of(1, 6, move seen))
+    for by in [1.0f64, 0.1, 0.02] {
+        a.on(.Zoom { x: 300.0, by })
+        // Every frame of every two points, as this once was.
+        let want: Vec<Run> = []
+        let x = std.num.max(a.lens.x(4.0), 0.0)
+        let r = std.num.min(a.lens.x(96.0), a.vw)
+        while x < r {
+            let to = std.num.min(x + 2.0, r)
+            let there = false
+            let sure = true
+            for f in std.num.max(a.lens.frame(x + 0.01), 0.0).to_u64()..std.num.max(a.lens.frame(to - 0.01), 0.0).to_u64() + 1 { if a.paths.at(1, f) is .Some(s) { there = true; if !s.sure { sure = false } } }
+            let n = want.len()
+            if there { if n > 0 && want[n - 1].sure == sure && want[n - 1].r >= x { want[n - 1].r = to } else { want.push(Run { l: x, r: to, sure }) } }
+            x = to
+        }
+        assert !want.is_empty() && a.found(0) == want
+    }
+}

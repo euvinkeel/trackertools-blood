@@ -14,6 +14,7 @@ pub shareable extern service Os {
     fn open_file(mut o: OpenFile) -> i32 = "GetOpenFileNameW"
     fn dialog_error() -> u32 = "CommDlgExtendedError"
     fn active_window() -> u64 = "GetActiveWindow"
+    fn message(owner: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
     fn disk_free(path: u64, mut free: u64, total: u64, all_free: u64) -> i32 = "GetDiskFreeSpaceExW"
     fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
     fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
@@ -84,6 +85,17 @@ pub fn pick(what: str, ends: str) -> Pick needs { Os } {
         let _ = out.push_scalar(full)
     }
     try { .Chosen { path: out.to_str()? } } catch { std.Malformed { .. } => .Failed { code: 0 } }
+}
+
+/// Tells that something went wrong, and asks whether to try again.
+pub fn retry(why: str) -> bool needs { Os } {
+    let at = block(65536)
+    if at == 0 { return false }
+    defer unblock(at)
+    let _ = Os.put(at, wide("trackertools").view_of())
+    let _ = Os.put(at + 1024, wide(why).view_of())
+    // MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND. 4 is Retry.
+    Os.message(Os.active_window(), at + 1024, at, 0x10035) == 4
 }
 
 /// Free space on the drive holding `path`, in bytes. None if Windows won't say.

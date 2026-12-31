@@ -40,6 +40,8 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(.Delete, none, .Delete)
     v.key(.Backspace, none, .Delete)
     v.key(.Escape, none, .Escape)
+    v.key(.Enter, none, .Into)
+    v.key(.Enter, shift, .Up)
     v.key(.Char { ch: 111 }, ctrl, .Open)
     v.key(.Char { ch: 122 }, ctrl, .Undo)
     v.key(.Char { ch: 99 }, ctrl, .Copy)

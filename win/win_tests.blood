@@ -11,11 +11,12 @@ test "the drive says how much is free" {
     }
 }
 
-test "the speakers play silence, and what is heard never passes what was given" {
-    provide { Os } {
+// The real ones are never opened by a test: someone may be listening to something.
+test "silent speakers take sound as fast as real ones, and keep it" {
+    provide { Os, std.sys.Clock.Live } {
         let _ = Os.timer_fine(1)
-        let opened = Speaker.open()
-        if move opened is .Some(s) {
+        {
+            let s = Speaker.silent(std.sys.Clock.now())
             let quiet: Vec<u8> = Vec.filled<u8>(BLOCK * 4, 0u8)
             let from = std.perf.now_ns()
             let given: u64 = 0
@@ -24,6 +25,7 @@ test "the speakers play silence, and what is heard never passes what was given" 
                 assert s.heard() <= s.given()
             }
             let heard = s.heard()
+            assert s.wav().len() == 44 + given * BLOCK * 4
             s.close()
             assert heard > win.RATE / 10
             assert given > 40

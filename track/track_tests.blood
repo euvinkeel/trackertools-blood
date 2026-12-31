@@ -1,0 +1,153 @@
+namespace track
+
+priv fn stroke(f: u64, x: f64) -> core.Brush { core.Brush { frame: f, size: 20.0, xy: [x, 200.0] } }
+
+/// What the model would say: every dot moves two pixels a frame.
+priv fn rows(dots: [f64], first: u64, frames: u64) -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in first..first + frames { for k in 0..dots.len / 2 { v.push((dots[k * 2] + i.to_f64() * 2.0).to_f32()); v.push(dots[k * 2 + 1].to_f32()); v.push(0.9f32) } }
+    v
+}
+
+priv fn followed(s: core.Stretch, frames: u64) -> core.Trace {
+    let t = core.Trace.new(s)
+    t.at = rows(s.dots, 0, frames)
+    t.fit(2.0)
+    t
+}
+
+test "only what is new is followed when a bar gets longer, or a long run was dropped" {
+    let short = core.stretches([stroke(10, 100.0)], 30, 10, 110)[0]
+    let long = core.stretches([stroke(10, 100.0)], 30, 10, 910)[0]
+    let b = Board { want: [short.clone()], far: 2.0 }
+    assert b.next()[0].from == 10
+    let t = followed(short, 101)
+    t.done = true
+    b.traces.push(move t)
+    assert b.next().is_empty()
+    b.want = [long.clone()]
+    assert b.next().len() == 1 && b.next()[0].from == 110 && b.next()[0].to == 910
+    // Dropped early: from the start. Dropped late: from there.
+    b.traces = [followed(long, ENOUGH - 1)]
+    assert b.next()[0].from == 10
+    b.traces = [followed(long, ENOUGH)]
+    assert b.next()[0].from == 10 + ENOUGH - 1
+}
+
+test "a guide goes along from the frame a trace goes on from" {
+    let s = core.stretches([stroke(0, 100.0)], 30, 0, 50)[0]
+    for f in 0..51u64 { s.near.push(f.to_f64()); s.near.push(7.0) }
+    let t = followed(s, 21)
+    t.to = 20
+    t.done = true
+    let q = Board { want: [s.clone()], traces: [move t], far: 2.0 }.next()[0].clone()
+    assert q.from == 20 && q.near.len() == 62 && q.near[0] == 20.0 && q.near[60] == 50.0
+}
+
+test "going on leaves what was there as it was, bit for bit" {
+    let short = core.stretches([stroke(0, 100.0)], 30, 0, 20)[0]
+    let long = core.stretches([stroke(0, 100.0)], 30, 0, 50)[0]
+    let old = followed(short, 21)
+    old.done = true
+    let was = old.clone()
+    provide { std.sys.Host } {
+        let board = std.sync.Mutex.new(Board { want: [long.clone()], traces: [move old], far: 2.0, dir: "/nowhere/at/all" })
+        let q = board.with { mut b => b.next()[0].clone() }
+        let p = begin(board, q, 0)
+        assert p.skip && q.from == 20
+        // The model's first frame is the one it goes on from.
+        p.rows = rows(was.dots, 21, 14)
+        p.got = 15
+        publish(board, mut p, 2.0)
+        assert !p.done
+        p.rows = rows(was.dots, 35, 16)
+        p.got = 31
+        publish(board, mut p, 2.0)
+        assert p.done
+        let b = std.sync.Mutex.into_inner(move board)
+        let t = b.traces[0].clone()
+        assert t.done && t.have() == 51 && t.at[0..was.at.len()].to_vec() == was.at && t.fits[0..21].to_vec() == was.fits
+        assert t.at == rows(was.dots, 0, 51) && t.fits == followed(long, 51).fits
+        assert b.next().is_empty()
+    }
+}
+
+test "a trace comes back from its file, whole or not" {
+    let s = core.stretches([stroke(5, 100.0)], 30, 5, 45)[0]
+    for have in [41u64, 12] {
+        let t = followed(s, have)
+        let b = head(5, 4 + have, t.dots)
+        for v in t.at { b.push_u32_le(v.to_bits()) }
+        let assert .Some(q) = from_bytes(s, b.view_of())
+        assert q.at == t.at && q.to == 4 + have && q.done && q.reaches(s) == (have == 41)
+        b.push_byte(0u8)
+        assert from_bytes(s, b.view_of()) is .None
+    }
+}
+
+priv fn hits(f: u64, seed: u64) -> Vec<core.Hit> { let v: Vec<core.Hit> = []; for i in 0..3u64 { v.push(core.Hit { x: (f * (i + 1) * 13 + seed) .to_f64() % 700.0, y: 300.0, like: 0.95 - 0.1 * i.to_f64() }) }; v }
+
+test "the plotter's paths are the ones worked out at once, and only what changed comes again" (seed: u64) {
+    let strokes: Vec<core.Brush> = [stroke(10, 100.0 + seed.to_f64())]
+    let look = core.Example { frame: 3, x: 50.0, y: 300.0, w: 20.0, h: 20.0 }
+    let p = core.Project { objects: [
+        core.Object { id: 1, name: "a", first: 0, last: 60, kind: .Paint { strokes: strokes.clone(), dots: 40 } }
+        core.Object { id: 2, name: "b", first: 0, last: 99, guide: .Some(3), kind: .Pattern { looks: [look.clone()] } }
+        core.Object { id: 3, name: "c", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 90.0, y: 300.0 } }], kind: .Point }
+    ] }
+    let (all, looks) = plans(p, core.Paths {})
+    let b = Board { far: 2.0 }
+    for s in all[0].all { let t = followed(s, std.num.min(20, s.long())); t.done = true; b.traces.push(move t) }
+    let f = core.Found.new(look.key(), 100)
+    for i in 0..70u64 { f.put(i, hits(i, seed)) }
+    b.found.push(f.clone())
+    b.version = 1
+    let near: Vec<Option<core.Seen>> = []
+    for i in 0..100u64 { near.push(p.path(core.Paths {}, 3, i)) }
+    let paint = core.traced(1, strokes, all[0].all, b.traces, slack(1920))
+    let pattern = core.chosen(2, [look.clone()], [f.clone()], near, 0, 99, 80.0)
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        let board = std.sync.Mutex.new(move b)
+        let sheet = std.sync.Mutex.new(Sheet { ask: .Some(Asked { number: 4, project: p.clone(), wide: 1920.0 }) })
+        scope {
+            let t = fork { plot(sheet, board) }
+            while (sheet.with { mut s => s.paths.len() < 2 }) { video.nap(2) }
+            sheet.with { mut s =>
+                assert s.number == 4 && s.plans is .Some(q) && q[0].all == all[0].all
+                for q in s.paths { assert q == (if q.id == 1 { paint } else { pattern }) }
+                s.old.append_move(move std.mem.replace(mut s.paths, []))
+            }
+            assert board.with { mut b => b.told && b.want == all[0].all && b.hunts == looks }
+            // More is found: only the pattern comes again.
+            for i in 70..100u64 { f.put(i, hits(i, seed)) }
+            board.with { mut b => b.found = [f.clone()]; b.finds += 1 }
+            while (sheet.with { mut s => s.paths.is_empty() }) { video.nap(2) }
+            sheet.with { mut s => assert s.paths.len() == 1 && s.paths[0] == core.chosen(2, [look.clone()], [f.clone()], near, 0, 99, 80.0); s.stop = true }
+            t.join_ok()
+        }
+        let _ = std.sync.Mutex.into_inner(move board)
+        let _ = std.sync.Mutex.into_inner(move sheet)
+    }
+}
+
+test "a video that can't be read is tried once, and once more when asked" {
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        let dir = "build/seek-test"
+        let reel = std.sync.Mutex.new(video.Reel { path: "gone.mp4", dir: "", info: video.Info { width: 640, height: 360 }, frames: core.Frames { at: [0, 20_000, 40_000] } })
+        let look = core.Example { frame: 1, x: 50.0, y: 50.0, w: 20.0, h: 20.0 }
+        let board = std.sync.Mutex.new(Board { dir: dir.clone(), hunts: [Hunt { key: look.key(), look, lo: 0, hi: 2 }] })
+        scope {
+            let t = fork { seek(board, reel, video.Tools { ffmpeg: "$dir/none", ffprobe: "" }) }
+            for _ in 0..2u64 {
+                while !(board.with { mut b => b.state is .Broken { .. } }) { video.nap(2) }
+                video.nap(60)
+                board.with { mut b => assert b.state is .Broken { .. } && b.to_seek == 0 && !b.found[0].have.contains(true); b.state = .Resting }
+            }
+            board.with { mut b => b.stop = true }
+            t.join_ok()
+        }
+        let _ = std.sync.Mutex.into_inner(move board)
+        let _ = std.sync.Mutex.into_inner(move reel)
+        try { std.sys.Fs.remove("$dir/seek")? } catch { std.sys.IoError { .. } => {} }
+    }
+}

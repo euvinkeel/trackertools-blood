@@ -1,0 +1,29 @@
+/// What core's slower work costs. `tools/blood test core -k "how long" --release --show-output`.
+namespace core
+
+priv fn took(what: str, times: u64, f: () -> ()) needs { std.sys.Stdio } {
+    let worst: u64 = 0
+    let sum: u64 = 0
+    for _ in 0..times { let t = std.perf.now_ns(); f(); let d = std.perf.now_ns() - t; sum += d; worst = std.num.max(worst, d) }
+    std.sys.Stdio.eprintln("$what: mean ${sum / times / 1000} us, worst ${worst / 1000} us")
+}
+
+@tag("slow") test "how long the slower parts take" {
+    provide { std.sys.Host } {
+        let xy: Vec<f64> = []
+        for i in 0..100u64 { xy.push(400.0 + 200.0 * std.f64.sin(i.to_f64() / 4.0)); xy.push(300.0 + i.to_f64() * 3.0) }
+        let b = Brush { frame: 0, size: 43.0, xy: move xy }
+        took("200 dots on a stroke of 100 places", 5) { => let _ = spread([b.clone()], 200).len().black_box() }
+        took("3200 dots on a stroke of 100 places", 5) { => let _ = spread([b.clone()], 3200).len().black_box() }
+        // Ten minutes of 200 dots.
+        let s = stretches([b.clone()], 200, 0, 35_999)[0].clone()
+        let t = Trace.new(s)
+        let n = t.dots.len() / 2
+        for f in 0..36_000u64 { for k in 0..n { t.at.push((t.dots[k * 2] + f.to_f64() / 50.0 + (k * f % 7).to_f64() / 9.0).to_f32()); t.at.push(t.dots[k * 2 + 1].to_f32()); t.at.push(0.9f32) } }
+        took("fit 36,000 frames of $n dots", 1) { => t.fit(2.0) }
+        // Ten minutes by hand.
+        let k = Take {}
+        for i in 0..300_000u64 { let at = i.to_f64() / 500.0; k.move_to(at, 500.0 + 200.0 * std.f64.sin(at), 400.0); if i % 3 == 0 { k.show(at, at * 60.0, true) } }
+        took("a sketch of 36,000 frames", 1) { => assert sketched(1, [k.clone()], Feel {}, 60.0).seen.len() > 35_000 }
+    }
+}

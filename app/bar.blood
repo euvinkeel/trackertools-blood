@@ -59,9 +59,11 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
             let field = v.style(ui.Style { bg: .Some(grey(16u8)), color: .Some(tint(id)), radius: 4.0, font, pad: ui.Insets.all(3.0) })
             v.stack_ix(id, ui.Box { w: .Fixed { pt: 150.0 }, h: tall }) { mut v =>
                 v.field("name", "Name", a.h_.now.objects[i].name, ui.FieldSpec { w: .Fixed { pt: 150.0 }, h: tall, font: .Some(font), style: field }) { move s => .Name { text: move s } }
+                // Enter ends the typing here, and doesn't also go inside.
+                v.on_key(.Enter, ui.Mods {}, .Named)
             }
-            if a.h_.now.objects[i].follows is .Some(up) && a.h_.now.index(up) is .Some(j) { v.button_box("follows", "Follows ${a.h_.now.objects[j].name}   ×", .Hug, tall, press, .Unfollow) }
-            if a.h_.now.objects[i].guide is .Some(g) && a.h_.now.index(g) is .Some(j) { v.button_box("guide", "Guided by ${a.h_.now.objects[j].name}   ×", .Hug, tall, press, .Unguide) }
+            if a.within != .Some(id) { v.button_box("into", "Go inside", .Hug, tall, press, .Into) }
+            if a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { v.button_box("out", "In ${a.h_.now.objects[j].name}   ×", .Hug, tall, press, if a.h_.now.objects[i].follows is .Some(_) { Msg.Unfollow } else { Msg.Unguide }) }
             let here = false
             for p in a.h_.now.objects[i].pins { if p.frame == a.seen() { here = true } }
             if here && (a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1) { v.button_box("unpin", "Remove pin", .Fixed { pt: 84.0 }, tall, press, .Unpin) }
@@ -87,7 +89,7 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
         else if a.tool is .Point { v.text("how", "Click the picture to place a point.", dim) }
         v.space()
         if !a.note.is_empty() { v.text("note", a.note, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x5FD38D, 1.0)), font })) }
-        if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) }
+        if a.unsaved is .Some(why) { v.text("unsaved", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) } else if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) }
         match a.paint.state {
             .Missing => { v.text("need", "Paint needs CoTracker.", dim); v.button_box("install", "Set it up (2.8 GB download)", .Hug, tall, v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2F6FC4, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x3A7FDA, 1.0)), color: .Some(grey(250u8)), radius: 4.0, font }), .Install) }
             .Broken { why } => { v.text("broken", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })); v.button_box("retry", "Try again", .Hug, tall, press, .Retry) }
@@ -100,7 +102,7 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
 
 /// A sketch's settings. They work on takes already made.
 priv fn knobs(a: App, f: core.Feel, mut v: ui.View<Msg>) {
-    knob(mut v, "delay", "Hand delay ${std.f64.round(f.lag * 1000.0).to_i64()} ms", .Delay)
+    knob(mut v, "delay", "Delay ${std.f64.round(f.lag * 1000.0).to_i64()} ms", .Delay)
     knob(mut v, "steady", "Steady ${std.f64.round(100.0 / f.steady).to_i64()}", .Steady)
     knob(mut v, "jiggle", "Jiggle ${std.f64.round(f.gain * 100.0).to_i64()}%", .Jiggle)
     knob(mut v, "pad", "Padding ${f.pad.to_i64()}", .Pad)

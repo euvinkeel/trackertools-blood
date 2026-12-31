@@ -157,8 +157,8 @@ pub fn agreed(from: [f64], to: [f64], on: [u64], was: Shift, slack: f64) -> Opti
     .Some((s, left))
 }
 
-/// What the model found for a stretch so far. `at` holds x, y, score for every dot, frame after frame from `from` on. `fits` holds each frame's shift since `from`; None where no dot was seen.
-@derive(Eq) pub struct Trace { pub key: str, pub from: u64, pub to: u64, pub dots: Vec<f64>, pub at: Vec<f32> = [], pub fits: Vec<Option<Shift>> = [], pub done: bool = false, pub on: Vec<u64> = [] }
+/// What the model found for a stretch so far. `at` holds x, y, score for every dot, frame after frame from `from` on. `fits` holds each frame's shift since `from`; None where no dot was seen. `remade` grows when fits that were there already change.
+@derive(Eq) pub struct Trace { pub key: str, pub from: u64, pub to: u64, pub dots: Vec<f64>, pub at: Vec<f32> = [], pub fits: Vec<Option<Shift>> = [], pub done: bool = false, pub on: Vec<u64> = [], pub remade: u64 = 0 }
 
 /// A dot counts where the model is at least this sure of it.
 pub const SURE: f64 = 0.6
@@ -180,34 +180,76 @@ pub fn Trace.step(t: Trace, f: u64) -> Option<u64> {
     if i < t.have() { .Some(i) } else { .None }
 }
 
-/// Fits the frames that have come in since the last time. One dot in a hundred says nothing: at least a tenth of them must be seen.
-pub fn Trace.fit(mut t: Trace, slack: f64) {
+/// What is left to follow of `s`, when its trace ends too soon. It goes on from the last frame on which half of the dots were seen. Dots that weren't seen there, or had strayed, start where the rest of the thing says they are. None if there is no such frame. `near` is left out.
+pub fn Trace.rest(t: Trace, s: Stretch, slack: f64) -> Option<Stretch> {
     let n = t.dots.len() / 2
-    let was = Shift {}
-    for i in 0..t.fits.len() { if t.fits[t.fits.len() - 1 - i] is .Some(s) { was = s; break } }
-    let to: Vec<f64> = Vec.filled<f64>(n * 2, 0.0)
-    for i in t.fits.len()..t.have() {
-        let on: Vec<u64> = []
-        for k in t.on {
+    let have = std.num.min(t.have(), t.fits.len())
+    for back in 0..have {
+        let i = have - 1 - back
+        let .Some(m) = t.fits[i] else { continue }
+        let off: Vec<f64> = []
+        let dots: Vec<f64> = []
+        for k in 0..n {
             let q = (i * n + k) * 3
-            if t.at[q + 2].to_f64() >= SURE { on.push(k) }
-            to[k * 2] = t.at[q].to_f64()
-            to[k * 2 + 1] = t.at[q + 1].to_f64()
+            let (x, y) = m.of(t.dots[k * 2], t.dots[k * 2 + 1])
+            dots.push(x); dots.push(y)
+            if t.at[q + 2].to_f64() >= SURE { off.push(std.f64.sqrt((t.at[q].to_f64() - x) * (t.at[q].to_f64() - x) + (t.at[q + 1].to_f64() - y) * (t.at[q + 1].to_f64() - y))) }
+        }
+        if off.is_empty() || off.len() * 2 < n { continue }
+        let limit = std.num.max(2.5 * middle(off), slack)
+        for k in 0..n {
+            let q = (i * n + k) * 3
+            let x = t.at[q].to_f64() - dots[k * 2]
+            let y = t.at[q + 1].to_f64() - dots[k * 2 + 1]
+            if t.at[q + 2].to_f64() >= SURE && std.f64.sqrt(x * x + y * y) <= limit { dots[k * 2] = t.at[q].to_f64(); dots[k * 2 + 1] = t.at[q + 1].to_f64() }
+        }
+        return .Some(Stretch { from: if s.to < s.from { t.from - i } else { t.from + i }, to: s.to, dots: move dots, onto: s.onto.clone(), key: s.key.clone() })
+    }
+    .None
+}
+
+/// Each frame's shift, from `rows`: x, y, score for every dot, frame after frame. `was` is the last shift before them. One dot in a hundred says nothing: at least a tenth of those that count, `on`, must be seen.
+pub fn fits_of(dots: [f64], on: [u64], rows: [f32], was: Shift, slack: f64) -> Vec<Option<Shift>> {
+    let n = dots.len / 2
+    let out: Vec<Option<Shift>> = []
+    if n == 0 { return out }
+    let now = was
+    let to: Vec<f64> = Vec.filled<f64>(n * 2, 0.0)
+    for i in 0..rows.len / (n * 3) {
+        let seen: Vec<u64> = []
+        for k in on {
+            let q = (i * n + k) * 3
+            if rows[q + 2].to_f64() >= SURE { seen.push(k) }
+            to[k * 2] = rows[q].to_f64()
+            to[k * 2 + 1] = rows[q + 1].to_f64()
         }
         let got: Option<Shift> = .None
-        if on.len() * 10 >= t.on.len() && agreed(t.dots, to, on, was, slack) is .Some(s) { was = s.0; got = .Some(s.0) }
-        t.fits.push(got)
+        if seen.len() * 10 >= on.len && agreed(dots, to, seen, now, slack) is .Some(s) { now = s.0; got = .Some(s.0) }
+        out.push(got)
     }
+    out
+}
+
+/// The last shift that is known, or none at all.
+pub fn latest(fits: [Option<Shift>]) -> Option<Shift> { for i in 0..fits.len { if fits[fits.len - 1 - i] is .Some(s) { return .Some(s) } }; .None }
+
+/// Fits the frames that have come in since the last time.
+pub fn Trace.fit(mut t: Trace, slack: f64) {
+    let more = fits_of(t.dots, t.on, t.at[t.fits.len() * t.dots.len() / 2 * 3..t.at.len()], latest(t.fits) ?? Shift {}, slack)
+    t.fits.append_copy(more)
+}
+
+/// The dots that landed on the next paint. `row`: x, y, score for every dot on its frame.
+pub fn landed(row: [f32], onto: [Brush], slack: f64) -> Vec<u64> {
+    let on: Vec<u64> = []
+    for k in 0..row.len / 3 { if painted(onto, row[k * 3].to_f64(), row[k * 3 + 1].to_f64(), slack) { on.push(k) } }
+    on
 }
 
 /// The trace has reached the next paint: keeps only the dots that landed on it, and fits again with those.
 pub fn Trace.land(mut t: Trace, onto: [Brush], slack: f64) {
     if onto.is_empty() || t.have() == 0 { return }
-    let n = t.dots.len() / 2
-    let i = t.have() - 1
-    let on: Vec<u64> = []
-    for k in 0..n { let q = (i * n + k) * 3; if painted(onto, t.at[q].to_f64(), t.at[q + 1].to_f64(), slack) { on.push(k) } }
-    t.on = move on
+    t.on = landed(t.at[t.at.len() - t.dots.len() / 2 * 3..t.at.len()], onto, slack)
     t.fits = []
     t.fit(slack)
 }
@@ -260,7 +302,7 @@ pub fn traced(id: u64, strokes: [Brush], all: [Stretch], traces: [Trace], slack:
         if !back && !came { break }
     }
     bridge(mut seen)
-    Path { id, first: lo, seen: move seen }
+    Path.of(id, lo, move seen)
 }
 
 /// Where it wasn't seen, between two places where it was, it goes straight from one to the other.
@@ -272,11 +314,11 @@ priv fn bridge(mut seen: Vec<Option<Seen>>) {
             for k in i + 1..j {
                 if seen[k] is .None { continue }
                 let u = (k - i).to_f64() / (j - i).to_f64()
-                seen[k] = .Some(Seen { at: Pose { x: mix(a.at.x, b.at.x, u), y: mix(a.at.y, b.at.y, u), scale: mix(a.at.scale, b.at.scale, u), turn: mix(a.at.turn, b.at.turn, u) }, l: mix(a.l, b.l, u), t: mix(a.t, b.t, u), r: mix(a.r, b.r, u), b: mix(a.b, b.b, u), sure: false })
+                seen[k] = .Some(Seen { at: Pose { x: blend(a.at.x, b.at.x, u), y: blend(a.at.y, b.at.y, u), scale: blend(a.at.scale, b.at.scale, u), turn: blend(a.at.turn, b.at.turn, u) }, l: blend(a.l, b.l, u), t: blend(a.t, b.t, u), r: blend(a.r, b.r, u), b: blend(a.b, b.b, u), sure: false })
             }
         }
         last = .Some(j)
     }
 }
 
-priv fn mix(x: f64, y: f64, u: f64) -> f64 { x + (y - x) * u }
+priv fn blend(x: f64, y: f64, u: f64) -> f64 { x + (y - x) * u }

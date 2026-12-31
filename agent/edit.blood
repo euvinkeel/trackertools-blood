@@ -1,0 +1,247 @@
+/// The tools that change the project. Every change is a `core.Command`, as in the window.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Spot { frame: u64, x: f64, y: f64, scale: Option<f64> = .None, angle: Option<f64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Stroke { radius: f64, points: Vec<Vec<f64>> }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NewPoint { pins: Vec<Spot>, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NewImage { file: str, pins: Vec<Spot>, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NewPaint { frame: u64, strokes: Vec<Stroke>, object: Option<u64> = .None, dots: Option<u64> = .None, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NewPattern { frame: u64, box: Vec<f64>, object: Option<u64> = .None, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Pins { object: u64, pins: Vec<Spot> }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct OnFrame { object: u64, frame: u64 }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Change { object: u64, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct PutIn { object: u64, inside: Option<u64> = .None, frame: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Which { object: u64 }
+
+/// As in the window.
+priv const DOTS: u64 = 200
+priv const LOOK_LATER: str = " It is being followed now. Wait with status, then check it with look."
+
+fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process } fails { No } {
+    match call.name {
+        "add_point" => d.add_point(read<NewPoint>(call)?)?
+        "add_image" => d.add_image(read<NewImage>(call)?, tools)?
+        "add_paint" => d.add_paint(read<NewPaint>(call)?)?
+        "add_pattern" => d.add_pattern(read<NewPattern>(call)?)?
+        "pin" => d.pin(read<Pins>(call)?)?
+        "clear_frame" => d.clear(read<OnFrame>(call)?)?
+        "change" => d.change(read<Change>(call)?)?
+        "put_inside" => d.put_in(read<PutIn>(call)?)?
+        "delete" => d.delete(read<Which>(call)?.object)?
+        _ => ""
+    }
+}
+
+/// `#3 Paint 1`.
+pub fn called(o: core.Object) -> str { "#${o.id} ${o.name}" }
+
+/// The object's place in the list.
+fn Desk.find(d: Desk, id: u64) -> u64 fails { No } { let .Some(i) = d.now.index(id) else { fail No.No { why: "There is no object #$id. status lists them." } }; i }
+
+priv fn Desk.on(d: Desk, f: u64) -> u64 fails { No } { if f >= d.frames.len() { fail No.No { why: "There is no frame $f. The last one is ${d.frames.len() - 1}." } }; f }
+
+priv fn Desk.do(mut d: Desk, c: core.Command) fails { No } {
+    let .Some(p) = d.now.after(c, d.frames.len()) else { fail No.No { why: "That can't be done, or changes nothing." } }
+    d.now = move p
+}
+
+priv fn Desk.named(d: Desk, what: str) -> str {
+    for n in 1..100000u64 { let s = "$what $n"; let used = false; for o in d.now.objects { if o.name == s { used = true } }; if !used { return s } }
+    what.clone()
+}
+
+/// The frames something new is tracked on, unless the agent says otherwise: from the owner's In to Out, or half a minute both ways.
+priv fn Desk.reach(d: Desk, f: u64, first: Option<u64>, last: Option<u64>) -> (u64, u64) fails { No } {
+    let far = (30_000_000.0 / d.frames.step()).to_u64()
+    let a = first ?? std.num.min(d.now.in_ ?? (if f > far { f - far } else { 0 }), f)
+    let b = std.num.min(last ?? std.num.max(d.now.out ?? (f + far), f), d.frames.len() - 1)
+    if a > f || b < f { fail No.No { why: "first and last have to enclose frame $f." } }
+    (a, b)
+}
+
+/// Adds an object, inside another if asked, and returns it.
+priv fn Desk.add(mut d: Desk, move o: core.Object, inside: Option<u64>) -> core.Object fails { No } {
+    if inside is .Some(up) {
+        let i = d.find(up)?
+        if o.tracked() { o.guide = inside } else {
+            o.follows = inside
+            for k in 0..o.pins.len() {
+                let .Some(on) = d.now.path(d.paths, up, o.pins[k].frame) else { fail No.No { why: "${called(d.now.objects[i])} isn't found on frame ${o.pins[k].frame}, so nothing can be put inside it there." } }
+                o.pins[k].at = on.at.within(o.pins[k].at)
+            }
+        }
+    }
+    // The owner may add something in this very moment. This way the two don't get the same number.
+    d.now.next += 10
+    let id = d.now.next
+    d.do(.Add { object: move o })?
+    d.now.objects[d.find(id)?].clone()
+}
+
+priv fn Desk.places(d: Desk, pins: [Spot]) -> Vec<core.Pin> fails { No } {
+    if pins.is_empty() { fail No.No { why: "Give at least one pin." } }
+    let out: Vec<core.Pin> = []
+    for p in pins {
+        let f = d.on(p.frame)?
+        for q in out { if q.frame == f { fail No.No { why: "There are two pins for frame $f." } } }
+        out.push(core.Pin { frame: f, at: core.Pose { x: p.x, y: p.y, scale: size(p.scale ?? 1.0)?, turn: (p.angle ?? 0.0) * 3.141592653589793 / 180.0 } })
+    }
+    out.sort_by { a, b => if a.frame < b.frame { .Less } else { .Greater } }
+    out
+}
+priv fn size(s: f64) -> f64 fails { No } { if s > 0.0 { s } else { fail No.No { why: "scale has to be more than 0." } } }
+
+fn Desk.add_point(mut d: Desk, a: NewPoint) -> str fails { No } {
+    let pins = d.places(a.pins)?
+    let end = d.frames.len() - 1
+    let o = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Point"), first: a.first ?? 0, last: a.last ?? end, pins: move pins, kind: .Point }, a.inside)?
+    "Added ${called(o)}, on frames ${o.first} to ${o.last}. Between pins it goes a smooth way."
+}
+
+fn Desk.add_image(mut d: Desk, a: NewImage, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process } fails { No } {
+    let pins = d.places(a.pins)?
+    let file = a.file.replace("\\", "/")
+    if !video.there(file) { fail No.No { why: "There is no file $file. Give the whole path." } }
+    let .Some(info) = (video.probe(tools, file) { false }) else { fail No.No { why: "$file isn't an image or video FFmpeg can read." } }
+    let f = pins[0].frame
+    // As in the window: a GIF or video lasts as long as it is, an image five seconds.
+    let long: i64 = if info.length > 100_000 { info.length } else { 5_000_000 }
+    let end = std.num.max(d.frames.showing(d.frames.time(f) + long - 2_000), pins[pins.len() - 1].frame)
+    let o = d.add(core.Object { id: 0, name: a.name.clone() ?? video.name(file), first: a.first ?? f, last: a.last ?? end, pins: move pins, kind: .Media { file, w: info.width.to_f64(), h: info.height.to_f64() } }, a.inside)?
+    "Added ${called(o)}, ${info.width} x ${info.height} pixels at scale 1, on frames ${o.first} to ${o.last}. look shows its outline, not the picture."
+}
+
+/// Without the pin on frame `f`: a correction made there gives way to what is shown there now.
+priv fn others(pins: [core.Pin], f: u64) -> Vec<core.Pin> { let out: Vec<core.Pin> = []; for p in pins { if p.frame != f { out.push(p) } }; out }
+
+fn Desk.add_paint(mut d: Desk, a: NewPaint) -> str fails { No } {
+    let f = d.on(a.frame)?
+    let new: Vec<core.Brush> = []
+    let w = d.info.width.to_f64()
+    let h = d.info.height.to_f64()
+    for s in a.strokes {
+        if s.radius <= 0.0 || s.points.is_empty() { fail No.No { why: "A stroke needs a radius of more than 0 and at least one point." } }
+        let xy: Vec<f64> = []
+        for p in s.points {
+            if p.len() != 2 { fail No.No { why: "A point is [x, y]." } }
+            if p[0] < 0.0 || p[1] < 0.0 || p[0] > w || p[1] > h { fail No.No { why: "[${p[0]}, ${p[1]}] is outside the video, which is ${d.info.width} x ${d.info.height} pixels." } }
+            xy.push(p[0])
+            xy.push(p[1])
+        }
+        new.push(core.Brush { frame: f, size: s.radius, xy: move xy })
+    }
+    if new.is_empty() { fail No.No { why: "Give at least one stroke." } }
+    let most = std.num.clamp(a.dots ?? DOTS, 25, 3200)
+    if a.object is .Some(id) {
+        let i = d.find(id)?
+        let .Paint { strokes, dots } = d.now.objects[i].kind.clone() else { fail No.No { why: "${called(d.now.objects[i])} isn't painted. Leave object out to make a new one." } }
+        strokes.retain { b => b.frame != f }
+        strokes.append_move(move new)
+        let o = d.now.objects[i].clone()
+        d.do(.Remake { id, kind: .Paint { strokes: move strokes, dots: if a.dots is .Some(_) { most } else { dots } }, first: std.num.min(a.first ?? o.first, f), last: std.num.max(a.last ?? o.last, f), pins: others(o.pins, f) })?
+        return "Painted ${called(o)} on frame $f too. It is followed again around that frame.$LOOK_LATER"
+    }
+    let (first, last) = d.reach(f, a.first, a.last)?
+    let o = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Paint"), first, last, kind: .Paint { strokes: move new, dots: most } }, a.inside)?
+    "Added ${called(o)}, on frames ${o.first} to ${o.last}.$LOOK_LATER"
+}
+
+fn Desk.add_pattern(mut d: Desk, a: NewPattern) -> str fails { No } {
+    let f = d.on(a.frame)?
+    if a.box.len() != 4 { fail No.No { why: "box is [left, top, right, bottom]." } }
+    let l = std.num.clamp(a.box[0], 0.0, d.info.width.to_f64())
+    let t = std.num.clamp(a.box[1], 0.0, d.info.height.to_f64())
+    let e = core.Example { frame: f, x: l, y: t, w: std.num.clamp(a.box[2], 0.0, d.info.width.to_f64()) - l, h: std.num.clamp(a.box[3], 0.0, d.info.height.to_f64()) - t }
+    if e.w < 4.0 || e.h < 4.0 { fail No.No { why: "The box has to be at least 4 x 4 pixels, inside the video, which is ${d.info.width} x ${d.info.height}. It is [left, top, right, bottom]." } }
+    if a.object is .Some(id) {
+        let i = d.find(id)?
+        let .Pattern { looks } = d.now.objects[i].kind.clone() else { fail No.No { why: "${called(d.now.objects[i])} isn't a pattern. Leave object out to make a new one." } }
+        looks.retain { q => q.frame != f }
+        looks.push(e)
+        let o = d.now.objects[i].clone()
+        d.do(.Remake { id, kind: .Pattern { looks: move looks }, first: std.num.min(a.first ?? o.first, f), last: std.num.max(a.last ?? o.last, f), pins: others(o.pins, f) })?
+        return "${called(o)} is searched for by its look on frame $f too.$LOOK_LATER"
+    }
+    let (first, last) = d.reach(f, a.first, a.last)?
+    let o = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Pattern"), first, last, kind: .Pattern { looks: [e] } }, a.inside)?
+    "Added ${called(o)}, on frames ${o.first} to ${o.last}.$LOOK_LATER"
+}
+
+fn Desk.pin(mut d: Desk, a: Pins) -> str fails { No } {
+    let i = d.find(a.object)?
+    let o = d.now.objects[i].clone()
+    let at = d.places(a.pins)?
+    for k in 0..at.len() {
+        let was = d.now.path(d.paths, o.id, at[k].frame)
+        if was is .None && o.tracked() { fail No.No { why: "${called(o)} isn't found on frame ${at[k].frame}, so there is nothing to correct. Paint it there, or show its look there." } }
+        let to = at[k].at
+        // What isn't said stays as it is.
+        for p in a.pins { if p.frame == at[k].frame && was is .Some(s) { if p.scale is .None { to.scale = s.at.scale }; if p.angle is .None { to.turn = s.at.turn } } }
+        if o.follows is .Some(up) && d.now.path(d.paths, up, at[k].frame) is .None { fail No.No { why: "What ${called(o)} is inside of isn't found on frame ${at[k].frame}." } }
+        d.do(.SetPin { id: o.id, pin: d.now.pin_for(d.paths, o.id, at[k].frame, to) })?
+    }
+    "Pinned ${called(o)} on ${at.len()} ${if at.len() == 1 { "frame" } else { "frames" }}.${if o.tracked() { " Its path now bends through there. Frames before the first pin and after the last move along." } else { "" }}"
+}
+
+/// Takes away whatever was made on one frame.
+fn Desk.clear(mut d: Desk, a: OnFrame) -> str fails { No } {
+    let o = d.now.objects[d.find(a.object)?].clone()
+    let f = a.frame
+    let pins = others(o.pins, f)
+    let gone: Vec<str> = []
+    if pins.len() < o.pins.len() { gone.push("pin") }
+    let kind = o.kind.clone()
+    match o.kind {
+        .Paint { strokes, dots } => {
+            let left = strokes.clone()
+            left.retain { b => b.frame != f }
+            if left.is_empty() { fail No.No { why: "Frame $f is the only one ${called(o)} is painted on. Paint it elsewhere first, or delete it." } }
+            if left.len() < strokes.len() { gone.push("paint"); kind = .Paint { strokes: move left, dots } }
+        }
+        .Pattern { looks } => {
+            let left = looks.clone()
+            left.retain { q => q.frame != f }
+            if left.is_empty() { fail No.No { why: "Frame $f has the only look of ${called(o)}. Show another one first, or delete it." } }
+            if left.len() < looks.len() { gone.push("look"); kind = .Pattern { looks: move left } }
+        }
+        _ => if pins.is_empty() { fail No.No { why: "${called(o)} needs at least one pin." } }
+    }
+    if gone.is_empty() { fail No.No { why: "Nothing of ${called(o)} was made on frame $f." } }
+    if o.tracked() { d.do(.Remake { id: o.id, kind: move kind, first: o.first, last: o.last, pins: move pins })? } else { d.do(.DropPin { id: o.id, frame: f })? }
+    "Took the ${joined(gone, " and the ")} of ${called(o)} off frame $f."
+}
+
+fn Desk.change(mut d: Desk, a: Change) -> str fails { No } {
+    let o = d.now.objects[d.find(a.object)?].clone()
+    if a.name is .Some(name) && name != o.name { d.do(.Rename { id: o.id, name: name.clone() })? }
+    let first = a.first ?? o.first
+    let last = std.num.min(a.last ?? o.last, d.frames.len() - 1)
+    if first > last { fail No.No { why: "first has to come before last, and the video ends at frame ${d.frames.len() - 1}." } }
+    if first != o.first || last != o.last { d.do(.Trim { id: o.id, first, last })? }
+    let q = d.now.objects[d.find(a.object)?]
+    "${called(q)} is there on frames ${q.first} to ${q.last}."
+}
+
+fn Desk.put_in(mut d: Desk, a: PutIn) -> str fails { No } {
+    let o = d.now.objects[d.find(a.object)?].clone()
+    if a.inside == o.up() { fail No.No { why: "It is already like that." } }
+    let to = if a.inside is .Some(up) {
+        let j = d.find(up)?
+        if d.now.circles(o.id, up) { fail No.No { why: "That would put ${called(o)} inside itself." } }
+        called(d.now.objects[j])
+    } else { "" }
+    if o.tracked() {
+        d.do(.Guide { id: o.id, by: a.inside })?
+        return if a.inside is .None { "${called(o)} is on its own now." } else { "${called(o)} is inside $to now. Its path stays in the video's pixels.$LOOK_LATER" }
+    }
+    let f = d.on(a.frame ?? (if o.pins.is_empty() { o.first } else { o.pins[0].frame }))?
+    let .Some(c) = d.now.follow(d.paths, o.id, a.inside, f) else { fail No.No { why: "One of the two isn't found on frame $f. Give another frame, on which both are." } }
+    d.do(c)?
+    if a.inside is .None { "${called(o)} is on its own now, and stays where it was." } else { "${called(o)} is inside $to now: it keeps the place it has there on frame $f, and moves, turns and grows with it. pin moves it inside there." }
+}
+
+fn Desk.delete(mut d: Desk, id: u64) -> str fails { No } {
+    let o = d.now.objects[d.find(id)?].clone()
+    for c in d.now.removal(d.paths, id, o.first) { d.do(c)? }
+    "Deleted ${called(o)}. What was inside it is still there."
+}

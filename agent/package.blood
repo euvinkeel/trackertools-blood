@@ -1,0 +1,17 @@
+/// Lets an AI agent work on the same projects as the window, over MCP. A program without a window: `build/tt-mcp.exe`.
+Package {
+    name: "agent"
+    version: "0.1.0"
+    entry: "agent.main"
+    caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "core", source: .Workspace }
+        Dep { name: "store", source: .Workspace, caps: [.Clock, .Fs, .Env] }
+        Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
+    ]
+}
