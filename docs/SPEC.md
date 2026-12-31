@@ -110,36 +110,49 @@ This is the part that has to feel great, so it comes first. DaVinci Resolve is t
 ## 4. The window
 
 ```
-┌──────────────────────────────────────────────────────┐
-│                                                      │
-│                       video                          │
-│             (objects drawn on top)                   │
-│                                                      │
-├──────────────────────────────────────────────────────┤
-│ ▶  00:12:04  frame 724        Sketch Paint Pattern + │
-├────────────┬─────────────────────────────────────────┤
-│ ruler      │ |....|....|..▼.|....|....|....|....|    │
-│ sound      │ ▁▂▅▇▅▂▁▁▂▃▅▇▇▅▃▂▁▁▁▂▅▇▅▂▁▁▂▃▅▇▇▅▃▂▁    │
-│ Car        │     ███████████████████                 │
-│  └ logo.png│        ██████████                       │
-│ Hand       │  ███████████████████████████            │
-└────────────┴─────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│ ▣ Open │ Select Sketch Paint Pattern Point Media │ a hint       ▣ │
+├────────────┬──────────────────────────────────────┬──────────────┤
+│ Video      │                                      │ Sketch 1     │
+│ ├ Sketch 1 │               video                  │ Delay    ──●─│
+│ │ ├ Hand   │     (objects drawn on top)           │ Steady   ─●──│
+│ │ └ Hat    │                                      │ Auto speed   │
+│ └ Logo     │                                      │ Motion       │
+├────────────┴──────────────────────────────────────┴──────────────┤
+│ 0:04.30  frame 270 of 297    |◀ ◀ ▶ ▶ ▶|  − 100% +   Auto speed  │
+├──────────────┬───────────────────────────────────────────────────┤
+│              │ |....|....|..▼.|....|....|....|....|....|....|    │
+│ Video        │ bunny.mp4                                         │
+│ Sound  ♪ ──● │ ▁▂▅▇▅▂▁▁▂▃▅▇▇▅▃▂▁▁▁▂▅▇▅▂▁▁▂▃▅▇▇▅▃▂▁               │
+│ ▾ Sketch 1   │     ███████████████████                           │
+│   └ Hand     │        ██████████                                 │
+└──────────────┴───────────────────────────────────────────────────┘
 ```
 
-One video, one timeline, one small toolbar. No panels to arrange. A strip under the toolbar shows the selected object's few settings, and what the app is doing.
+Five parts, always in the same places:
+
+- **Tools** along the top, with their keys.
+- **The list** on the left: everything, under what it is inside of, with lines that show it. Click selects, double click goes inside, F2 renames. Drag a row onto another to put it inside, between rows to move it, onto "Video" to take it out. An eye hides something on the picture, a lock keeps the mouse off it.
+- **Settings** on the right: for what is selected, else for the tool in hand and the video. Sliders; one drag is one undo; a double click puts the default back.
+- **Playing** under the picture.
+- **Tracks**: one for the video, the sound and every object, with its name in front. A soft hill in a tracked bar shows how fast the thing moves. Under it, light is found and dark is lost. Folding in the list folds here too.
+
+The edges between the parts can be dragged, and both sidebars can be hidden. In a small window they give way to the picture.
 
 The thin bright line at the top of the timeline is the cache: grey is not ready, blue is ready, white is in memory.
 
 | Input | Does |
 |---|---|
 | Drag anywhere on the ruler | Scrub |
-| Wheel on the timeline / Shift+wheel | Zoom at the pointer / pan |
+| Wheel on the timeline / Shift+wheel / Ctrl+wheel | Zoom at the pointer / pan / scroll the tracks |
 | Wheel on the video / middle drag | Zoom / pan |
 | Space, or J K L | Play, or shuttle |
 | , and . | Slower and faster |
 | Left / Right, with Shift | Step a frame, or ten |
 | S / P / T / D / M | Sketch / Paint / Pattern / Point / Media |
 | [ and ], or Ctrl+wheel | Brush size |
+| E | Auto speed on or off |
+| F2 | Rename |
 | Enter, or a double click | Go inside the object |
 | Shift+Enter | Out one level |
 | Escape | Leaves the tool, then the selection, then one level |
@@ -190,7 +203,7 @@ Hold the mouse on something and follow it while the video plays. This carries ov
 - **The size is measured, not set.** The box grows where your hand jiggles or races.
 - **Your hand's delay is removed**, and the path is smoothed without adding any.
 - **Pause and hold** to redo one frame. Sketch again over a stretch to replace it.
-- **Playback slows down by itself** before a hard part.
+- **Auto speed** (E): playback slows down before a hard part and speeds up slowly after it. It knows what is coming from the thing you are inside of, or from the last time you followed the same thing: how sharply it swerves in the next second, and where the box grew. Slowest, fastest and sensitivity are settings. The sound slows along. A first sketch plays at normal speed: reacting to the hand alone was worse than simply playing slower.
 - **The raw hand movement is kept**, so every setting can be changed afterwards.
 
 The mouse is read once per screen refresh. Tests showed that is enough even at 60 Hz.
@@ -203,7 +216,7 @@ The mouse is read once per screen refresh. Tests showed that is enough even at 6
 - A hand movement counts by its size on screen, so the settings feel the same at every depth.
 - The app never goes in or out by itself.
 
-**[measured]** In a simulation, the same shaky hand was off by 6.7 pixels outside and 2.5 inside. The Rust app measured about three times better too. The design follows Figma, Unity's prefab mode, Mocha's stabilised view and Resolve's path bar. No study was found that compares tracing by hand in a riding picture with tracing in a still one.
+**[measured]** In a simulation, the same shaky hand was off by 6.7 pixels outside and 2.5 inside. The Rust app measured about three times better too. With auto speed inside, a simulated hand was off by 9.3 pixels instead of 24.0, and 21 seconds of video took 27. The design follows Figma, Unity's prefab mode, Mocha's stabilised view and Resolve's path bar. No study was found that compares tracing by hand in a riding picture with tracing in a still one.
 
 ---
 
@@ -339,3 +352,4 @@ Steps 1 to 6 are built.
 | Keep motion sketch, it can help other trackers | Section 6, and `guide` in section 5 |
 | Keep the dumb template tracker (you circled the cursor tracker) | One Pattern tool covers both, section 7 |
 | New private repo | `trackertools-blood` |
+| Scattered buttons; a list like an explorer, settings on the side, tools on top, real tracks, a volume slider, auto speed | Section 4, and auto speed in section 6 |
