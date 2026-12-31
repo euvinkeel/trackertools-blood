@@ -1,0 +1,25 @@
+/// The owner's choices, kept between visits.
+namespace app
+
+@derive(Copy, Eq) pub struct Settings { pub size: core.Size = .Auto, pub pace: core.Pace = .Fast, pub slices: bool = true }
+
+pub fn Settings.text(s: Settings) -> str {
+    let size = match s.size { .Auto => "auto", .P720 => "720", .P1080 => "1080", .Original => "original" }
+    "proxy $size\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\n"
+}
+
+/// Reads what `text` wrote. Anything it doesn't know keeps its default.
+pub fn Settings.parse(text: str) -> Settings {
+    let s = Settings {}
+    for line in text.lines() {
+        match line.trim() {
+            "proxy 720" => { s.size = .P720 }
+            "proxy 1080" => { s.size = .P1080 }
+            "proxy original" => { s.size = .Original }
+            "pictures every" => { s.pace = .Every }
+            "scrub-sound off" => { s.slices = false }
+            _ => {}
+        }
+    }
+    s
+}

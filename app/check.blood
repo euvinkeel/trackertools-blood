@@ -1,0 +1,39 @@
+/// Runs the real window by itself and reports how it kept up: `trackertools CLIP --check`.
+namespace app
+
+@derive(Copy) pub struct Tally { pub turns: u64 = 0, pub slow: u64 = 0, pub worst: u64 = 0, pub sum: u64 = 0, pub up_sum: u64 = 0, pub up_worst: u64 = 0, pub ups: u64 = 0, pub skipped: u64 = 0, pub late: u64 = 0, pub gap_sum: u64 = 0, pub gap_worst: u64 = 0, pub heard: u64 = 0, pub off_worst: f64 = 0.0 }
+
+pub fn Tally.line(t: Tally, what: str) -> str {
+    let n = std.num.max(t.turns, 1)
+    let u = std.num.max(t.ups, 1)
+    "$what: ${t.turns} refreshes, mean ${t.sum / n / 1000} us, worst ${t.worst / 1000} us, ${t.slow} over 1.5x; ${t.ups} pictures, upload mean ${t.up_sum / u / 1000} us, worst ${t.up_worst / 1000} us; ${t.skipped} frames skipped, picture behind on ${t.late} refreshes, by ${t.gap_sum * 10 / n} tenths of a frame on average and ${t.gap_worst} at most; sound heard on ${t.heard} refreshes, off by at most ${(t.off_worst / 100.0).to_i64()} tenths of a ms"
+}
+
+pub struct Check { pub on: bool = false, pub at: u64 = 0, pub part: u64 = 0, pub tally: Tally = Tally {}, pub shots: str = "" }
+
+/// Plays 8 s, sweeps the mouse over the whole timeline and back for 6 s, scrubs slowly for 3 s, then rests.
+pub fn Check.drive(mut c: Check, mut a: App, now: u64) -> Option<str> {
+    if !c.on || a.frames.len() == 0 || a.built < 1.0 { return .None }
+    if c.at == 0 { c.at = now; c.tally = Tally {} }
+    let t = (now - c.at).to_f64() / 1_000_000_000.0
+    let done: Option<str> = .None
+    match c.part {
+        0 => { if t > 1.0 { a.on(.Edge { end: false }); a.on(.Toggle); done = .Some("warm-up") } }
+        1 => { if t > 8.0 { a.on(.Toggle); done = .Some("playing") } }
+        2 => {
+            let k = t / 3.0
+            a.on(.Hold { x: a.vw * (if k < 1.0 { k } else { 2.0 - k }) })
+            if t > 6.0 { done = .Some("fast scrubbing") }
+        }
+        3 => { a.on(.Hold { x: a.vw * (0.4 + t * 0.02) }); if t > 3.0 { a.on(.Drop); done = .Some("slow scrubbing") } }
+        _ => { if t > 1.5 { done = .Some("resting") } }
+    }
+    if done is .Some(what) {
+        let line = c.tally.line(what)
+        c.part += 1
+        c.at = now
+        c.tally = Tally {}
+        return .Some(line)
+    }
+    .None
+}

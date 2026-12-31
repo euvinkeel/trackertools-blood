@@ -32,13 +32,28 @@ pub fn Lens.marks(l: Lens, fps: f64, room: f64) -> f64 {
     36000.0 * fps
 }
 
-/// `m:ss.ff`, or `h:mm:ss.ff` from an hour up. `ff` counts frames within the second.
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
+/// `m:ss`, or `h:mm:ss` from an hour up.
+pub fn clock(us: i64) -> str {
+    let s = us / 1_000_000
+    let m = s / 60
+    if m >= 60 { "${m / 60}:${two(m % 60)}:${two(s % 60)}" } else { "$m:${two(s % 60)}" }
+}
+
+/// `m:ss.ff`, or `h:mm:ss.ff` from an hour up. `ff` counts frames within the second.
 pub fn stamp(us: i64, step: f64) -> str {
     let t = if us < 0 { 0i64 } else { us }
     let s = t / 1_000_000
     let ff = std.f64.floor((t % 1_000_000).to_f64() / step + 0.01).to_i64()
     let m = s / 60
     if m >= 60 { "${m / 60}:${two(m % 60)}:${two(s % 60)}.${two(ff)}" } else { "$m:${two(s % 60)}.${two(ff)}" }
+}
+
+/// Turns the page when a playing `head` leaves a view `w` points wide.
+pub fn Lens.follow(l: Lens, head: f64, n: u64, w: f64) -> Lens {
+    let x = l.x(head)
+    if x >= 0.0 && x < w { return l }
+    // Going back, the head comes in at the right.
+    Lens { from: if x < 0.0 { head - w * l.each * 0.95 } else { head }, each: l.each }.settle(n, w)
 }

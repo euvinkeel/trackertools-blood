@@ -1,0 +1,139 @@
+/// Playing, scrubbing and stepping.
+namespace core
+
+@derive(Copy, Eq, Show) pub enum Motion { Rest, Play { rate: f64 }, Scrub }
+
+/// What the speakers should do.
+@derive(Copy, Eq, Show) pub enum Order { Quiet, Play { from: f64, rate: f64 }, Slice { from: f64, long: f64 } }
+
+/// What the speakers are doing. `Soon`: told to play, not heard yet.
+@derive(Copy, Eq, Show) pub enum Heard { Nothing, Soon, At { us: f64 } }
+
+/// The playhead. `at` is in microseconds of video. `aim` is the frame asked for, and `shown` the picture on screen.
+@derive(Copy, Eq, Show) pub struct Player {
+    pub motion: Motion = .Rest
+    pub at: f64 = 0.0
+    pub aim: u64 = 0
+    pub shown: Option<u64> = .None
+    pub back: bool = false
+    pub pace: Pace = .Fast
+    pub order: Option<Order> = .None
+    waited: f64 = 0.0
+}
+
+/// Takes the order waiting for the speakers, once.
+pub fn Player.take_order(mut p: Player) -> Option<Order> { let o = p.order; p.order = .None; o }
+
+/// The frame the playhead stands on. With every frame shown, that is the picture on screen.
+pub fn Player.head(p: Player) -> u64 {
+    match (p.pace, p.shown) { (.Every, .Some(s)) => s, _ => p.aim }
+}
+
+/// The picture needed next.
+pub fn Player.want(p: Player) -> u64 {
+    match (p.pace, p.shown) {
+        (.Every, .Some(s)) => if s < p.aim { s + 1 } else if s > p.aim { s - 1 } else { s },
+        _ => p.aim
+    }
+}
+
+/// Is everything on screen where it should be?
+pub fn Player.settled(p: Player) -> bool { p.motion is .Rest && p.shown == .Some(p.aim) }
+
+priv fn Player.aim_at(mut p: Player, f: Frames, n: u64) {
+    let to = std.num.min(n, std.num.max(f.len(), 1) - 1)
+    if to != p.aim { p.back = to < p.aim }
+    p.aim = to
+}
+
+pub fn Player.play(mut p: Player, f: Frames, rate: f64) {
+    if f.len() == 0 { return }
+    if rate > 0.0 && p.aim + 1 >= f.len() { p.aim = 0 }
+    p.at = f.time(p.aim).to_f64()
+    p.motion = .Play { rate }
+    p.back = rate < 0.0
+    p.waited = 0.0
+    p.order = .Some(.Play { from: p.at, rate })
+}
+
+pub fn Player.rest(mut p: Player) {
+    if p.pace is .Every && p.shown is .Some(s) { p.aim = s }
+    p.motion = .Rest
+    p.order = .Some(.Quiet)
+}
+
+/// Space.
+pub fn Player.toggle(mut p: Player, f: Frames) { if p.motion is .Play { .. } { p.rest() } else { p.play(f, 1.0) } }
+
+/// J and L: play that way, and faster each time, up to 8 times.
+pub fn Player.shuttle(mut p: Player, f: Frames, back: bool) {
+    let way = if back { -1.0f64 } else { 1.0f64 }
+    let rate = match p.motion {
+        .Play { rate } => if rate * way > 0.0 { std.num.clamp(rate * 2.0, -8.0, 8.0) } else { way }
+        _ => way
+    }
+    p.play(f, rate)
+}
+
+/// The mouse is held on the timeline at frame `n`.
+pub fn Player.scrub(mut p: Player, f: Frames, n: u64) {
+    let first = !(p.motion is .Scrub)
+    let was = p.aim
+    p.motion = .Scrub
+    p.aim_at(f, n)
+    if first || p.aim != was { p.order = .Some(p.slice(f)) }
+}
+
+/// The mouse lets go. The playhead stays where it was put.
+pub fn Player.release(mut p: Player) { if p.motion is .Scrub { p.motion = .Rest } }
+
+/// Steps `by` frames from where the playhead stands.
+pub fn Player.step(mut p: Player, f: Frames, by: i64) {
+    let from = p.head().to_i64() + by
+    p.motion = .Rest
+    p.aim_at(f, if from < 0 { 0 } else { from.to_u64() })
+    p.order = .Some(p.slice(f))
+}
+
+/// One frame of sound, but at least 40 ms: less is a click, not a sound.
+priv fn Player.slice(p: Player, f: Frames) -> Order { .Slice { from: f.time(p.aim).to_f64(), long: std.num.clamp(f.step(), 40_000.0, 100_000.0) } }
+
+/// Time passes: `dt` microseconds. While playing, the playhead follows what is heard.
+pub fn Player.tick(mut p: Player, f: Frames, dt: f64, heard: Heard) {
+    let .Play { rate } = p.motion else { return }
+    let to = match heard {
+        .Nothing => follow(p.at, dt, rate, .None)
+        .At { us } => follow(p.at, dt, rate, .Some(us))
+        // Sound takes a moment to start. Waiting for it keeps the picture from running ahead.
+        .Soon => { p.waited += dt; if p.waited < 150_000.0 { p.at } else { follow(p.at, dt, rate, .None) } }
+    }
+    if p.pace is .Every && p.shown is .Some(s) {
+        // Never past the frame after the one on screen.
+        let edge = if rate > 0.0 { f.time(s + 1).to_f64() } else { f.time(if s > 0 { s - 1 } else { 0 }).to_f64() }
+        let over = if rate > 0.0 { to - edge } else { edge - to }
+        if over > f.step() {
+            to = edge
+            if over > 80_000.0 { p.order = .Some(.Play { from: edge, rate }); p.waited = 0.0 }
+        }
+    }
+    p.at = to
+    let n = f.showing(to.to_i64())
+    if rate > 0.0 && to >= f.end().to_f64() - 1.0 { p.aim = f.len() - 1; p.motion = .Rest; p.order = .Some(.Quiet); return }
+    if rate < 0.0 && to <= f.time(0).to_f64() { p.aim = 0; p.motion = .Rest; p.order = .Some(.Quiet); return }
+    p.aim = n
+}
+
+/// How the picture is zoomed: `scale` times its fitted size, with its corner moved by `x`, `y`.
+@derive(Copy, Eq, Show) pub struct Look { pub scale: f64 = 1.0, pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+/// Zooms by `by`, holding the point `px`, `py` (from the fitted picture's corner) still.
+pub fn Look.zoom(l: Look, px: f64, py: f64, by: f64) -> Look {
+    let s = std.num.clamp(l.scale * by, 1.0, 64.0)
+    let k = s / l.scale
+    Look { scale: s, x: px - (px - l.x) * k, y: py - (py - l.y) * k }
+}
+
+/// Keeps the picture covering the `w` x `h` place it fits in.
+pub fn Look.settle(l: Look, w: f64, h: f64) -> Look {
+    Look { scale: l.scale, x: std.num.clamp(l.x, w - w * l.scale, 0.0), y: std.num.clamp(l.y, h - h * l.scale, 0.0) }
+}

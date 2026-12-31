@@ -1,2 +1,210 @@
 namespace app
-pub fn main() -> u8 { 0u8 }
+
+pub const FRAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
+pub const SOUND: ui.ExternalSlot = ui.ExternalSlot { raw: 2u32 }
+
+/// Where the app keeps its things: `TT_DATA_DIR`, or its own folder in the user's local data.
+priv fn home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TT_DATA_DIR") is .Some(d) { return d.replace("\\", "/") }
+    "${(std.sys.Env.var("LOCALAPPDATA") ?? ".").replace("\\", "/")}/trackertools-blood"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, win.Os, ui.WindowHost } {
+        let args = std.os.args()
+        let root = home()
+        let _ = win.Os.timer_fine(1)
+        defer { let _ = win.Os.timer_normal(1) }
+        let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? "") }
+        a.player.pace = a.settings.pace
+        let check = Check { on: args.len() > 1 && args[1] == "--check", shots: if args.len() > 2 { args[2].clone() } else { "" } }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let next: Option<str> = .Some(if args.len() > 0 { args[0].replace("\\", "/") } else { "" })
+        let .Some(tools) = video.find_tools() else {
+            a.trouble = .Some("FFmpeg isn't installed. Install it, or set TT_FFMPEG to its folder.")
+            let _ = session(mut r, mut a, mut check, "", video.Tools { ffmpeg: "", ffprobe: "" }, root)
+            return 0u8
+        }
+        while next is .Some(path) { next = session(mut r, mut a, mut check, path, tools, root) }
+        0u8
+    }
+}
+
+/// One open video, from opening it until another is opened or the window closes.
+fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, path: str, tools: video.Tools, root: str) -> Option<str>
+    needs { ui.WindowHost, win.Os, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
+    let desk = std.sync.Mutex.new(Desk { stop: path.is_empty() })
+    let wake = std.sync.Channel.new<u8>(16)
+    let keep: Option<u64> = if a.reopen { .Some(a.player.head()) } else { .None }
+    a.reopen = false
+    a.name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
+    a.frames = core.Frames { at: [] }
+    a.player = core.Player { pace: a.settings.pace }
+    if keep is .None { a.near = false; a.look = core.Look {} }
+    a.w = 0
+    a.h = 0
+    a.tall = 0
+    a.built = 0.0
+    a.sharp = false
+    if !tools.ffmpeg.is_empty() { a.trouble = .None }
+    let next: Option<str> = .None
+    let places = "$root/proxies"
+    let size = a.settings.size
+    scope {
+        let t1 = fork { video.build(reel, tools, places, size) { p => win.free_space(p) } }
+        let t2 = fork { video.sharpen(reel, tools) }
+        let t3 = fork { video.listen(reel, tools) }
+        let t4 = fork { speak(desk) }
+        let t5 = fork { video.decode(reel, wake) }
+        let t6 = fork { video.decode(reel, wake) }
+        let t7 = fork { video.decode(reel, wake) }
+        let t8 = fork { video.decode(reel, wake) }
+        let s = Stage { keep }
+        while true {
+            let busy = s.turn(mut r, mut a, mut check, reel, desk, wake)
+            r.invalidate(ui.app.MAIN)
+            if busy { r.wake_now() }
+            r.set_idle_wait_ms(if a.built > 0.0 && a.built < 1.0 { 60 } else { 500 })
+            let open = r.next(mut a, { a, mut sh => sh.window(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, 1280.0, 800.0) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _ => a.on(move m) })
+            if a.save { a.save = false; try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
+            if !open || check.part > 4 { break }
+            if a.reopen { next = .Some(path.clone()); break }
+            if a.ask_open {
+                a.ask_open = false
+                if win.pick_video(r.window_handle(ui.app.MAIN)) is .Some(p) { next = .Some(p.replace("\\", "/")); break }
+            }
+        }
+        reel.with { mut q => q.stop = true }
+        desk.with { mut d => d.stop = true }
+        std.sync.Channel.close(wake)
+        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok()
+    }
+    std.sync.Channel.release(move wake)
+    let _ = std.sync.Mutex.into_inner(move reel)
+    let _ = std.sync.Mutex.into_inner(move desk)
+    next
+}
+
+priv fn last(s: str, b: u8) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..s.len() { if s.byte(i) == b { at = .Some(i + 1) } }
+    at
+}
+
+/// What the sound's picture was last painted from.
+@derive(Copy, Eq) struct Drawn { lens: core.Lens = core.Lens {}, wide: u64 = 0, samples: u64 = 0, built: u64 = 0 }
+
+/// What one open video's loop remembers from turn to turn.
+struct Stage {
+    keep: Option<u64> = .None
+    then: u64 = 0
+    still: u64 = 0
+    wave: Vec<u8> = []
+    wave_of: Drawn = Drawn {}
+    wave_at: u64 = 0
+}
+
+/// Everything between two refreshes: time passes, workers are told what is wanted, and a new picture goes up. True while something is moving.
+fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, wake: std.sync.Channel<u8>) -> bool
+    needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    let dt = if s.then == 0 { 0 } else { now - s.then }
+    s.then = now
+    let scale: f64 = 1.0
+    if r.window(ui.app.MAIN) is .Some(w) { a.vw = std.num.max(w.w.to_f64(), 1.0); a.vh = w.h.to_f64(); scale = w.scale.to_f64() }
+    a.fit()
+    if check.drive(mut a, now) is .Some(line) {
+        std.sys.Stdio.eprintln(line)
+        if !check.shots.is_empty() { let file = "${check.shots}/part${check.part}.png"; let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(file) } }
+    }
+    let was = a.player.shown
+    let heard = desk.with { mut d => d.now(now) }
+    a.player.tick(a.frames, std.num.min(dt, 100_000_000).to_f64() / 1000.0, heard)
+    if a.near && a.player.motion is .Play { .. } { a.lens = a.lens.follow(a.player.head().to_f64(), a.frames.len(), a.vw) }
+
+    // Tell the workers, and take a picture if a better one is ready.
+    let up: Option<(Option<u64>, video.Picture)> = .None
+    let zero: i64 = 0
+    let file = ""
+    let samples: u64 = 0
+    reel.with { mut q =>
+        zero = q.info.start
+        samples = q.peaks.samples
+        if samples > 0 { file = "${q.dir}/sound.pcm" }
+        if a.trouble != q.trouble && q.trouble is .Some(_) { a.trouble = q.trouble.clone() }
+        if a.frames.len() == 0 && q.spots.len() > 0 {
+            a.frames = q.frames.clone()
+            a.tall = q.tall
+            if s.keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release() }
+        }
+        if q.spots.len() > 0 {
+            a.built = q.built.to_f64() / q.spots.len().to_f64()
+            q.want = a.player.want()
+            q.back = a.player.back
+            q.shown = a.player.shown
+            q.ahead = if a.player.motion is .Play { .. } { std.num.min(q.held.len() - 4, 12) } else { 3 }
+            if core.to_show(q.held, a.player.aim, a.player.shown, a.player.pace) is .Some(i) {
+                let f = q.pictures[i].frame
+                q.held[i] = .Busy { frame: f }
+                up = .Some((.Some(i), std.mem.replace(mut q.pictures[i], video.Picture {})))
+            }
+        }
+        if !a.player.settled() { s.still = now }
+        if a.frames.len() > 0 { q.rest = if a.player.settled() && q.tall < q.info.height && now - s.still > 120_000_000 { .Some(a.player.aim) } else { .None } }
+        if up is .None && !a.sharp && (a.frames.len() == 0 || a.player.settled()) {
+            let right = if q.sharp is .Some(p) { p.frame == a.player.aim } else { false }
+            if right { if move std.mem.take(mut q.sharp) is .Some(p) { up = .Some((.None, move p)) } }
+        }
+    }
+    if a.player.take_order() is .Some(o) {
+        let off = zero.to_f64()
+        let to: Option<core.Order> = match o {
+            .Quiet => .Some(o)
+            .Play { from, rate } => .Some(.Play { from: from - off, rate })
+            .Slice { from, long } => if a.settings.slices { .Some(.Slice { from: from - off, long }) } else { .Some(.Quiet) }
+        }
+        desk.with { mut d => d.order = to; d.heard = if o is .Play { .. } { core.Heard.Soon } else { core.Heard.Nothing } }
+    }
+    desk.with { mut d => d.samples = samples; if d.file != file { d.file = file.clone() }; d.zero = zero.to_f64() }
+
+    let took: u64 = 0
+    if move up is .Some(u) {
+        let (place, p) = move u
+        let began = std.sys.Clock.now()
+        let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(FRAME, p.px, p.w, p.h, ui.PixelOrder.Rgba8) }
+        took = std.sys.Clock.now() - began
+        a.player.shown = .Some(p.frame)
+        a.sharp = place is .None
+        if a.w == 0 { a.w = p.w; a.h = p.h }
+        if place is .Some(i) { reel.with { mut q => q.held[i] = .Ready { frame: p.frame }; q.pictures[i] = move p; q.shown = a.player.shown } }
+    }
+    if a.frames.len() > 0 && !a.sharp { for _ in 0..4u64 { let _ = wake.try_send(1u8) } }
+
+    // The sound's picture changes when the timeline moves, or up to ten times a second while more is ready.
+    let wide = (a.vw * scale).to_u64()
+    let of = Drawn { lens: a.lens, wide, samples, built: (a.built * 100_000.0).to_u64() }
+    if of != s.wave_of && (of.lens != s.wave_of.lens || of.wide != s.wave_of.wide || now - s.wave_at > 100_000_000) && wide > 0 {
+        s.wave_of = of
+        s.wave_at = now
+        let high = (WAVE * scale).to_u64()
+        reel.with { mut q => paint_wave(a, q, wide, high, mut s.wave) }
+        let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(SOUND, s.wave, wide, high, ui.PixelOrder.Bgra8) }
+    }
+
+    if check.on && dt > 0 && check.at > 0 && check.at != now {
+        check.tally.turns += 1
+        check.tally.sum += dt
+        check.tally.worst = std.num.max(check.tally.worst, dt)
+        if dt > 25_000_000 { check.tally.slow += 1 }
+        if took > 0 { check.tally.ups += 1; check.tally.up_sum += took; check.tally.up_worst = std.num.max(check.tally.up_worst, took) }
+        if a.player.shown != .Some(a.player.aim) { check.tally.late += 1 }
+        if a.player.shown is .Some(x) { let g = core.gap(x, a.player.aim); check.tally.gap_sum += g; check.tally.gap_worst = std.num.max(check.tally.gap_worst, g) }
+        if a.player.motion is .Play { .. } {
+            if was is .Some(x) && a.player.shown is .Some(y) && y > x + 1 { check.tally.skipped += y - x - 1 }
+            if heard is .At { us } { check.tally.heard += 1; let d = std.f64.abs(us - a.player.at); if check.tally.turns > 60 && d > check.tally.off_worst { check.tally.off_worst = d } }
+        }
+    }
+    !a.player.settled() || check.on || a.grab is .Some(_) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
+}

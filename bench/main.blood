@@ -96,7 +96,7 @@ pub fn main() -> u8 {
         let reel = std.sync.Mutex.new(video.Reel { path: args[0].clone(), dir: "" })
         let wake = std.sync.Channel.new<u8>(64)
         scope {
-            let a = fork { video.build(reel, tools, args[1], size) { p => .None } }
+            let a = fork { video.build(reel, tools, args[1], size) { _ => .None } }
             let b = fork { video.sharpen(reel, tools) }
             let c = fork { video.listen(reel, tools) }
             let d = fork { video.decode(reel, wake) }

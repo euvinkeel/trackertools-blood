@@ -34,18 +34,31 @@ ECS pays off with many thousands of objects changing every frame. You have tens.
 
 ---
 
-## 2. Does Blood hold up? Yes, so far
+## 2. Does Blood hold up? Yes
 
-Small test programs, Blood 0.0.26, on your i9-13900K and RTX 4090, with the PC about 80% busy. **[measured]**
+Step 1 is built. All figures are **[measured]** on 2026-12-31 with Blood 0.0.28 on your i9-13900K, RTX 4090 and 174 Hz screen, using 30 to 40 second test clips with the frame number painted into every picture.
 
-| Step | 720p | 1080p | 4K |
+**In a visible window, 1280 × 800**
+
+| | 1080p60 | 4K60, Auto (1440p proxy) | 4K60, Original |
 |---|---|---|---|
-| Decode one JPEG frame in pure Blood | 2.9–3.6 ms | 5.7–7.3 ms | not tested |
-| Send one frame to the graphics card through Blood's UI | 2.1–6.0 ms | 3.3–4.0 ms | 8.3–10.6 ms |
+| Playing 8 s: frames skipped | 0 | 0 (4 in a run started just after the proxy was built) | 0 |
+| Refreshes later than 25 ms | 0 | 1 of 1,389 | 1 of 1,349 |
+| Sweeping the whole clip in 3 s: how far the picture trails | 2.4 frames, about 3 ms | 3.3 frames, about 6 ms | 11.5 frames, about 19 ms |
 
-- A 60 fps frame has 16.7 ms. At 720p, decoding and sending take 5–10 ms of it on average.
-- Blood reads FFmpeg's output on Windows: 4,880 frames at 720p in 3.2–4.1 s, first frame after about 0.15 s. The source was a small 480p clip, so expect less from 1080p or 4K.
-- **Not tested yet:** a visible window playing at a steady 60 fps, and the UI with a long timeline. Milestone 1 proves both.
+**Without a window**
+
+| | 1080p60 | 4K60, Auto |
+|---|---|---|
+| Open to first picture | 0.14 s | **0.69 s, misses 0.5 s** |
+| Jump to a part not built yet | 0.2 s | 0.6 s |
+| Building the proxy | 1,310 frames a second | 296 frames a second |
+| Sharp picture after stopping, average / worst | 0.15 / 0.20 s | 0.68 / **1.0 s, misses 0.7 s** |
+| Wrong pictures in 300 jumps | 0 | 0 |
+
+- FFmpeg alone needs about 0.43 s for a first 4K frame, so the first-picture target is tight. The sharp picture takes long because FFmpeg starts again each time.
+- "Every frame" can't keep up with a fast sweep, by design: the picture trailed by about 450 frames at 4K Original.
+- **Not tested yet:** five minutes of playback, real camera footage in the window, and the sound by ear.
 
 ---
 

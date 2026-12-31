@@ -1,0 +1,97 @@
+/// The sound thread.
+namespace app
+
+/// What the window asks of the sound thread, and what it answers.
+pub struct Desk {
+    pub order: Option<core.Order> = .None
+    pub heard: core.Heard = .Nothing
+    /// When `heard` was true, and how fast it moves.
+    pub since: u64 = 0
+    pub rate: f64 = 0.0
+    /// Where the samples are, once there are any, and how many.
+    pub file: str = ""
+    pub samples: u64 = 0
+    /// The time of the first sample in the video.
+    pub zero: f64 = 0.0
+    pub stop: bool = false
+}
+
+/// What is being heard now, in the video's own time, `now` nanoseconds on the clock.
+pub fn Desk.now(d: Desk, now: u64) -> core.Heard {
+    match d.heard {
+        .At { us } => .At { us: us + d.zero + (now - std.num.min(d.since, now)).to_f64() / 1000.0 * d.rate }
+        _ => d.heard
+    }
+}
+
+priv const PER_US: f64 = 0.048
+
+/// Plays what `desk` orders until `stop`. Positions are microseconds from the first sample.
+pub fn speak(desk: std.sync.Mutex<Desk>) needs { win.Os, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let opened = win.Speaker.open()
+    if move opened is .Some(s) {
+        defer s.close()
+        let now: core.Voice = core.Voice { at: 0.0, rate: 1.0, left: 0 }
+        let old = now
+        // Playing since: the sample count when it starts being heard, and where in the track.
+        let mark: Option<(u64, f64, f64)> = .None
+        let idle: u64 = 0
+        let mix: Vec<f32> = Vec.filled<f32>(win.BLOCK * 2, 0.0)
+        while true {
+            let (order, stop, file, samples) = desk.with { mut d => let o = d.order; d.order = .None; (o, d.stop, d.file.clone(), d.samples) }
+            if stop { break }
+            if order is .Some(o) {
+                old = now
+                old.stop()
+                idle = 0
+                match o {
+                    .Quiet => { now.left = 0; mark = .None }
+                    .Slice { from, long } => { now = core.Voice { at: from * PER_US, rate: 1.0, left: (long * PER_US).to_u64() }; mark = .None }
+                    .Play { from, rate } => { now = core.Voice { at: from * PER_US, rate, left: core.FOREVER }; mark = .Some((s.given(), from, rate)) }
+                }
+            }
+            if now.left == 0 && old.left == 0 { idle += 1 }
+            // Silence is kept up for a second, so the next slice starts at once.
+            if idle < 400 {
+                for _ in 0..8u64 {
+                    if !s.wants() { break }
+                    for i in 0..mix.len() { mix[i] = 0.0 }
+                    add(mut old, file, samples, mut mix)
+                    add(mut now, file, samples, mut mix)
+                    let out = std.bytes.Bytes.with_capacity(win.BLOCK * 4)
+                    for v in mix { out.push_u16_le(std.num.clamp(v, -32768.0, 32767.0).to_i32().to_u16()) }
+                    if !s.give(out.view_of()) { break }
+                }
+            }
+            let heard = s.heard()
+            let at = std.sys.Clock.now()
+            desk.with { mut d =>
+                if d.order is .None {
+                    d.heard = match mark {
+                        .Some(m) => if heard <= m.0 { core.Heard.Soon } else { core.Heard.At { us: m.1 + (heard - m.0).to_f64() / PER_US * m.2 } },
+                        .None => core.Heard.Nothing
+                    }
+                    d.rate = match mark { .Some(m) => m.2, .None => 0.0 }
+                    d.since = at
+                }
+            }
+            video.nap(2)
+        }
+    }
+}
+
+/// Mixes the next block of a voice from the file. Outside the track it is silent but keeps moving.
+priv fn add(mut v: core.Voice, file: str, samples: u64, mut mix: Vec<f32>) needs { std.sys.Fs } {
+    if v.left == 0 { return }
+    let (from, n) = v.span(win.BLOCK)
+    let a = std.num.clamp(from, 0, samples.to_i64())
+    let b = std.num.clamp(from + n.to_i64(), 0, samples.to_i64())
+    let pcm: Vec<i16> = []
+    if b > a {
+        let fd: std.os.Fd = std.sys.Fs.open(file, .Read) catch { std.sys.IoError { .. } => return }
+        defer std.sys.Fs.close_quiet(move fd)
+        pcm = video.samples(std.sys.Fs.read_exact_at(fd, a.to_u64() * 4, (b - a).to_u64() * 4) ?? [])
+    }
+    let len = mix.len()
+    v.mix(pcm, a, mut mix.items.slice_mut(0, len))
+}

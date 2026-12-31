@@ -16,17 +16,19 @@ priv fn save(reel: std.sync.Mutex<Reel>) needs { std.sys.Fs } {
 }
 
 /// Opens the video, then builds the proxy: nearest the playhead first, jumping when it jumps.
-pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Size, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Size, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    if stopped(reel) { return }
     let path = reel.with { mut r => r.path.clone() }
     let .Some(info) = probe(tools, path) else { reel.with { mut r => r.fail("FFmpeg can't read this video.") }; return }
     reel.with { mut r => r.info = info; r.rest = .Some(0) }
     let mark = try { let s = std.sys.Fs.stat(path)?; "$path|${s.len}|${s.modified.ns}|$size" } catch { std.sys.IoError { .. } => path.clone() }
     let dir = "$root/${core.fingerprint(mark)}"
     try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => { reel.with { mut r => r.fail("Can't write to $root.") }; return } }
+    tidy(root, dir, 20_000_000_000)
     let file = "$dir/frames.bin"
     let old = std.sys.Fs.read("$dir/index.bin") ?? []
     let big: u64 = try { std.sys.Fs.stat(file)?.len } catch { std.sys.IoError { .. } => 0 }
-    let again = reel.with { mut r => r.dir = dir.clone(); let ok = r.from_bytes(old, big); if ok { r.make_room() }; ok }
+    let again = reel.with { mut r => r.dir = dir.clone(); let ok = r.from_bytes(old, big); if ok { r.make_room(); r.saved = false }; ok }
     if !again {
         let .Some(frames) = times(tools, path) else { reel.with { mut r => r.fail("FFmpeg found no frames in this video.") }; return }
         // Auto needs to know how fast this computer decodes, which the first sharp picture tells.
@@ -52,6 +54,31 @@ pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Siz
         save(reel)
     }
     save(reel)
+}
+
+/// Deletes the proxies opened longest ago until the rest fit in `most` bytes. It only touches folders this app named, and never `keep`.
+pub fn tidy(root: str, keep: str, most: u64) needs { std.sys.Fs } {
+    let old: Vec<(i64, u64, str)> = []
+    let total: u64 = 0
+    for e in std.sys.Fs.list(root) ?? [] {
+        let dir = "$root/${e.name}"
+        if e.name.len() != 16 || !(e.kind is .Dir) || !there("$dir/frames.bin") { continue }
+        let size: u64 = 0
+        let when: i64 = 0
+        for name in ["frames.bin", "index.bin", "sound.pcm"] {
+            let s = try { std.sys.Fs.stat("$dir/$name")? } catch { std.sys.IoError { .. } => continue }
+            size += s.len
+            when = std.num.max(when, s.modified.ns)
+        }
+        total += size
+        if dir != keep { old.push((when, size, dir)) }
+    }
+    old.sort_by { a, b => a.0.cmp(b.0) }
+    for o in old {
+        if total <= most { return }
+        let gone = try { std.sys.Fs.remove_tree(o.2)?; true } catch { std.sys.IoError { .. } => false }
+        if gone { total -= o.1 }
+    }
 }
 
 /// The first frame not built, from the playhead on, then from the start.
@@ -108,7 +135,7 @@ priv fn run(reel: std.sync.Mutex<Reel>, tools: Tools, path: str, from: u64, out:
 }
 
 /// Decodes the pictures around the playhead. `wake` gets a token whenever there may be work.
-pub fn decode(reel: std.sync.Mutex<Reel>, wake: std.sync.Channel<u8>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+pub fn decode(reel: std.sync.Mutex<Reel>, wake: std.sync.Channel<u8>) needs { std.sys.Fs, std.sys.Clock } {
     let px: Vec<u8> = []
     while true {
         let task: Option<(core.Job, core.Spot, str)> = reel.with { mut r =>
