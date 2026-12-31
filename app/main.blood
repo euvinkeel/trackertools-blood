@@ -73,7 +73,11 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             if a.reopen { next = .Some(path.clone()); break }
             if a.ask_open {
                 a.ask_open = false
-                if win.pick_video(r.window_handle(ui.app.MAIN)) is .Some(p) { next = .Some(p.replace("\\", "/")); break }
+                match win.pick_video() {
+                    .Chosen { path: p } => { next = .Some(p.replace("\\", "/")); break }
+                    .Cancelled => {}
+                    .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+                }
             }
         }
         reel.with { mut q => q.stop = true }

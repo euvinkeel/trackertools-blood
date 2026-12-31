@@ -1,7 +1,7 @@
 /// What the window shows, and what the mouse and keys ask for.
 namespace app
 
-pub enum Msg {
+@derive(Copy) pub enum Msg {
     Open, Size, Pace, Slices
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     Hold { x: f64 }, Drag { x: f64 }, Drop
@@ -99,10 +99,14 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     v.key(.Right, ui.Mods { shift: true }, .Step { by: 10 })
     v.key(.Home, ui.Mods {}, .Edge { end: false })
     v.key(.End, ui.Mods {}, .Edge { end: true })
-    v.key(.Char { ch: 106 }, ui.Mods {}, .Shuttle { back: true })
-    v.key(.Char { ch: 107 }, ui.Mods {}, .Toggle)
-    v.key(.Char { ch: 108 }, ui.Mods {}, .Shuttle { back: false })
-    v.key(.Char { ch: 111 }, ui.Mods { ctrl: true }, .Open)
+    // Small letters, and capitals for when Caps Lock is on.
+    for caps in [0u32, 32u32] {
+        v.key(.Char { ch: 106u32 - caps }, ui.Mods {}, .Shuttle { back: true })
+        v.key(.Char { ch: 107u32 - caps }, ui.Mods {}, .Toggle)
+        v.key(.Char { ch: 108u32 - caps }, ui.Mods {}, .Shuttle { back: false })
+    }
+    // On Windows, `cmd` is the Ctrl key. `ctrl` never comes.
+    v.key(.Char { ch: 111 }, ui.Mods { cmd: true }, .Open)
 }
 
 priv fn picture(a: App, mut v: ui.View<Msg>, vw: f32, vh: f32) {

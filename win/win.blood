@@ -12,6 +12,8 @@ pub shareable extern service Os {
     fn timer_fine(ms: u32) -> u32 = "timeBeginPeriod"
     fn timer_normal(ms: u32) -> u32 = "timeEndPeriod"
     fn open_file(mut o: OpenFile) -> i32 = "GetOpenFileNameW"
+    fn dialog_error() -> u32 = "CommDlgExtendedError"
+    fn active_window() -> u64 = "GetActiveWindow"
     fn disk_free(path: u64, mut free: u64, total: u64, all_free: u64) -> i32 = "GetDiskFreeSpaceExW"
     fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
     fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
@@ -49,10 +51,12 @@ priv fn wide(s: str) -> std.bytes.Bytes {
     out
 }
 
-/// Asks for a video with the Windows file picker. None when cancelled.
-pub fn pick_video(owner: u64) -> Option<str> needs { Os } {
+@derive(Eq, Show) pub enum Pick { Chosen { path: str }, Cancelled, Failed { code: u32 } }
+
+/// Asks for a video with the Windows file picker, in front of the window in use.
+pub fn pick_video() -> Pick needs { Os } {
     let at = block(65536)
-    if at == 0 { return .None }
+    if at == 0 { return .Failed { code: 0 } }
     defer unblock(at)
     let name = at
     let filter = at + 32768
@@ -63,8 +67,8 @@ pub fn pick_video(owner: u64) -> Option<str> needs { Os } {
     kinds.push_u16_le(0u16)
     let _ = Os.put(filter, kinds.view_of())
     // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
-    let ask = OpenFile { owner, filter, file: name, file_max: 16000, flags: 0x180C }
-    if Os.open_file(mut ask) == 0 { return .None }
+    let ask = OpenFile { owner: Os.active_window(), filter, file: name, file_max: 16000, flags: 0x180C }
+    if Os.open_file(mut ask) == 0 { let code = Os.dialog_error(); return if code == 0 { .Cancelled } else { .Failed { code } } }
     let out = std.bytes.Bytes.new()
     let high: u32 = 0
     for i in 0..16000u64 {
@@ -76,7 +80,7 @@ pub fn pick_video(owner: u64) -> Option<str> needs { Os } {
         let full = if c >= 0xDC00 && c < 0xE000 { 0x10000u32 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { c }
         let _ = out.push_scalar(full)
     }
-    try { .Some(out.to_str()?) } catch { std.Malformed { .. } => .None }
+    try { .Chosen { path: out.to_str()? } } catch { std.Malformed { .. } => .Failed { code: 0 } }
 }
 
 /// Free space on the drive holding `path`, in bytes. None if Windows won't say.
