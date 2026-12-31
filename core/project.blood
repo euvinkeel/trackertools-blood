@@ -1,0 +1,90 @@
+/// The project: one plain value that holds everything the owner makes.
+namespace core
+
+/// A brush stroke: where the brush went, in pixels of the original picture, and its radius there.
+@derive(Eq, Show, std.Json) pub struct Brush { pub frame: u64, pub size: f64, pub xy: Vec<f64> }
+
+/// A look of a pattern: what it looks like on `frame`, inside this box.
+@derive(Copy, Eq, Show, std.Json) pub struct Example { pub frame: u64, pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// How a sketch turns the hand into a path. Every value can change after the sketch is made.
+@derive(Copy, Eq, Show, std.Json) pub struct Feel {
+    /// Seconds the hand trails what it follows.
+    pub lag: f64 = 0.25
+    /// How much slow hand movement is steadied: lower is steadier.
+    pub steady: f64 = 1.0
+    /// How quickly steadying gives way to fast movement.
+    pub eager: f64 = 0.005
+    /// How much the box grows with the hand's jiggle.
+    pub gain: f64 = 1.0
+    /// Pixels added on every side, and the smallest half width of the box.
+    pub pad: f64 = 12.0
+    pub least: f64 = 16.0
+}
+
+@derive(Eq, Show, std.Json) pub enum Kind {
+    /// Placed by hand.
+    Point
+    /// An image, `w` x `h`.
+    Media { file: str, w: f64, h: f64 }
+    /// Followed with the mouse. The strokes are kept beside the project, by number, each laid over the ones before it.
+    Sketch { strokes: Vec<u64>, feel: Feel }
+    /// Painted over, followed by CoTracker.
+    Paint { strokes: Vec<Brush> }
+    /// Found by its looks.
+    Pattern { looks: Vec<Example> }
+}
+
+@derive(Eq, Show, std.Json) pub struct Object {
+    pub id: u64
+    pub name: str
+    /// Where it gets its place from: it moves, turns and grows with this object.
+    pub follows: Option<u64> = .None
+    /// The object that says roughly where to look.
+    pub guide: Option<u64> = .None
+    /// The frames it is there: `first` up to and including `last`.
+    pub first: u64 = 0
+    pub last: u64 = 0
+    pub pins: Vec<Pin> = []
+    pub kind: Kind
+}
+
+@derive(Eq, Show, std.Json) pub struct Project {
+    /// Grows when the file's meaning changes.
+    pub format: u64 = 1
+    pub video: str = ""
+    pub next: u64 = 1
+    pub objects: Vec<Object> = []
+    pub in_: Option<u64> = .None
+    pub out: Option<u64> = .None
+}
+
+pub fn Object.there(o: Object, f: u64) -> bool { f >= o.first && f <= o.last }
+
+/// Measured from the video, so its path can't slide along the timeline.
+pub fn Object.tracked(o: Object) -> bool { match o.kind { .Point => false, .Media { .. } => false, _ => true } }
+
+pub fn Project.index(p: Project, id: u64) -> Option<u64> {
+    for i in 0..p.objects.len() { if p.objects[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Would `id` following `on` make a circle?
+pub fn Project.circles(p: Project, id: u64, on: u64) -> bool {
+    let at = on
+    for _ in 0..p.objects.len() + 1 {
+        if at == id { return true }
+        let .Some(i) = p.index(at) else { return false }
+        let .Some(up) = p.objects[i].follows else { return false }
+        at = up
+    }
+    true
+}
+
+pub fn Project.text(p: Project) -> str { let t = std.json.encode(p); try { std.json.format_pretty(t)? } catch { std.json.Bad { .. } => t } }
+
+/// None if the text isn't a project this version can read.
+pub fn Project.read(text: str) -> Option<Project> {
+    let p: Project = std.json.decode<Project>(text) catch { std.json.Bad { .. } => return .None }
+    if p.format != 1 { .None } else { .Some(p) }
+}

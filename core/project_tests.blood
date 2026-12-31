@@ -1,0 +1,129 @@
+namespace core
+
+priv fn point(name: str, frame: u64, x: f64, y: f64) -> Object { Object { id: 0, name: name.clone(), first: 0, last: 99, pins: [Pin { frame, at: Pose { x, y } }], kind: .Point } }
+
+priv fn x_at(pins: [Pin], f: f64) -> f64 { match between(pins, f) { .Some(p) => p.x, .None => -1.0 } }
+priv fn order(p: Project) -> str { let s = ""; for o in p.objects { s.push(o.name) }; s }
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.000001 }
+
+test "a pose measured from another comes back" {
+    let on = Pose { x: 100.0, y: 50.0, scale: 2.0, turn: 0.7 }
+    let at = Pose { x: 130.0, y: 20.0, scale: 0.5, turn: -0.2 }
+    let back = on.carry(on.within(at))
+    assert near(back.x, at.x) && near(back.y, at.y) && near(back.scale, at.scale) && near(back.turn, at.turn)
+}
+
+test "a path goes through its pins, holds its ends and never swings past them" {
+    let pins: Vec<Pin> = [Pin { frame: 10, at: Pose { x: 0.0 } }, Pin { frame: 20, at: Pose { x: 100.0 } }, Pin { frame: 30, at: Pose { x: 100.0 } }]
+    assert x_at(pins, 0.0) == 0.0 && x_at(pins, 10.0) == 0.0 && near(x_at(pins, 20.0), 100.0) && x_at(pins, 99.0) == 100.0
+    for f in 10..31u64 { let v = x_at(pins, f.to_f64()); assert v >= 0.0 && v <= 100.000001 }
+}
+
+test "what follows something moves, turns and grows with it, and doesn't jump when it starts" {
+    let h = History {}
+    assert h.do(.Add { object: point("car", 0, 100.0, 100.0) }, 100)
+    assert h.do(.Add { object: point("logo", 5, 160.0, 100.0) }, 100)
+    let none = Paths {}
+    let assert .Some(c) = h.now.follow(none, 2, .Some(1), 5)
+    assert h.do(c, 100)
+    let assert .Some(s) = h.now.place(none, 2, 5)
+    assert near(s.at.x, 160.0) && near(s.at.y, 100.0)
+    assert h.do(.SetPin { id: 1, pin: Pin { frame: 50, at: Pose { x: 200.0, y: 300.0, scale: 2.0, turn: 1.5707963267948966 } } }, 100)
+    let assert .Some(t) = h.now.place(none, 2, 50)
+    assert near(t.at.x, 200.0) && near(t.at.y, 420.0) && near(t.at.scale, 2.0)
+    // Let go again: it stays where it is.
+    let assert .Some(before) = h.now.place(none, 2, 5)
+    let assert .Some(d) = h.now.follow(none, 2, .None, 5)
+    assert h.do(d, 100)
+    let assert .Some(u) = h.now.place(none, 2, 5)
+    assert near(u.at.x, before.at.x) && near(u.at.turn, before.at.turn)
+}
+
+test "nothing can follow itself, even the long way round" {
+    let h = History {}
+    for n in ["a", "b", "c"] { assert h.do(.Add { object: point(n, 0, 1.0, 1.0) }, 100) }
+    let one: Vec<Pin> = [Pin { frame: 0, at: Pose {} }]
+    assert h.do(.Follow { id: 2, on: .Some(1), pins: one.clone() }, 100)
+    assert h.do(.Follow { id: 3, on: .Some(2), pins: one.clone() }, 100)
+    assert !h.do(.Follow { id: 1, on: .Some(3), pins: one.clone() }, 100)
+    assert !h.do(.Follow { id: 1, on: .Some(1), pins: one.clone() }, 100)
+    // Removing the middle lets its follower go.
+    assert h.do(.Remove { id: 2 }, 100)
+    assert h.now.objects[1].follows == .None
+}
+
+test "undo and redo go back and forth, and a drag is one step" {
+    let h = History {}
+    let empty = h.now.clone()
+    assert h.do(.Add { object: point("a", 10, 0.0, 0.0) }, 100)
+    let made = h.now.clone()
+    h.hold()
+    for k in 1..20i64 { h.redo_held(.Trim { id: 1, first: k.to_u64(), last: 50 }, 100) }
+    assert h.let_go()
+    assert h.now.objects[0].first == 19
+    assert h.undo() && h.now == made
+    assert h.undo() && h.now == empty && !h.undo()
+    assert h.redo() && h.redo() && h.now.objects[0].first == 19 && !h.redo()
+    // A drag that ends where it began is no step.
+    h.hold()
+    h.redo_held(.Trim { id: 1, first: 5, last: 50 }, 100)
+    h.redo_held(.Trim { id: 1, first: 19, last: 50 }, 100)
+    assert !h.let_go()
+    assert h.undo() && h.now == made
+}
+
+test "a bar slides with its pins and stops at the ends of the video" {
+    let h = History {}
+    assert h.do(.Add { object: point("a", 10, 0.0, 0.0) }, 100)
+    assert h.do(.Trim { id: 1, first: 5, last: 20 }, 100)
+    assert h.do(.Slide { id: 1, by: 200 }, 100)
+    assert h.now.objects[0].first == 84 && h.now.objects[0].last == 99 && h.now.objects[0].pins[0].frame == 89
+    assert h.do(.Slide { id: 1, by: -500 }, 100)
+    assert h.now.objects[0].first == 0 && h.now.objects[0].pins[0].frame == 5
+}
+
+test "rows change places" {
+    let h = History {}
+    for n in ["a", "b", "c"] { assert h.do(.Add { object: point(n, 0, 1.0, 1.0) }, 100) }
+    assert h.do(.Row { id: 1, to: 2 }, 100) && order(h.now) == "bca"
+    assert h.do(.Row { id: 1, to: 0 }, 100) && order(h.now) == "abc"
+    assert h.do(.Row { id: 3, to: 1 }, 100) && order(h.now) == "acb"
+}
+
+test "a tracked path bends through its pins" {
+    let h = History {}
+    assert h.do(.Add { object: Object { id: 0, name: "p", first: 0, last: 9, kind: .Pattern { looks: [] } } }, 10)
+    let paths = Paths {}
+    let seen: Vec<Option<Seen>> = []
+    for f in 0..10u64 { seen.push(.Some(Seen { at: Pose { x: f.to_f64() * 10.0 }, l: 5.0, r: 5.0 })) }
+    paths.put(Path { id: 1, seen: move seen })
+    assert h.do(.SetPin { id: 1, pin: Pin { frame: 4, at: Pose { x: 47.0, y: 3.0 } } }, 10)
+    let assert .Some(s) = h.now.place(paths, 1, 4)
+    assert near(s.at.x, 47.0) && near(s.at.y, 3.0)
+    let assert .Some(t) = h.now.place(paths, 1, 9)
+    assert near(t.at.x, 97.0)
+    assert !h.do(.Slide { id: 1, by: 3 }, 10)
+}
+
+test "the smallest thing under the mouse is the one" {
+    let h = History {}
+    assert h.do(.Add { object: Object { id: 0, name: "big", last: 9, pins: [Pin { frame: 0, at: Pose { x: 50.0, y: 50.0 } }], kind: .Media { file: "", w: 80.0, h: 80.0 } } }, 10)
+    assert h.do(.Add { object: point("dot", 0, 60.0, 60.0) }, 10)
+    let none = Paths {}
+    assert h.now.under(none, 0, 62.0, 60.0, 5.0) == .Some(2)
+    assert h.now.under(none, 0, 20.0, 20.0, 5.0) == .Some(1)
+    assert h.now.under(none, 0, 5.0, 5.0, 2.0) == .None
+}
+
+test "a project comes back from its file, whatever it holds" {
+    let h = History {}
+    assert h.do(.Add { object: point("a \"quoted\" é", 3, 1.25, -7.5) }, 100)
+    assert h.do(.Add { object: Object { id: 0, name: "pic", last: 40, follows: .None, pins: [Pin { frame: 0, at: Pose {} }], kind: .Media { file: "C:/x/é.png", w: 10.0, h: 20.0 } } }, 100)
+    assert h.do(.Add { object: Object { id: 0, name: "s", last: 40, kind: .Sketch { strokes: [1, 2], feel: Feel {} } } }, 100)
+    assert h.do(.Add { object: Object { id: 0, name: "p", last: 40, guide: .Some(3), kind: .Paint { strokes: [Brush { frame: 2, size: 12.0, xy: [1.0, 2.0, 3.5, 4.0] }] } } }, 100)
+    assert h.do(.Add { object: Object { id: 0, name: "l", last: 40, kind: .Pattern { looks: [Example { frame: 1, x: 2.0, y: 3.0, w: 4.0, h: 5.0 }] } } }, 100)
+    assert h.do(.In { at: .Some(4) }, 100)
+    assert Project.read(h.now.text()) == .Some(h.now)
+    assert Project.read("nonsense") == .None
+    assert Project.read("{}") == .None || Project.read("{}") == .Some(Project {})
+}

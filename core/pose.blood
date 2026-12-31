@@ -1,0 +1,74 @@
+/// Where something is, how big, and how it is turned.
+namespace core
+
+/// `x`, `y` are pixels of the original picture, from its top left corner. `turn` is in radians, clockwise on screen.
+@derive(Copy, Eq, Show, std.Json) pub struct Pose { pub x: f64 = 0.0, pub y: f64 = 0.0, pub scale: f64 = 1.0, pub turn: f64 = 0.0 }
+
+/// `own`, measured from `on`, as a place in the picture.
+pub fn Pose.carry(on: Pose, own: Pose) -> Pose {
+    let c = std.f64.cos(on.turn) * on.scale
+    let s = std.f64.sin(on.turn) * on.scale
+    Pose { x: on.x + own.x * c - own.y * s, y: on.y + own.x * s + own.y * c, scale: on.scale * own.scale, turn: on.turn + own.turn }
+}
+
+/// The other way: `at`, a place in the picture, as measured from `on`.
+pub fn Pose.within(on: Pose, at: Pose) -> Pose {
+    let k = 1.0 / std.num.max(on.scale, 0.000001)
+    let c = std.f64.cos(on.turn) * k
+    let s = std.f64.sin(on.turn) * k
+    let dx = at.x - on.x
+    let dy = at.y - on.y
+    Pose { x: dx * c + dy * s, y: dy * c - dx * s, scale: at.scale * k, turn: at.turn - on.turn }
+}
+
+/// A place set by hand on one frame.
+@derive(Copy, Eq, Show, std.Json) pub struct Pin { pub frame: u64, pub at: Pose }
+
+/// A smooth path through `v[i]` at `t[i]`, held at both ends. It never swings past the values it joins.
+priv fn joined(t: [f64], v: [f64], x: f64) -> f64 {
+    let n = t.len
+    if n == 0 { return 0.0 }
+    if x <= t[0] { return v[0] }
+    if x >= t[n - 1] { return v[n - 1] }
+    let i: u64 = 0
+    while i + 2 < n && t[i + 1] <= x { i += 1 }
+    let h = t[i + 1] - t[i]
+    let u = (x - t[i]) / h
+    let m0 = slope(t, v, i) * h
+    let m1 = slope(t, v, i + 1) * h
+    let u2 = u * u
+    let u3 = u2 * u
+    (2.0 * u3 - 3.0 * u2 + 1.0) * v[i] + (u3 - 2.0 * u2 + u) * m0 + (3.0 * u2 - 2.0 * u3) * v[i + 1] + (u3 - u2) * m1
+}
+
+/// The slope at point `i`: level where the values turn round, and at the ends.
+priv fn slope(t: [f64], v: [f64], i: u64) -> f64 {
+    if i == 0 || i + 1 >= t.len { return 0.0 }
+    let h0 = t[i] - t[i - 1]
+    let h1 = t[i + 1] - t[i]
+    let d0 = (v[i] - v[i - 1]) / h0
+    let d1 = (v[i + 1] - v[i]) / h1
+    if d0 * d1 <= 0.0 { return 0.0 }
+    let a = 2.0 * h1 + h0
+    let b = h1 + 2.0 * h0
+    (a + b) / (a / d0 + b / d1)
+}
+
+/// The pins joined into a path, at `frame`. None without pins.
+pub fn between(pins: [Pin], frame: f64) -> Option<Pose> {
+    if pins.len == 0 { return .None }
+    let t: Vec<f64> = []
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    let s: Vec<f64> = []
+    let a: Vec<f64> = []
+    for p in pins { t.push(p.frame.to_f64()); x.push(p.at.x); y.push(p.at.y); s.push(p.at.scale); a.push(p.at.turn) }
+    .Some(Pose { x: joined(t, x, frame), y: joined(t, y, frame), scale: joined(t, s, frame), turn: joined(t, a, frame) })
+}
+
+/// Sets the pin on its frame, keeping pins in order.
+pub fn pin_in(mut pins: Vec<Pin>, p: Pin) {
+    for i in 0..pins.len() { if pins[i].frame == p.frame { pins[i] = p; return } }
+    pins.push(p)
+    pins.sort_by { a, b => a.frame.cmp(b.frame) }
+}

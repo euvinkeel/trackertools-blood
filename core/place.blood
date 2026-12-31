@@ -1,0 +1,92 @@
+/// Where every object is, on any frame. The picture, the timeline and the export all ask here.
+namespace core
+
+/// What a tracker found on one frame: the point, the box round it as distances from the point, and how big and turned it is against where it began.
+@derive(Copy, Eq, Show) pub struct Seen { pub at: Pose, pub l: f64 = 0.0, pub t: f64 = 0.0, pub r: f64 = 0.0, pub b: f64 = 0.0, pub sure: bool = true }
+
+/// A tracker's path, from frame `first` on.
+@derive(Eq) pub struct Path { pub id: u64, pub first: u64 = 0, pub seen: Vec<Option<Seen>> = [] }
+
+pub fn Path.at(p: Path, f: u64) -> Option<Seen> { if f < p.first || f - p.first >= p.seen.len() { .None } else { p.seen[f - p.first] } }
+
+/// The paths of every tracked object. Nothing here is the owner's: it can all be worked out again.
+pub struct Paths { pub all: Vec<Path> = [] }
+
+pub fn Paths.index(p: Paths, id: u64) -> Option<u64> {
+    for i in 0..p.all.len() { if p.all[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Paths.put(mut p: Paths, move path: Path) {
+    if p.index(path.id) is .Some(i) { p.all[i] = move path } else { p.all.push(move path) }
+}
+
+pub fn Paths.at(p: Paths, id: u64, f: u64) -> Option<Seen> { if p.index(id) is .Some(i) { p.all[i].at(f) } else { .None } }
+
+/// Where object `id` is on frame `f`, with its box. None where it isn't there or hasn't been found.
+pub fn Project.place(p: Project, paths: Paths, id: u64, f: u64) -> Option<Seen> { if p.index(id) is .Some(i) { if p.objects[i].there(f) { find(p, paths, i, f, 0) } else { .None } } else { .None } }
+
+/// The same without asking whether the object's bar covers the frame.
+pub fn Project.path(p: Project, paths: Paths, id: u64, f: u64) -> Option<Seen> { if p.index(id) is .Some(i) { find(p, paths, i, f, 0) } else { .None } }
+
+priv fn find(p: Project, paths: Paths, i: u64, f: u64, deep: u64) -> Option<Seen> {
+    if deep > 32 { return .None }
+    let (w, h): (f64, f64) = match p.objects[i].kind { .Media { w, h, .. } => (w, h), _ => (0.0f64, 0.0f64) }
+    if p.objects[i].tracked() {
+        let .Some(s) = paths.at(p.objects[i].id, f) else { return .None }
+        if p.objects[i].pins.is_empty() { return .Some(s) }
+        let .Some(d) = between(offsets(p.objects[i].pins, paths, p.objects[i].id), f.to_f64()) else { return .Some(s) }
+        return .Some(Seen { at: Pose { x: s.at.x + d.x, y: s.at.y + d.y, scale: s.at.scale * d.scale, turn: s.at.turn + d.turn }, l: s.l * d.scale, t: s.t * d.scale, r: s.r * d.scale, b: s.b * d.scale, sure: s.sure })
+    }
+    let .Some(own) = between(p.objects[i].pins, f.to_f64()) else { return .None }
+    let at = match p.objects[i].follows {
+        .None => own
+        .Some(up) => {
+            let .Some(j) = p.index(up) else { return .Some(boxed(own, w, h)) }
+            let .Some(on) = find(p, paths, j, f, deep + 1) else { return .None }
+            on.at.carry(own)
+        }
+    }
+    .Some(boxed(at, w, h))
+}
+
+priv fn boxed(at: Pose, w: f64, h: f64) -> Seen {
+    let x = w / 2.0 * at.scale
+    let y = h / 2.0 * at.scale
+    Seen { at, l: x, t: y, r: x, b: y }
+}
+
+/// How far each pin moves a tracked path, so the path bends through the pins.
+priv fn offsets(pins: [Pin], paths: Paths, id: u64) -> Vec<Pin> {
+    let out: Vec<Pin> = []
+    for q in pins {
+        if paths.at(id, q.frame) is .Some(s) {
+            out.push(Pin { frame: q.frame, at: Pose { x: q.at.x - s.at.x, y: q.at.y - s.at.y, scale: q.at.scale / std.num.max(s.at.scale, 0.000001), turn: q.at.turn - s.at.turn } })
+        }
+    }
+    out
+}
+
+/// `at`, a place in the picture, as a pin of object `id` holds it: measured from what the object follows.
+pub fn Project.pin_for(p: Project, paths: Paths, id: u64, f: u64, at: Pose) -> Pin {
+    if p.index(id) is .Some(i) && p.objects[i].follows is .Some(up) && p.path(paths, up, f) is .Some(on) { return Pin { frame: f, at: on.at.within(at) } }
+    Pin { frame: f, at }
+}
+
+/// The object under `x`, `y` on frame `f`, within `near` pixels. The smallest wins, so a small thing in front of a big one can be reached.
+pub fn Project.under(p: Project, paths: Paths, f: u64, x: f64, y: f64, near: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = std.f64.MAX
+    for o in p.objects {
+        let .Some(s) = p.place(paths, o.id, f) else { continue }
+        let q = Pose { x: s.at.x, y: s.at.y, scale: 1.0, turn: if o.tracked() { 0.0 } else { s.at.turn } }.within(Pose { x, y })
+        let l = std.num.max(s.l, near)
+        let t = std.num.max(s.t, near)
+        let r = std.num.max(s.r, near)
+        let b = std.num.max(s.b, near)
+        if q.x < -l || q.x > r || q.y < -t || q.y > b { continue }
+        let area = (l + r) * (t + b)
+        if area <= least { least = area; best = .Some(o.id) }
+    }
+    best
+}
