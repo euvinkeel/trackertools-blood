@@ -153,6 +153,9 @@ pub fn App.fit(mut a: App) {
 /// The frame of the picture on screen. Objects are drawn for this one, so they always match what you see.
 pub fn App.seen(a: App) -> u64 { a.player.shown ?? a.player.head() }
 
+/// Is the original picture up, for the frame the playhead is on? Once the playhead moves on it isn't, and the proxy's pictures are wanted again.
+pub fn App.is_sharp(a: App) -> bool { a.sharp && a.player.shown == .Some(a.player.aim) }
+
 priv fn App.frame_at(a: App, x: f64) -> u64 { std.num.max(a.lens.frame(std.num.clamp(x, 0.0, a.vw)), 0.0).to_u64() }
 
 pub fn App.do(mut a: App, c: core.Command) -> bool { a.h_.do(c, a.frames.len()) }

@@ -225,6 +225,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     let scale: f64 = 1.0
     if r.window(ui.app.MAIN) is .Some(w) { a.vw = std.num.max(w.w.to_f64(), 1.0); a.vh = w.h.to_f64(); scale = w.scale.to_f64() }
     a.fit()
+    a.sharp = a.is_sharp()
     if check.drive(mut a, now) is .Some(line) {
         std.sys.Stdio.eprintln(line)
         if !check.shots.is_empty() { let file = "${check.shots}/part${check.part}.png"; let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot(file) } }

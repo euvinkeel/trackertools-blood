@@ -7,7 +7,7 @@ priv const WEIGHTS: str = "https://huggingface.co/facebook/cotracker3/resolve/bf
 priv const WEIGHTS_SUM: str = "205d34789f19699d64b22cf93f9b697f15f28d4025240e31532e504109837218"
 
 /// Where CoTracker is, or will be, and what its installer needs to know about this computer.
-@derive(Eq) pub struct Home { pub dir: str, pub python: str, pub weights: str, pub worker: str, nvidia: bool, env: Vec<str> }
+@derive(Eq) pub struct Home { pub dir: str, pub python: str, pub weights: str, pub worker: str, sys: str, nvidia: bool, env: Vec<str> }
 
 /// `root` is the app's data folder, and `worker` the program that runs the model. `TT_PYTHON` and `TT_WEIGHTS` point somewhere else, for development.
 pub fn home(root: str, worker: str) -> Home needs { std.sys.Fs, std.sys.Env } {
@@ -15,11 +15,13 @@ pub fn home(root: str, worker: str) -> Home needs { std.sys.Fs, std.sys.Env } {
     // Everything the installer downloads and unpacks stays in this folder.
     let env: Vec<str> = ["UV_CACHE_DIR=$dir/work/uv", "UV_PYTHON_INSTALL_DIR=$dir/python", "UV_NO_CONFIG=1"]
     for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+    // Windows' own tar and curl. Another program's, such as Git's, may come first on PATH, and its tar can't read a zip.
+    let sys = "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32"
     Home {
         python: std.sys.Env.var("TT_PYTHON") ?? "$dir/env/Scripts/python.exe"
         weights: std.sys.Env.var("TT_WEIGHTS") ?? "$dir/scaled_online.pth"
-        nvidia: video.there("${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32/nvidia-smi.exe")
-        dir, worker: worker.clone(), env
+        nvidia: video.there("$sys/nvidia-smi.exe")
+        sys, dir, worker: worker.clone(), env
     }
 }
 
@@ -33,7 +35,7 @@ priv fn install(board: std.sync.Mutex<Board>, h: Home) -> Option<str> needs { st
     if !video.there(uv) {
         board.with { mut b => b.state = .Installing { what: "Getting the installer" } }
         if fetch(board, h, UV, UV_SUM, "$dir/work/uv.zip") is .Some(why) { return .Some(why) }
-        if step(board, h, ["tar.exe", "-xf", "$dir/work/uv.zip", "-C", dir.clone(), "uv.exe"]) is .Some(why) { return .Some(why) }
+        if step(board, h, ["${h.sys}/tar.exe", "-xf", "$dir/work/uv.zip", "-C", dir.clone(), "uv.exe"]) is .Some(why) { return .Some(why) }
     }
     let python = "$dir/env/Scripts/python.exe"
     if !video.there(python) {
@@ -56,7 +58,7 @@ priv fn install(board: std.sync.Mutex<Board>, h: Home) -> Option<str> needs { st
 /// Downloads a file and checks that it is the one expected before giving it its name.
 priv fn fetch(board: std.sync.Mutex<Board>, h: Home, url: str, sum: str, to: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let part = "$to.part"
-    if step(board, h, ["curl.exe", "--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--proto-redir", "=https", "--output", part.clone(), url.clone()]) is .Some(why) { return .Some(why) }
+    if step(board, h, ["${h.sys}/curl.exe", "--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--proto-redir", "=https", "--output", part.clone(), url.clone()]) is .Some(why) { return .Some(why) }
     try {
         let got = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(part)?))
         if got != sum { std.sys.Fs.remove(part)?; return .Some("The download of $url isn't the file it should be.") }

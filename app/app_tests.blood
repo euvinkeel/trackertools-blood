@@ -282,3 +282,12 @@ test "Ctrl+C copies the selected object's motion, and says how much of it was se
     let assert .Some(m) = s.a.motion("C:/clips/a.mp4")
     assert m.0.contains("trackertools-motion") && m.1.contains("Point 1") && !m.1.contains("not seen")
 }
+
+test "after a sharp picture, a jump asks for the proxy's pictures again" {
+    let a = opened()
+    a.player.shown = .Some(0)
+    a.sharp = true
+    assert a.is_sharp()
+    a.on(.Hold { x: 505.0, y: 10.0, button: .Left })
+    assert a.player.aim == 50 && !a.is_sharp()
+}

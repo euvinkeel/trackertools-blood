@@ -118,12 +118,13 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
 }
 
 /// The project now, and every value before it.
-pub struct History { pub now: Project = Project {}, past: Vec<Project> = [], future: Vec<Project> = [], held: bool = false }
+pub struct History { pub now: Project = Project {}, past: Vec<Project> = [], future: Vec<Project> = [], held: bool = false, naming: Option<u64> = .None }
 
-/// Does `c` as one step. False if nothing changed.
+/// Does `c` as one step. False if nothing changed. Typing a name is one step, however many letters it has.
 pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
     let .Some(next) = h.now.after(c, count) else { return false }
-    if !h.held {
+    let same = if c is .Rename { id, .. } { let on = h.naming == .Some(id); h.naming = .Some(id); on } else { h.naming = .None; false }
+    if !h.held && !same {
         h.past.push(h.now.clone())
         if h.past.len() > 200 { h.past = h.past.slice(1, h.past.len()) }
     }
@@ -133,7 +134,7 @@ pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
 }
 
 /// Starts a drag: every change until `let_go` is one step of undo. Each change starts again from the value before the drag.
-pub fn History.hold(mut h: History) { if !h.held { h.past.push(h.now.clone()); h.held = true } }
+pub fn History.hold(mut h: History) { if !h.held { h.past.push(h.now.clone()); h.held = true; h.naming = .None } }
 
 /// During a drag, does `c` to the project as it was before the drag.
 pub fn History.redo_held(mut h: History, c: Command, count: u64) {
@@ -166,6 +167,7 @@ pub fn History.undo(mut h: History) -> bool {
     let was = h.past.pop() catch { std.NotFound { .. } => return false }
     h.future.push(h.now.clone())
     h.now = move was
+    h.naming = .None
     true
 }
 
@@ -174,6 +176,7 @@ pub fn History.redo(mut h: History) -> bool {
     let next = h.future.pop() catch { std.NotFound { .. } => return false }
     h.past.push(h.now.clone())
     h.now = move next
+    h.naming = .None
     true
 }
 
