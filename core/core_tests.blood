@@ -1,0 +1,151 @@
+namespace core
+
+test "frame times are read, sorted, and edit-list packets dropped" {
+    let f = Frames.parse("0.000000,K__\n0.033333,___\n0.016667,___\n0.050000,_D_\nN/A,___\n")
+    assert f.at == [0, 16667, 33333]
+    assert f.showing(-5) == 0
+    assert f.showing(16667) == 1
+    assert f.showing(33332) == 1
+    assert f.showing(9_000_000) == 2
+    assert f.nearest(17000) == 1
+    assert f.nearest(16000) == 1
+    assert f.nearest(33000) == 2
+    assert micros("-1.0335") == .Some(-1033500)
+    assert micros("N/A") == .None
+    assert micros("") == .None
+}
+
+fn block(ms: u8, body: [u8]) -> Vec<u8> {
+    let v: Vec<u8> = [0xA3u8, 0x80u8 + 4u8 + body.len.to_u8(), 0x81u8, 0u8, ms, 0x80u8]
+    for b in body { v.push(b) }
+    v
+}
+
+test "frames come out of the stream whole, however the bytes arrive" {
+    let all: Vec<u8> = [0x18u8, 0x53u8, 0x80u8, 0x67u8, 0x01u8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8]
+    Vec.append_copy(mut all, [0xECu8, 0x82u8, 9u8, 9u8, 0x1Fu8, 0x43u8, 0xB6u8, 0x75u8, 0xC0u8, 0xE7u8, 0x82u8, 0x03u8, 0xE8u8])
+    Vec.append_copy(mut all, block(0u8, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8]))
+    Vec.append_copy(mut all, block(17u8, [8u8, 9u8, 8u8, 9u8, 8u8, 9u8, 8u8, 9u8, 8u8]))
+    for size in 1..all.len() + 1 {
+        let s = Stream.new()
+        let got: Vec<(i64, Vec<u8>)> = []
+        let i: u64 = 0
+        while i < all.len() {
+            let to = std.num.min(i + size, all.len())
+            s.feed(all[i..to])
+            while s.next() is .Some(shot) { got.push((shot.ms, s.held.view_range(shot.from, shot.to).to_vec())) }
+            i = to
+        }
+        assert got.len() == 2
+        assert got[0].0 == 1000
+        assert got[0].1 == [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8]
+        assert got[1].0 == 1017
+        assert got[1].1.len() == 9
+    }
+}
+
+test "fast shows the closest picture, every shows each in order" {
+    let held: Vec<Held> = [.Ready { frame: 10 }, .Ready { frame: 14 }, .Busy { frame: 20 }, .Ready { frame: 11 }]
+    assert to_show(held, 20, .Some(10), .Fast) == .Some(1)
+    assert to_show(held, 20, .Some(14), .Fast) == .None
+    assert to_show(held, 20, .Some(10), .Every) == .Some(3)
+    assert to_show(held, 20, .Some(11), .Every) == .None
+    assert to_show(held, 10, .Some(11), .Every) == .Some(0)
+    assert to_show(held, 14, .Some(14), .Fast) == .None
+    assert to_show(held, 99, .None, .Fast) == .Some(1)
+}
+
+fn built(from: u64, to: u64) -> Vec<Spot> { [Spot { at: 0, len: if f >= from && f < to { 9 } else { 0 } } for f in 0..100u64] }
+
+test "the picture under the playhead is decoded first, then the ones it is moving towards" {
+    let all = built(0, 100)
+    let late = built(53, 100)
+    let short = built(0, 99)
+    let held: Vec<Held> = [.Empty, .Ready { frame: 3 }, .Ready { frame: 50 }]
+    assert to_decode(held, 50, false, 4, .Some(50), all) == .Some(Job { place: 0, frame: 51 })
+    held[0] = .Busy { frame: 51 }
+    assert to_decode(held, 50, false, 4, .Some(50), all) == .Some(Job { place: 1, frame: 52 })
+    assert to_decode(held, 50, true, 4, .Some(50), all) == .Some(Job { place: 1, frame: 49 })
+    assert to_decode(held, 50, false, 4, .Some(50), late) == .Some(Job { place: 1, frame: 53 })
+    assert to_decode(held, 99, false, 4, .Some(50), short) == .None
+}
+
+test "the picture on screen is never decoded over, and nearer pictures are never dropped for farther ones" {
+    let all = built(0, 100)
+    let held: Vec<Held> = [.Ready { frame: 50 }, .Ready { frame: 51 }]
+    assert to_decode(held, 50, false, 8, .Some(50), all) == .None
+    assert to_decode(held, 90, false, 8, .Some(50), all) == .Some(Job { place: 1, frame: 90 })
+}
+
+test "the playhead leans to the sound and never steps back" {
+    let at = follow(1_000_000.0, 16_667.0, 1.0, .None)
+    assert at == 1_016_667.0
+    let late = follow(1_000_000.0, 1_000.0, 1.0, .Some(950_000.0))
+    assert late == 1_000_000.0
+    assert follow(1_000_000.0, 1_000.0, 1.0, .Some(5_000_000.0)) == 5_000_000.0
+    let p: f64 = 0.0
+    let heard: f64 = 30_000.0
+    for i in 0..120u64 { heard += 16_667.0; p = follow(p, 16_667.0, 1.0, .Some(heard)) }
+    assert heard - p < 500.0
+}
+
+test "a slice of sound fades in, fades out and stops" {
+    let src: Vec<i16> = Vec.filled<i16>(4000, 1000i16)
+    let v = Voice { at: 0.0, rate: 1.0, left: 960 }
+    let out: Vec<f32> = Vec.filled<f32>(2400, 0.0)
+    v.mix(src, 0, mut out.items.slice_mut(0, 2400))
+    assert out[0] < 10.0
+    assert out[2 * 400] == 1000.0
+    assert out[2 * 959] < 10.0
+    assert out[2 * 1000] == 0.0
+    assert v.left == 0
+    let widest = 0.0f32
+    for i in 1..1200u64 { let d = std.f32.abs(out[i * 2] - out[i * 2 - 2]); if d > widest { widest = d } }
+    assert widest < 11.0
+}
+
+test "sound reads the right samples forwards and backwards" {
+    let src: Vec<i16> = []
+    for i in 0..2000i64 { src.push(i.to_i16()); src.push(i.to_i16()) }
+    let v = Voice { at: 1000.5, rate: -2.0, left: FOREVER, level: 1.0 }
+    let (from, n) = v.span(100)
+    let out: Vec<f32> = Vec.filled<f32>(200, 0.0)
+    let a = from.to_u64() * 2
+    v.mix(src[a..a + n * 2], from, mut out.items.slice_mut(0, 200))
+    assert out[0] == 1000.5
+    assert out[198] == 802.5
+    assert v.at == 800.5
+}
+
+test "zoom holds the frame under the pointer, and the video never leaves the timeline" {
+    let l = Lens.fit(6000, 1000.0)
+    assert l.each == 6.0
+    let z = l.zoom(300.0, 0.5, 6000, 1000.0)
+    assert z.frame(300.0) == 1800.0
+    assert z.each == 3.0
+    assert l.zoom(300.0, 9.0, 6000, 1000.0) == l
+    assert Lens { from: 99999.0, each: 1.0 }.settle(6000, 1000.0).from == 5000.0
+    assert Lens { from: 0.0, each: 0.0001 }.settle(6000, 1000.0).each == 0.025
+    assert l.marks(60.0, 80.0) == 600.0
+    assert Lens { from: 0.0, each: 0.05 }.marks(60.0, 80.0) == 5.0
+}
+
+test "time stamps count frames within the second" {
+    assert stamp(0, 16_666.7) == "0:00.00"
+    assert stamp(61_983_333, 16_666.7) == "1:01.59"
+    assert stamp(3_600_000_000, 16_666.7) == "1:00:00.00"
+}
+
+test "the loudest moment is never lost by zooming out" {
+    let p = Peaks.new()
+    let pcm: Vec<i16> = Vec.filled<i16>(200_000, 100i16)
+    pcm[123_456] = -32768i16
+    p.add(pcm[0..70_000])
+    p.add(pcm[70_000..200_000])
+    assert p.samples == 100_000
+    assert p.loudest(0, 100_000) == 255u8
+    assert p.loudest(61_728, 61_729) == 255u8
+    assert p.loudest(0, 60_000) == 0u8
+    assert p.loudest(-50, 0) == 0u8
+    assert p.loudest(200_000, 300_000) == 0u8
+}

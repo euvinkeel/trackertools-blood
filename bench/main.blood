@@ -1,0 +1,115 @@
+namespace bench
+
+/// The frame number painted into the top of the test clips: 14 squares, lowest bit first.
+fn number(p: video.Picture) -> u64 {
+    let n: u64 = 0
+    for k in 0..14u64 {
+        let x = (p.w * (2 * k + 1)) / 28
+        let y = p.h / 12
+        if p.px[(y * p.w + x) * 4 + 1] > 128u8 { n = n | (1u64 << k) }
+    }
+    n
+}
+
+fn ms(ns: u64) -> str { "${ns / 1_000_000}.${ns / 100_000 % 10} ms" }
+
+/// Asks for `f` and waits until its proxy picture is there. Returns the wait.
+fn go(reel: std.sync.Mutex<video.Reel>, wake: std.sync.Channel<u8>, f: u64) -> u64 needs { std.sys.Clock, std.tasks.Tasks } {
+    let t = std.sys.Clock.now()
+    reel.with { mut r => r.back = f < r.want; r.want = f; r.rest = .None }
+    for _ in 0..4u64 { let _ = wake.try_send(1u8) }
+    while std.sys.Clock.now() - t < 20_000_000_000 {
+        let done = reel.with { mut r => (core.to_show(r.held, f, .None, .Every) is .Some(_)) || r.trouble is .Some(_) }
+        if done { break }
+        let _ = wake.try_send(1u8)
+        video.nap(1)
+    }
+    std.sys.Clock.now() - t
+}
+
+fn look(reel: std.sync.Mutex<video.Reel>, f: u64) -> Option<u64> {
+    reel.with { mut r =>
+        for i in 0..r.held.len() { if r.held[i] == (core.Held.Ready { frame: f }) { return .Some(number(r.pictures[i])) } }
+        .None
+    }
+}
+
+/// What the test clips paint into frame `f`. The uneven clip keeps 4 frames of every 7.
+fn truth(f: u64, first: u64, gaps: bool) -> u64 { if gaps { f / 4 * 7 + 3 + f % 4 } else { f + first } }
+
+fn drive(reel: std.sync.Mutex<video.Reel>, wake: std.sync.Channel<u8>, first: u64, gaps: bool) needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let start = std.sys.Clock.now()
+    while (reel.with { mut r => r.sharp is .None && r.trouble is .None }) { video.nap(1) }
+    std.sys.Stdio.eprintln("first picture after ${ms(std.sys.Clock.now() - start)}, decoded in ${ms(reel.with { mut r => r.sharp_ns })}")
+    while (reel.with { mut r => r.spots.is_empty() && r.trouble is .None }) { video.nap(1) }
+    if (reel.with { mut r => r.trouble.clone() }) is .Some(t) { std.sys.Stdio.eprintln("trouble: $t"); return }
+    let n = reel.with { mut r => r.spots.len() }
+    std.sys.Stdio.eprintln("$n frames known after ${ms(std.sys.Clock.now() - start)}, proxy ${reel.with { mut r => r.tall }} high, ${reel.with { mut r => r.built }} already built")
+    let far = n * 3 / 4
+    std.sys.Stdio.eprintln("jump to frame $far before it is built: ${ms(go(reel, wake, far))}")
+    let before = reel.with { mut r => r.built }
+    let t = std.sys.Clock.now()
+    while (reel.with { mut r => r.built < r.spots.len() && r.trouble is .None }) { video.nap(5) }
+    let took = std.sys.Clock.now() - t
+    if n > before { std.sys.Stdio.eprintln("rest built at ${(n - before) * 1_000_000_000 / std.num.max(took, 1)} frames a second") }
+    let wrong: u64 = 0
+    let worst: u64 = 0
+    let sum: u64 = 0
+    let looks: u64 = 0
+    let f: u64 = 0
+    for i in 0..300u64 {
+        f = if i < 60 { i } else { (f * 7919 + 104_729 + i) % n }
+        let w = go(reel, wake, f)
+        if i >= 60 { sum += w; looks += 1; if w > worst { worst = w } }
+        if look(reel, f) != .Some(truth(f, first, gaps)) { wrong += 1; if wrong < 6 { std.sys.Stdio.eprintln("  frame $f shows ${look(reel, f) ?? 0}") } }
+    }
+    std.sys.Stdio.eprintln("300 jumps: $wrong wrong; random jump mean ${ms(sum / looks)}, worst ${ms(worst)}")
+    let bad: u64 = 0
+    let slow: u64 = 0
+    let all: u64 = 0
+    for i in 0..12u64 {
+        let g = if i == 0 { 0 } else if i == 1 { n - 1 } else { (i * 104_729) % n }
+        let a = std.sys.Clock.now()
+        reel.with { mut r => r.sharp = .None; r.rest = .Some(g) }
+        while (reel.with { mut r => r.sharp is .None && r.rest is .Some(_) }) { video.nap(1) }
+        let d = std.sys.Clock.now() - a
+        all += d
+        if d > slow { slow = d }
+        let got = reel.with { mut r => if r.sharp is .Some(p) { number(p) } else { 99_999 } }
+        if got != truth(g, first, gaps) { bad += 1; std.sys.Stdio.eprintln("  sharp $g shows $got") }
+    }
+    std.sys.Stdio.eprintln("12 sharp pictures: $bad wrong; mean ${ms(all / 12)}, worst ${ms(slow)}")
+    let (d, dn, size) = reel.with { mut r => (r.decoded, r.decode_ns, r.spots[n - 1].len) }
+    std.sys.Stdio.eprintln("$d decoded, mean ${ms(dn / std.num.max(d, 1))} each; last frame ${size / 1000} KB")
+    while (reel.with { mut r => r.info.sound && !r.sound_done && r.trouble is .None }) { video.nap(5) }
+    std.sys.Stdio.eprintln("sound: ${reel.with { mut r => r.peaks.samples }} samples; beep at 1 s reads ${reel.with { mut r => r.peaks.loudest(48_100, 50_000) }}, silence after it ${reel.with { mut r => r.peaks.loudest(60_000, 90_000) }}")
+    if (reel.with { mut r => r.trouble.clone() }) is .Some(t) { std.sys.Stdio.eprintln("trouble: $t") }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() < 2 { std.sys.Stdio.eprintln("bench CLIP CACHE [auto|720|1080|original] [first number]"); return 2u8 }
+        let .Some(tools) = video.find_tools() else { std.sys.Stdio.eprintln("no FFmpeg"); return 2u8 }
+        let size = if args.len() < 3 { core.Size.Auto } else { match args[2] { "720" => core.Size.P720, "1080" => core.Size.P1080, "original" => core.Size.Original, _ => core.Size.Auto } }
+        let first = if args.len() < 4 { 0 } else { std.num.parse_u64(args[3]) ?? 0 }
+        let reel = std.sync.Mutex.new(video.Reel { path: args[0].clone(), dir: "" })
+        let wake = std.sync.Channel.new<u8>(64)
+        scope {
+            let a = fork { video.build(reel, tools, args[1], size) { p => .None } }
+            let b = fork { video.sharpen(reel, tools) }
+            let c = fork { video.listen(reel, tools) }
+            let d = fork { video.decode(reel, wake) }
+            let e = fork { video.decode(reel, wake) }
+            let f = fork { video.decode(reel, wake) }
+            let g = fork { video.decode(reel, wake) }
+            drive(reel, wake, first, args.len() > 3 && args[3] == "gaps")
+            reel.with { mut r => r.stop = true }
+            std.sync.Channel.close(wake)
+            a.join_ok(); b.join_ok(); c.join_ok(); d.join_ok(); e.join_ok(); f.join_ok(); g.join_ok()
+        }
+        std.sync.Channel.release(move wake)
+        let _ = std.sync.Mutex.into_inner(move reel)
+        0u8
+    }
+}

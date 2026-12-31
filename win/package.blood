@@ -1,0 +1,9 @@
+/// Calls Windows. Decides nothing.
+Package {
+    name: "win"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["waveOut*", "timeBeginPeriod", "timeEndPeriod", "GetOpenFileNameW", "GetDiskFreeSpaceExW", "VirtualAlloc", "VirtualFree", "memcpy"]
+        windows: Link { libs: ["winmm", "comdlg32", "kernel32"] }
+    }
+}

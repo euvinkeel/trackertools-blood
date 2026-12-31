@@ -1,0 +1,80 @@
+namespace core
+
+/// When each frame of a video is shown, in microseconds, in order. Frame `n` is entry `n`: this list is what a frame number means.
+@derive(Eq) pub struct Frames { pub at: Vec<i64> }
+
+/// Reads ffprobe's `pts_time,flags` lines. Packets marked `D` (discarded by the file's own edit list) are not frames.
+pub fn Frames.parse(text: str) -> Frames {
+    let at: Vec<i64> = []
+    for line in text.lines() {
+        let parts = line.split(",")
+        if parts.len() > 1 && parts[1].contains("D") { continue }
+        if parts.len() == 0 { continue }
+        if micros(parts[0]) is .Some(us) { at.push(us) }
+    }
+    at.sort()
+    Frames { at }
+}
+
+/// `"-1.0335"` to -1033500. None for anything that is not a plain decimal.
+pub fn micros(s: str) -> Option<i64> {
+    let b: [u8] = s
+    let n = b.len
+    let i: u64 = 0
+    let minus = n > 0 && b[0] == 45u8
+    if minus { i = 1 }
+    let whole: i64 = 0
+    let part: i64 = 0
+    let scale: i64 = 1_000_000
+    let dot = false
+    let digits: u64 = 0
+    while i < n {
+        let c = b[i]
+        if c == 46u8 && !dot { dot = true }
+        else if c >= 48u8 && c <= 57u8 {
+            let d = (c - 48u8).to_i64()
+            digits += 1
+            if !dot { if whole > 1_000_000_000_000 { return .None }; whole = whole * 10 + d }
+            else if scale > 1 { scale = scale / 10; part += d * scale }
+        } else { return .None }
+        i += 1
+    }
+    if digits == 0 { return .None }
+    let v = whole * 1_000_000 + part
+    .Some(if minus { -v } else { v })
+}
+
+pub fn Frames.len(f: Frames) -> u64 { f.at.len() }
+
+/// The frame on screen at `us`: the last one that has started.
+pub fn Frames.showing(f: Frames, us: i64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = f.at.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if f.at[mid] <= us { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { 0 } else { lo - 1 }
+}
+
+/// The frame whose time is closest to `us`. FFmpeg's stream rounds times to the millisecond.
+pub fn Frames.nearest(f: Frames, us: i64) -> u64 {
+    let i = f.showing(us)
+    if i + 1 < f.at.len() && f.at[i + 1] - us < us - f.at[i] { i + 1 } else { i }
+}
+
+pub fn Frames.time(f: Frames, n: u64) -> i64 {
+    if f.at.len() == 0 { return 0 }
+    f.at[std.num.min(n, f.at.len() - 1)]
+}
+
+/// How long one frame lasts, on average.
+pub fn Frames.step(f: Frames) -> f64 {
+    let n = f.at.len()
+    if n < 2 { return 16_667.0 }
+    let s = (f.at[n - 1] - f.at[0]).to_f64() / (n - 1).to_f64()
+    if s < 1.0 { 1.0 } else { s }
+}
+
+/// Where the video ends: the last frame's time plus one frame.
+pub fn Frames.end(f: Frames) -> i64 { f.time(f.len()) + f.step().to_i64() }

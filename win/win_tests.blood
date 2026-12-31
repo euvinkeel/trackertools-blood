@@ -1,0 +1,33 @@
+namespace win
+
+test "text goes to Windows as UTF-16, with characters outside the first plane in pairs" {
+    assert wide("aé😀").view_of() == [0x61u8, 0u8, 0xE9u8, 0u8, 0x3Du8, 0xD8u8, 0x00u8, 0xDEu8, 0u8, 0u8]
+}
+
+test "the drive says how much is free" {
+    provide { Os } {
+        assert free_space("C:/") is .Some(_)
+        assert free_space("Q:/nowhere") == .None
+    }
+}
+
+test "the speakers play silence, and what is heard never passes what was given" {
+    provide { Os } {
+        let _ = Os.timer_fine(1)
+        let opened = Speaker.open()
+        if move opened is .Some(s) {
+            let quiet: Vec<u8> = Vec.filled<u8>(BLOCK * 4, 0u8)
+            let from = std.perf.now_ns()
+            let given: u64 = 0
+            while std.perf.now_ns() - from < 300_000_000 {
+                if s.wants() { assert s.give(quiet); given += 1 }
+                assert s.heard() <= s.given()
+            }
+            let heard = s.heard()
+            s.close()
+            assert heard > win.RATE / 10
+            assert given > 40
+        }
+        let _ = Os.timer_normal(1)
+    }
+}

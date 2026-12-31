@@ -1,0 +1,90 @@
+namespace win
+
+/// The Windows functions this app calls.
+pub shareable extern service Os {
+    fn wave_open(mut h: u64, device: u32, format: Format, callback: u64, user: u64, flags: u32) -> u32 = "waveOutOpen"
+    fn wave_prepare(h: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
+    fn wave_unprepare(h: u64, header: u64, size: u32) -> u32 = "waveOutUnprepareHeader"
+    fn wave_write(h: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
+    fn wave_position(h: u64, mut time: Position, size: u32) -> u32 = "waveOutGetPosition"
+    fn wave_reset(h: u64) -> u32 = "waveOutReset"
+    fn wave_close(h: u64) -> u32 = "waveOutClose"
+    fn timer_fine(ms: u32) -> u32 = "timeBeginPeriod"
+    fn timer_normal(ms: u32) -> u32 = "timeEndPeriod"
+    fn open_file(mut o: OpenFile) -> i32 = "GetOpenFileNameW"
+    fn disk_free(path: u64, mut free: u64, total: u64, all_free: u64) -> i32 = "GetDiskFreeSpaceExW"
+    fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
+    fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
+    fn put(to: u64, from: [u8]) -> u64 = "memcpy"
+    fn get(mut to: u64, from: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// WAVEFORMATEX, for 16-bit PCM.
+@repr(C) @derive(Copy) pub struct Format { tag: u16, channels: u16, rate: u32, bytes_per_second: u32, block: u16, bits: u16, extra: u16 }
+
+/// MMTIME, asking for bytes played.
+@repr(C) @derive(Copy) pub struct Position { kind: u32, value: u32, spare: u32 }
+
+/// OPENFILENAMEW.
+@repr(C) @derive(Copy) pub struct OpenFile {
+    size: u32 = 152, owner: u64 = 0, instance: u64 = 0, filter: u64 = 0, custom: u64 = 0, custom_max: u32 = 0, filter_index: u32 = 1
+    file: u64 = 0, file_max: u32 = 0, title_out: u64 = 0, title_out_max: u32 = 0, folder: u64 = 0, title: u64 = 0, flags: u32 = 0
+    file_offset: u16 = 0, file_extension: u16 = 0, default_extension: u64 = 0, data: u64 = 0, hook: u64 = 0, template: u64 = 0
+    reserved: u64 = 0, reserved2: u32 = 0, flags_ex: u32 = 0
+}
+
+priv fn block(bytes: u64) -> u64 needs { Os } { Os.alloc(0, bytes, 0x3000, 4) }
+priv fn unblock(at: u64) needs { Os } { let _ = Os.release(at, 0, 0x8000) }
+
+priv fn wide(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for ch in s.chars() {
+        let c: u32 = ch
+        if c < 0x10000 { out.push_u16_le(c.to_u16()) } else {
+            out.push_u16_le((0xD800u32 + ((c - 0x10000) >> 10)).to_u16())
+            out.push_u16_le((0xDC00u32 + ((c - 0x10000) & 0x3FF)).to_u16())
+        }
+    }
+    out.push_u16_le(0u16)
+    out
+}
+
+/// Asks for a video with the Windows file picker. None when cancelled.
+pub fn pick_video(owner: u64) -> Option<str> needs { Os } {
+    let at = block(65536)
+    if at == 0 { return .None }
+    defer unblock(at)
+    let name = at
+    let filter = at + 32768
+    let kinds = wide("Video")
+    kinds.push_bytes(wide("*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mxf;*.ts").view_of())
+    kinds.push_bytes(wide("Any file").view_of())
+    kinds.push_bytes(wide("*.*").view_of())
+    kinds.push_u16_le(0u16)
+    let _ = Os.put(filter, kinds.view_of())
+    // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
+    let ask = OpenFile { owner, filter, file: name, file_max: 16000, flags: 0x180C }
+    if Os.open_file(mut ask) == 0 { return .None }
+    let out = std.bytes.Bytes.new()
+    let high: u32 = 0
+    for i in 0..16000u64 {
+        let quad: u64 = 0
+        let _ = Os.get(mut quad, name + i * 2, 2)
+        let c = quad.to_u32()
+        if c == 0 { break }
+        if c >= 0xD800 && c < 0xDC00 { high = c; continue }
+        let full = if c >= 0xDC00 && c < 0xE000 { 0x10000u32 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { c }
+        let _ = out.push_scalar(full)
+    }
+    try { .Some(out.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+/// Free space on the drive holding `path`, in bytes. None if Windows won't say.
+pub fn free_space(path: str) -> Option<u64> needs { Os } {
+    let at = block(65536)
+    if at == 0 { return .None }
+    defer unblock(at)
+    let _ = Os.put(at, wide(path).view_of())
+    let free: u64 = 0
+    if Os.disk_free(at, mut free, 0, 0) == 0 { .None } else { .Some(free) }
+}

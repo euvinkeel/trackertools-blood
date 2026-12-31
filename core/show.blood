@@ -1,0 +1,66 @@
+/// Which picture to show, and which to decode next.
+namespace core
+
+/// When pictures can't keep up with the playhead.
+@derive(Copy, Eq, Show) pub enum Pace { Fast, Every }
+
+/// One decoded picture, or a place for one.
+@derive(Copy, Eq, Show) pub enum Held { Empty, Busy { frame: u64 }, Ready { frame: u64 } }
+
+pub fn Held.frame(h: Held) -> Option<u64> {
+    match h { .Empty => .None, .Busy { frame } => .Some(frame), .Ready { frame } => .Some(frame) }
+}
+
+pub fn gap(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// The place holding the picture to show for `want`, when `shown` is on screen now. None: keep what is there.
+pub fn to_show(held: [Held], want: u64, shown: Option<u64>, pace: Pace) -> Option<u64> {
+    let best: Option<u64> = .None
+    let near: u64 = match shown { .Some(s) => gap(s, want), .None => std.u64.MAX }
+    if near == 0 { return .None }
+    let next = match (pace, shown) {
+        (.Every, .Some(s)) => if want > s { s + 1 } else { s - 1 },
+        _ => want
+    }
+    for i in 0..held.len {
+        if held[i] is .Ready { frame } {
+            if frame == next { return .Some(i) }
+            if pace is .Fast && gap(frame, want) < near { near = gap(frame, want); best = .Some(i) }
+        }
+    }
+    best
+}
+
+/// Where one frame's JPEG is in the proxy file. `len` 0: not built.
+@derive(Copy, Eq, Show) pub struct Spot { pub at: u64 = 0, pub len: u64 = 0 }
+
+/// A picture to decode, and the place to put it.
+@derive(Copy, Eq, Show) pub struct Job { pub place: u64, pub frame: u64 }
+
+/// The nearest frame to `want` that isn't held yet, looking `ahead` frames the way things are moving. It replaces the held picture farthest from use.
+pub fn to_decode(held: [Held], want: u64, back: bool, ahead: u64, shown: Option<u64>, spots: [Spot]) -> Option<Job> {
+    for k in 0..ahead + 1 {
+        if back && k > want { return .None }
+        let f = if back { want - k } else { want + k }
+        if f >= spots.len { return .None }
+        let have = false
+        for h in held { if h.frame() == .Some(f) { have = true } }
+        if have || spots[f].len == 0 { continue }
+        let place: Option<u64> = .None
+        let worst: u64 = 0
+        for i in 0..held.len {
+            match held[i] {
+                .Empty => { place = .Some(i); break }
+                .Busy { .. } => {}
+                .Ready { frame } => {
+                    if shown == .Some(frame) { continue }
+                    let behind = if back { frame > want } else { frame < want }
+                    let cost = gap(frame, want) * (if behind { 4u64 } else { 1u64 })
+                    if cost > k && cost > worst { worst = cost; place = .Some(i) }
+                }
+            }
+        }
+        return match place { .Some(p) => .Some(Job { place: p, frame: f }), .None => .None }
+    }
+    .None
+}

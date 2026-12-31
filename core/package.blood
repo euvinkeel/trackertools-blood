@@ -1,0 +1,5 @@
+/// The rules: time, scrubbing, the scrub file's list of frames, sound under the playhead. No clock, file or window.
+Package {
+    name: "core"
+    version: "0.1.0"
+}

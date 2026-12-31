@@ -1,0 +1,6 @@
+.toolchain/
+build/
+local/
+*.exe
+*.obj
+*.pdb

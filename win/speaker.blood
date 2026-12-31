@@ -1,0 +1,69 @@
+namespace win
+
+pub const RATE: u64 = 48_000
+/// Stereo samples in one block: 5 ms.
+pub const BLOCK: u64 = 240
+/// Blocks waiting to be heard: 40 ms. Fewer risks gaps.
+priv const AHEAD: u64 = 8
+priv const PLACES: u64 = 32
+priv const HEADER: u64 = 48
+
+/// The default speakers, at 48 kHz stereo. `block` places are reused in turn, and one is only reused after Windows has finished with it.
+pub linear struct Speaker { h: u64, memory: u64, written: u64 = 0, played: u64 = 0, last: u32 = 0, ready: [bool; 32] = [false; 32] }
+
+/// None when there is nothing to play through.
+pub fn Speaker.open() -> Option<Speaker> needs { Os } {
+    let h: u64 = 0
+    let format = Format { tag: 1u16, channels: 2u16, rate: RATE.to_u32(), bytes_per_second: (RATE * 4).to_u32(), block: 4u16, bits: 16u16, extra: 0u16 }
+    if Os.wave_open(mut h, 0xFFFFFFFFu32, format, 0, 0, 0) != 0 { return .None }
+    let memory = Os.alloc(0, PLACES * (HEADER + BLOCK * 4), 0x3000, 4)
+    if memory == 0 { let _ = Os.wave_close(h); return .None }
+    .Some(Speaker { h, memory })
+}
+
+/// Samples heard so far since opening.
+pub fn Speaker.heard(mut s: Speaker) -> u64 needs { Os } {
+    let t = Position { kind: 4, value: 0, spare: 0 }
+    if Os.wave_position(s.h, mut t, 12) == 0 && t.kind == 4 {
+        s.played += t.value.wrapping_sub(s.last).to_u64()
+        s.last = t.value
+    }
+    s.played / 4
+}
+
+/// Samples handed over so far.
+pub fn Speaker.given(s: Speaker) -> u64 { s.written * BLOCK }
+
+pub fn Speaker.wants(mut s: Speaker) -> bool needs { Os } {
+    let heard = s.heard()
+    s.given() < heard + AHEAD * BLOCK
+}
+
+/// Hands over one block of `BLOCK` stereo 16-bit samples. False if Windows refused it.
+pub fn Speaker.give(mut s: Speaker, pcm: [u8]) -> bool needs { Os } {
+    let i = s.written % PLACES
+    let header = s.memory + i * HEADER
+    let data = s.memory + PLACES * HEADER + i * BLOCK * 4
+    if s.ready[i] && Os.wave_unprepare(s.h, header, 48) != 0 { return false }
+    s.ready[i] = false
+    let _ = Os.put(data, pcm)
+    let head = std.bytes.Bytes.new()
+    head.push_u64_le(data)
+    head.push_u32_le((BLOCK * 4).to_u32())
+    head.push_u32_le(0u32)
+    for _ in 0..4u64 { head.push_u64_le(0) }
+    let _ = Os.put(header, head.view_of())
+    if Os.wave_prepare(s.h, header, 48) != 0 { return false }
+    s.ready[i] = true
+    if Os.wave_write(s.h, header, 48) != 0 { return false }
+    s.written += 1
+    true
+}
+
+pub fn Speaker.close(move s: Speaker) needs { Os } {
+    let Speaker { h, memory, ready, .. } = move s
+    let _ = Os.wave_reset(h)
+    for i in 0..PLACES { if ready[i] { let _ = Os.wave_unprepare(h, memory + i * HEADER, 48) } }
+    let _ = Os.wave_close(h)
+    unblock(memory)
+}

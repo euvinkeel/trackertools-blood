@@ -1,0 +1,52 @@
+/// The playhead, and sound that follows it.
+namespace core
+
+/// Moves the playhead by `dt` and leans it towards where the sound is, without ever stepping back. Both in microseconds of video.
+pub fn follow(at: f64, dt: f64, rate: f64, heard: Option<f64>) -> f64 {
+    let next = at + dt * rate
+    let .Some(h) = heard else { return next }
+    let off = h - next
+    if off > 100_000.0 || off < -100_000.0 { return h }
+    let to = next + off * 0.08
+    if rate >= 0.0 && to < at { at } else if rate < 0.0 && to > at { at } else { to }
+}
+
+/// Sound being read from the track: from `at` (in samples), at `rate`, for `left` more output samples. It fades in and out so starting and stopping never click.
+@derive(Copy, Eq, Show) pub struct Voice { pub at: f64, pub rate: f64, pub left: u64, pub level: f32 = 0.0 }
+
+/// About 4 ms at 48 kHz.
+pub const FADE: u64 = 192
+pub const FOREVER: u64 = std.u64.MAX
+
+pub fn Voice.stop(mut v: Voice) { if v.left > FADE { v.left = FADE } }
+
+/// The track samples needed for the next `n` output samples: from, count. Playing backwards reads backwards.
+pub fn Voice.span(v: Voice, n: u64) -> (i64, u64) {
+    let far = v.at + v.rate * n.to_f64()
+    let lo = if far < v.at { far } else { v.at }
+    let hi = if far < v.at { v.at } else { far }
+    let from = std.f64.floor(lo).to_i64()
+    (from, (std.f64.floor(hi).to_i64() - from + 2).to_u64())
+}
+
+/// Adds `n` stereo samples of this voice to `out`. `src` holds stereo samples starting at `from`.
+pub fn Voice.mix(mut v: Voice, src: [i16], from: i64, mut out: [f32]) {
+    let n = out.len / 2
+    let step: f32 = 1.0 / FADE.to_f32()
+    for i in 0..n {
+        if v.left == 0 { return }
+        if v.left <= FADE { v.level = std.num.min(v.level, v.left.to_f32() * step) } else if v.level < 1.0 { v.level = std.num.min(1.0, v.level + step) }
+        let base = std.f64.floor(v.at)
+        let t = (v.at - base).to_f32()
+        let k = base.to_i64() - from
+        if k >= 0 && (k.to_u64() + 2) * 2 <= src.len {
+            let j = k.to_u64() * 2
+            let l = src[j].to_f32() * (1.0 - t) + src[j + 2].to_f32() * t
+            let r = src[j + 1].to_f32() * (1.0 - t) + src[j + 3].to_f32() * t
+            out[i * 2] += l * v.level
+            out[i * 2 + 1] += r * v.level
+        }
+        v.at += v.rate
+        if v.left != FOREVER { v.left -= 1 }
+    }
+}

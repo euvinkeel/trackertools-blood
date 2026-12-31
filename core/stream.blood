@@ -1,0 +1,63 @@
+namespace core
+
+/// One JPEG inside `Stream.held`, and when it is shown.
+@derive(Copy, Eq) pub struct Shot { pub ms: i64, pub from: u64, pub to: u64 }
+
+/// Reads JPEG frames out of a Matroska stream as it arrives.
+pub struct Stream { pub held: std.bytes.Bytes, at: u64 = 0, cluster_ms: i64 = 0 }
+
+priv const SEGMENT: u64 = 0x18538067
+priv const CLUSTER: u64 = 0x1F43B675
+priv const GROUP: u64 = 0xA0
+priv const TIME: u64 = 0xE7
+priv const SIMPLE: u64 = 0xA3
+priv const BLOCK: u64 = 0xA1
+
+pub fn Stream.new() -> Stream { Stream { held: std.bytes.Bytes.new() } }
+
+pub fn Stream.feed(mut s: Stream, bytes: [u8]) {
+    s.held.consume(s.at)
+    s.at = 0
+    s.held.push_bytes(bytes)
+}
+
+/// How many bytes a number starting with `b` takes. 0 is not a number.
+priv fn width(b: u8) -> u64 {
+    let w: u64 = 1
+    let bit: u8 = 128
+    while bit > 0 { if (b & bit) != 0u8 { return w }; bit = bit >> 1; w += 1 }
+    0
+}
+
+/// The next frame, or none until more bytes come. Its bytes stay in place until the next `feed`.
+pub fn Stream.next(mut s: Stream) -> Option<Shot> {
+    while true {
+        let p = s.at
+        let n = s.held.len()
+        if p + 12 > n { return .None }
+        let iw = width(s.held.byte(p))
+        if iw == 0 || iw > 4 { s.at = p + 1; continue }
+        let id: u64 = 0
+        for i in 0..iw { id = (id << 8) | s.held.byte(p + i).to_u64() }
+        let sw = width(s.held.byte(p + iw))
+        if sw == 0 { s.at = p + 1; continue }
+        if p + iw + sw > n { return .None }
+        let size: u64 = s.held.byte(p + iw).to_u64() & ((1u64 << (8 - sw)) - 1)
+        for i in 1..sw { size = (size << 8) | s.held.byte(p + iw + i).to_u64() }
+        let body = p + iw + sw
+        if id == SEGMENT || id == CLUSTER || id == GROUP { s.at = body; continue }
+        if body + size > n { return .None }
+        s.at = body + size
+        if id == TIME {
+            let t: i64 = 0
+            for i in 0..size { t = t * 256 + s.held.byte(body + i).to_i64() }
+            s.cluster_ms = t
+        } else if (id == SIMPLE || id == BLOCK) && size > 4 {
+            let tw = width(s.held.byte(body))
+            let raw = s.held.byte(body + tw).to_i64() * 256 + s.held.byte(body + tw + 1).to_i64()
+            let off = if raw >= 32768 { raw - 65536 } else { raw }
+            return .Some(Shot { ms: s.cluster_ms + off, from: body + tw + 3, to: body + size })
+        }
+    }
+    .None
+}

@@ -1,0 +1,86 @@
+namespace video
+
+/// Where FFmpeg's two programs are.
+pub struct Tools { pub ffmpeg: str, pub ffprobe: str }
+
+/// Looks in `TT_FFMPEG`, then every folder on PATH. Chocolatey puts small launchers on PATH, so its real programs are tried first.
+pub fn find_tools() -> Option<Tools> needs { std.sys.Env, std.sys.Fs } {
+    let places: Vec<str> = []
+    if std.sys.Env.var("TT_FFMPEG") is .Some(p) { places.push(p.clone()) }
+    if std.sys.Env.var("ChocolateyInstall") is .Some(p) { places.push("$p/lib/ffmpeg/tools/ffmpeg/bin") }
+    if std.sys.Env.var("PATH") is .Some(p) { for d in p.split(";") { if !d.is_empty() { places.push(d.clone()) } } }
+    for d in places {
+        let ffmpeg = "$d/ffmpeg.exe"
+        let ffprobe = "$d/ffprobe.exe"
+        if there(ffmpeg) && there(ffprobe) { return .Some(Tools { ffmpeg, ffprobe }) }
+    }
+    .None
+}
+
+pub fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+pub fn nap(ms: i64) needs { std.tasks.Tasks } {
+    try { std.tasks.sleep(std.time.Duration { ns: ms * 1_000_000 })? } catch { std.tasks.Cancelled { .. } => {} }
+}
+
+/// A program's whole output as text. None if it failed.
+fn output(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.argv_command(args)
+        cmd.stdout = std.sys.Stream.Capture
+        let o = std.sys.Process.run(cmd)?
+        .Some(std.text.from_utf8_lossy(o.stdout))
+    } catch { _ => .None }
+}
+
+/// What a video is, from its headers.
+@derive(Copy, Eq) pub struct Info { pub width: u64 = 0, pub height: u64 = 0, pub start: i64 = 0, pub length: i64 = 0, pub hd: bool = false, pub sound: bool = false }
+
+pub fn probe(t: Tools, path: str) -> Option<Info> needs { std.sys.Process } {
+    let .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-show_entries", "stream=codec_type,width,height,color_space:format=start_time,duration", "-of", "default=nw=1", path.clone()]) else { return .None }
+    read_info(text)
+}
+
+/// Reads ffprobe's `name=value` lines.
+fn read_info(text: str) -> Option<Info> {
+    let i = Info {}
+    let space = ""
+    for line in text.lines() {
+        let at = line.find("=") ?? continue
+        let name = line[0..at].clone()
+        let value = line[at + 1..line.len()].trim()
+        match name {
+            "width" => { if i.width == 0 { i.width = std.num.parse_u64(value) ?? 0 } }
+            "height" => { if i.height == 0 { i.height = std.num.parse_u64(value) ?? 0 } }
+            "color_space" => { if space.is_empty() { space = value.clone() } }
+            "codec_type" => { if value == "audio" { i.sound = true } }
+            "start_time" => { i.start = core.micros(value) ?? 0 }
+            "duration" => { i.length = core.micros(value) ?? 0 }
+            _ => {}
+        }
+    }
+    i.hd = space == "bt709" || (space.starts_with("unknown") && i.height >= 720)
+    if i.width == 0 || i.height == 0 { .None } else { .Some(i) }
+}
+
+/// Every frame's time.
+pub fn times(t: Tools, path: str) -> Option<core.Frames> needs { std.sys.Process } {
+    let .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path.clone()]) else { return .None }
+    let f = core.Frames.parse(text)
+    if f.len() == 0 { .None } else { .Some(move f) }
+}
+
+/// FFmpeg turning frames from `from` on into JPEGs `tall` high. `one` stops after the first.
+fn jpegs(t: Tools, path: str, info: Info, from: i64, tall: u64, one: bool) -> Vec<str> {
+    let ms = std.num.max(from - info.start, 0) / 1000
+    let part = ms % 1000
+    let zeros = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
+    let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin"]
+    if ms > 0 { args.push("-ss"); args.push("${ms / 1000}.$zeros$part") }
+    let matrix = if info.hd { "in_color_matrix=bt709:" } else { "" }
+    let size = if tall == info.height { "iw:ih" } else { "-2:$tall" }
+    for a in ["-copyts", "-i", path.clone(), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=$size:flags=bilinear:${matrix}out_color_matrix=bt601:out_range=pc", "-fps_mode", "passthrough", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", if one { "2" } else { "3" }] { args.push(a.clone()) }
+    if one { args.push("-frames:v"); args.push("1") }
+    for a in ["-avoid_negative_ts", "disabled", "-cluster_time_limit", "100", "-f", "matroska", "-"] { args.push(a.clone()) }
+    args
+}

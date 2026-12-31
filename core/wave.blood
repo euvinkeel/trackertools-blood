@@ -1,0 +1,56 @@
+/// The picture of the sound.
+namespace core
+
+/// Loudest value in every run of samples. Level 0 has one value per `RUN` samples, each next level one per four of the last.
+pub struct Peaks { pub levels: Vec<Vec<u8>> = [[]], pub samples: u64 = 0, priv top: u32 = 0, priv held: u64 = 0 }
+
+pub fn Peaks.new() -> Peaks { Peaks {} }
+
+pub const RUN: u64 = 128
+
+/// Adds stereo samples.
+pub fn Peaks.add(mut p: Peaks, pcm: [i16]) {
+    let n = pcm.len / 2
+    for i in 0..n {
+        for c in 0..2u64 {
+            let v = pcm[i * 2 + c].to_i32()
+            let a = (if v < 0 { -v } else { v }).to_u32()
+            if a > p.top { p.top = a }
+        }
+        p.held += 1
+        if p.held == RUN {
+            let v = std.num.min(p.top >> 7, 255u32).to_u8()
+            p.top = 0
+            p.held = 0
+            p.push(v)
+        }
+    }
+    p.samples += n
+}
+
+priv fn Peaks.push(mut p: Peaks, v: u8) {
+    p.levels[0].push(v)
+    let k: u64 = 0
+    while p.levels[k].len() % 4 == 0 {
+        let n = p.levels[k].len()
+        let m: u8 = 0
+        for i in n - 4..n { m = std.num.max(m, p.levels[k][i]) }
+        if k + 1 == p.levels.len() { p.levels.push([]) }
+        k += 1
+        p.levels[k].push(m)
+    }
+}
+
+/// The loudest value between two samples, give or take a sixteenth of their distance.
+pub fn Peaks.loudest(p: Peaks, from: i64, to: i64) -> u8 {
+    if to <= 0 || from >= p.samples.to_i64() { return 0u8 }
+    let a = std.num.max(from, 0).to_u64()
+    let b = std.num.max(to.to_u64(), a + 1)
+    let k: u64 = 0
+    let run = RUN
+    while k + 1 < p.levels.len() && run * 64 <= b - a { run *= 4; k += 1 }
+    let m: u8 = 0
+    let last = p.levels[k].len()
+    for i in a / run..std.num.min((b - 1) / run + 1, last) { m = std.num.max(m, p.levels[k][i]) }
+    m
+}

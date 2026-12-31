@@ -1,0 +1,107 @@
+namespace video
+
+/// One decoded picture.
+pub struct Picture { pub frame: u64 = 0, pub px: Vec<u8> = [], pub w: u64 = 0, pub h: u64 = 0 }
+
+/// An open video: what the window wants, and what the workers have ready. Every worker and the window share one, behind a lock held only to look or to swap.
+pub struct Reel {
+    pub path: str
+    pub dir: str
+    pub info: Info = Info {}
+    pub frames: core.Frames = core.Frames { at: [] }
+    pub tall: u64 = 0
+    pub spots: Vec<core.Spot> = []
+    pub built: u64 = 0
+    /// How far before a frame to start reading so as not to land past it. Grows when a file seeks badly.
+    pub lead: i64 = 0
+    pub held: Vec<core.Held> = []
+    pub pictures: Vec<Picture> = []
+    pub want: u64 = 0
+    pub back: bool = false
+    pub ahead: u64 = 2
+    pub shown: Option<u64> = .None
+    /// The original frame to fetch: set when the playhead rests.
+    pub rest: Option<u64> = .None
+    pub sharp: Option<Picture> = .None
+    /// Nanoseconds the last sharp picture took to decode, for choosing the proxy size.
+    pub sharp_ns: u64 = 0
+    pub peaks: core.Peaks = core.Peaks.new()
+    pub sound_done: bool = false
+    pub saved: bool = true
+    pub trouble: Option<str> = .None
+    pub decoded: u64 = 0
+    pub decode_ns: u64 = 0
+    pub stop: bool = false
+}
+
+/// Marks frames `from` up to `to` as shown by `s`, where nothing is built yet.
+pub fn Reel.fill(mut r: Reel, from: u64, to: u64, s: core.Spot) {
+    for f in from..std.num.max(from, to) { if r.spots[f].len == 0 { r.spots[f] = s; r.built += 1; r.saved = false } }
+}
+
+pub fn Reel.is_built(r: Reel, f: u64) -> bool { f < r.spots.len() && r.spots[f].len > 0 }
+
+/// Where to start reading for frame `f`: half a frame early, and `lead` before that.
+pub fn Reel.start(r: Reel, f: u64) -> i64 { r.frames.time(f) - (r.frames.step() / 2.0).to_i64() - r.lead }
+
+/// Starts further back from now on. False if reading already starts at the beginning.
+pub fn Reel.lead_more(mut r: Reel, f: u64) -> bool {
+    if r.start(f) <= r.info.start { return false }
+    r.lead = if r.lead == 0 { 3_000_000 } else { r.lead * 4 }
+    true
+}
+
+pub fn Reel.fail(mut r: Reel, why: str) { if r.trouble is .None { r.trouble = .Some(why.clone()) } }
+
+/// Makes room for decoded pictures: up to 256 MB, at least 8 and at most 32.
+pub fn Reel.make_room(mut r: Reel) {
+    let w = r.info.width * r.tall / std.num.max(r.info.height, 1)
+    let n = std.num.clamp(268_435_456 / std.num.max(w * r.tall * 4, 1), 8, 32)
+    r.held = []
+    r.pictures = []
+    for _ in 0..n { r.held.push(.Empty); r.pictures.push(Picture {}) }
+}
+
+priv const MAGIC: u64 = 0x3158_4544_4E49_5454
+
+/// The list of what is built, as saved next to the proxy.
+pub fn Reel.to_bytes(r: Reel) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(80 + r.spots.len() * 20)
+    for v in [MAGIC, r.tall, r.info.width, r.info.height, r.info.start.to_u64(), r.info.length.to_u64(), if r.info.hd { 1 } else { 0 }, if r.info.sound { 1 } else { 0 }, if r.sound_done { 1 } else { 0 }, r.spots.len()] { b.push_u64_le(v) }
+    for i in 0..r.spots.len() {
+        b.push_u64_le(r.frames.at[i].to_u64())
+        b.push_u64_le(r.spots[i].at)
+        b.push_u32_le(r.spots[i].len.to_u32())
+    }
+    b
+}
+
+priv fn u64_at(b: [u8], at: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..8u64 { v = v | (b[at + i].to_u64() << (8 * i)) }
+    v
+}
+
+/// Takes up what an earlier visit built. False if the bytes are not a whole list, or point past `size`, the proxy file's length.
+pub fn Reel.from_bytes(mut r: Reel, b: [u8], size: u64) -> bool {
+    if b.len < 80 || u64_at(b, 0) != MAGIC { return false }
+    let n = u64_at(b, 72)
+    if n == 0 || n > b.len || b.len != 80 + n * 20 { return false }
+    let at: Vec<i64> = []
+    let spots: Vec<core.Spot> = []
+    let built: u64 = 0
+    for i in 0..n {
+        let p = 80 + i * 20
+        let s = core.Spot { at: u64_at(b, p + 8), len: u64_at(b, p + 12) >> 32 }
+        if s.len > 0 { built += 1; if s.at + s.len > size { return false } }
+        at.push(u64_at(b, p).to_i64())
+        spots.push(s)
+    }
+    r.tall = u64_at(b, 8)
+    r.info = Info { width: u64_at(b, 16), height: u64_at(b, 24), start: u64_at(b, 32).to_i64(), length: u64_at(b, 40).to_i64(), hd: u64_at(b, 48) == 1, sound: u64_at(b, 56) == 1 }
+    r.sound_done = u64_at(b, 64) == 1
+    r.frames = core.Frames { at }
+    r.spots = spots
+    r.built = built
+    true
+}

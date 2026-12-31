@@ -1,0 +1,21 @@
+#!/bin/sh
+# Downloads the pinned Blood into .toolchain/ and checks its SHA-256.
+set -eu
+ver=0.0.28
+root=$(cd "$(dirname "$0")/.." && pwd)
+case "$(uname -s) $(uname -m)" in
+  "Darwin arm64")  host=macos-arm64;    ext=tar.gz; sum=$(cat "$root/tools/blood-sums" | awk '/macos-arm64/{print $1}') ;;
+  "Linux aarch64") host=linux-arm64;    ext=tar.gz; sum=$(cat "$root/tools/blood-sums" | awk '/linux-arm64/{print $1}') ;;
+  "Linux x86_64")  host=linux-x86_64;   ext=tar.gz; sum=$(cat "$root/tools/blood-sums" | awk '/linux-x86_64/{print $1}') ;;
+  MINGW*|MSYS*)    host=windows-x86_64; ext=zip;    sum=$(cat "$root/tools/blood-sums" | awk '/windows-x86_64/{print $1}') ;;
+  *) echo "no Blood $ver for this machine" >&2; exit 1 ;;
+esac
+dir="$root/.toolchain/blood-$ver"
+[ -d "$dir" ] && { echo "already there: $dir"; exit 0; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$ver/blood-$ver-$host.$ext" -o "$tmp/a"
+got=$( (sha256sum "$tmp/a" 2>/dev/null || shasum -a 256 "$tmp/a") | awk '{print $1}')
+[ "$got" = "$sum" ] || { echo "checksum mismatch: $got" >&2; exit 1; }
+mkdir -p "$dir"
+if [ "$ext" = zip ]; then "$SYSTEMROOT/System32/tar.exe" -xf "$(cygpath -w "$tmp/a")" -C "$(cygpath -w "$dir")"; else tar -xzf "$tmp/a" -C "$dir"; fi
+"$root/tools/blood" --version

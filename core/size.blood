@@ -1,0 +1,32 @@
+/// How big proxy pictures are.
+namespace core
+
+@derive(Copy, Eq, Show) pub enum Size { Auto, P720, P1080, Original }
+
+/// The proxy height for a `w` x `h` video. Auto takes the largest that this computer can decode and show in 14 ms, given how long it took to decode `pixels` pixels.
+pub fn Size.height(s: Size, w: u64, h: u64, pixels: u64, took_ns: u64) -> u64 {
+    match s {
+        .P720 => std.num.min(720, h)
+        .P1080 => std.num.min(1080, h)
+        .Original => h
+        .Auto => {
+            let each = took_ns.to_f64() / std.num.max(pixels, 1).to_f64() + SHOW_NS
+            for tall in [h, 1440, 1080] {
+                if tall <= h && each * (tall * tall).to_f64() * w.to_f64() / h.to_f64() <= 14_000_000.0 { return tall }
+            }
+            std.num.min(720, h)
+        }
+    }
+}
+
+/// Handing one pixel to the graphics card, measured: 8.3 to 10.6 ms for a 4K picture.
+priv const SHOW_NS: f64 = 1.2
+
+/// Names a file's cache folder: the same path, size and age give the same name.
+pub fn fingerprint(s: str) -> str {
+    let h: u64 = 0xcbf29ce484222325
+    for b in std.bytes.of_str(s) { h = (h ^ b.to_u64()).wrapping_mul(0x100000001b3) }
+    let out = std.bytes.Bytes.new()
+    out.push_hex(h, 16, .Lower)
+    out.into_str_lossy()
+}

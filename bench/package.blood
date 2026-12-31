@@ -1,0 +1,11 @@
+/// Runs the video workers on a real clip without a window, and measures them.
+Package {
+    name: "bench"
+    version: "0.1.0"
+    entry: "bench.main"
+    caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
+    deps: [
+        Dep { name: "core", source: .Workspace }
+        Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+    ]
+}

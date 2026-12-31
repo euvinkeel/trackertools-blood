@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs the pinned Blood. `tools/get-blood` installs it.
+here=$(cd "$(dirname "$0")/.." && pwd)
+for b in "$here/.toolchain/blood-0.0.28/bin/blood.exe" "$here/.toolchain/blood-0.0.28/blood"; do
+  [ -x "$b" ] && BLOOD_TOOLCHAIN=local exec "$b" "$@"
+done
+echo "Blood 0.0.28 is missing. Run tools/get-blood" >&2; exit 1

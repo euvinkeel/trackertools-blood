@@ -1,0 +1,44 @@
+/// The part of the timeline on screen.
+namespace core
+
+/// `from` is the frame at the left edge, `each` how many frames one pixel covers.
+@derive(Copy, Eq, Show) pub struct Lens { pub from: f64 = 0.0, pub each: f64 = 1.0 }
+
+pub fn Lens.x(l: Lens, frame: f64) -> f64 { (frame - l.from) / l.each }
+pub fn Lens.frame(l: Lens, x: f64) -> f64 { l.from + x * l.each }
+
+pub fn Lens.fit(count: u64, width: f64) -> Lens { Lens { from: 0.0, each: std.num.max(count, 1).to_f64() / std.num.max(width, 1.0) } }
+
+/// Keeps the whole video in reach: never wider than it, never closer than 40 pixels a frame.
+pub fn Lens.settle(l: Lens, count: u64, width: f64) -> Lens {
+    let widest = Lens.fit(count, width).each
+    let each = if l.each > widest { widest } else if l.each < 0.025 { std.num.min(0.025, widest) } else { l.each }
+    let last = count.to_f64() - width * each
+    let from = if l.from > last { last } else { l.from }
+    Lens { from: if from < 0.0 { 0.0 } else { from }, each }
+}
+
+/// Zooms by `by` (above 1 shows more), holding the frame under `x` still.
+pub fn Lens.zoom(l: Lens, x: f64, by: f64, count: u64, width: f64) -> Lens {
+    let each = Lens { from: 0.0, each: l.each * by }.settle(count, width).each
+    Lens { from: l.frame(x) - x * each, each }.settle(count, width)
+}
+
+/// Frames between ruler marks, so labels stay at least `room` pixels apart: 1, 2, 5, 10 frames, then whole seconds and minutes.
+pub fn Lens.marks(l: Lens, fps: f64, room: f64) -> f64 {
+    let need = room * l.each
+    for n in [1.0f64, 2.0, 5.0, 10.0] { if n >= need && n < fps { return n } }
+    for s in [0.5f64, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0] { if s * fps >= need { return s * fps } }
+    36000.0 * fps
+}
+
+/// `m:ss.ff`, or `h:mm:ss.ff` from an hour up. `ff` counts frames within the second.
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn stamp(us: i64, step: f64) -> str {
+    let t = if us < 0 { 0i64 } else { us }
+    let s = t / 1_000_000
+    let ff = std.f64.floor((t % 1_000_000).to_f64() / step + 0.01).to_i64()
+    let m = s / 60
+    if m >= 60 { "${m / 60}:${two(m % 60)}:${two(s % 60)}.${two(ff)}" } else { "$m:${two(s % 60)}.${two(ff)}" }
+}
