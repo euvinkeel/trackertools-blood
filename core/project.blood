@@ -30,7 +30,7 @@ namespace core
     /// Followed with the mouse. The strokes are kept beside the project, by number, each laid over the ones before it.
     Sketch { strokes: Vec<u64>, feel: Feel }
     /// Painted over, followed by CoTracker.
-    Paint { strokes: Vec<Brush> }
+    Paint { strokes: Vec<Brush>, dots: u64 }
     /// Found by its looks.
     Pattern { looks: Vec<Example> }
 }

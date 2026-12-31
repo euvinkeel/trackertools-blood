@@ -1,0 +1,95 @@
+/// What the window and the tracker tell each other.
+namespace track
+
+@derive(Eq, Show) pub enum State {
+    /// CoTracker isn't installed.
+    Missing
+    /// It is being installed. `what` is the step.
+    Installing { what: str }
+    Resting, Starting, Working
+    Broken { why: str }
+}
+
+pub struct Board {
+    /// Where this video's traces are kept.
+    pub dir: str = ""
+    /// Everything that should be followed, for as long as it is on this list.
+    pub want: Vec<core.Stretch> = []
+    pub traces: Vec<core.Trace> = []
+    /// Grows whenever `traces` changes.
+    pub version: u64 = 0
+    pub state: State = .Resting
+    /// Frames followed in this run, of how many, and how many a second.
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub rate: f64 = 0.0
+    /// The owner asked for CoTracker to be installed.
+    pub install: bool = false
+    pub stop: bool = false
+}
+
+/// How far a dot may land outside a paint, or stray from the others, in pixels of a video `wide` across.
+pub fn slack(wide: u64) -> f64 { std.num.max(wide.to_f64() / 960.0, 1.0) }
+
+pub fn Board.find(b: Board, key: str) -> Option<u64> { for i in 0..b.traces.len() { if b.traces[i].key == key { return .Some(i) } } ; .None }
+
+pub fn Board.wants(b: Board, key: str) -> bool { for s in b.want { if s.key() == key { return true } } ; false }
+
+/// The first stretches still to be followed that go the same way and share frames: one run does them all.
+pub fn Board.next(b: Board) -> Vec<core.Stretch> {
+    let left: Vec<core.Stretch> = []
+    for s in b.want { if s.dots.len() > 0 && !(b.find(s.key()) is .Some(i) && b.traces[i].done) { left.push(s.clone()) } }
+    if left.is_empty() { return [] }
+    // Forwards first.
+    let start: u64 = 0
+    for i in 0..left.len() { if left[i].to >= left[i].from { start = i; break } }
+    let back = left[start].to < left[start].from
+    let lo = std.num.min(left[start].from, left[start].to)
+    let hi = std.num.max(left[start].from, left[start].to)
+    let taken: Vec<bool> = Vec.filled<bool>(left.len(), false)
+    let out: Vec<core.Stretch> = []
+    let dots: u64 = 0
+    let grew = true
+    while grew {
+        grew = false
+        for i in 0..left.len() {
+            if taken[i] || (left[i].to < left[i].from) != back { continue }
+            let a = std.num.min(left[i].from, left[i].to)
+            let z = std.num.max(left[i].from, left[i].to)
+            if a > hi + 1 || z + 1 < lo || (dots > 0 && dots + left[i].dots.len() / 2 > MOST) { continue }
+            taken[i] = true
+            grew = true
+            dots += left[i].dots.len() / 2
+            lo = std.num.min(lo, a)
+            hi = std.num.max(hi, z)
+            out.push(left[i].clone())
+        }
+    }
+    out
+}
+
+/// Dots in one run at most.
+pub const MOST: u64 = 6000
+
+/// A trace as a file: where it goes, its dots, then what the model said.
+fn to_bytes(t: core.Trace) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(32 + t.dots.len() * 8 + t.at.len() * 4)
+    for v in [MAGIC, t.from, t.to, t.dots.len()] { b.push_u64_le(v) }
+    for d in t.dots { b.push_u64_le(d.to_bits()) }
+    for v in t.at { b.push_u32_le(v.to_bits()) }
+    b
+}
+
+/// The trace of `s`, if these bytes are all of it.
+fn from_bytes(s: core.Stretch, b: [u8]) -> Option<core.Trace> {
+    let n = s.dots.len()
+    if b.len != 32 + n * 8 + s.long() * n / 2 * 12 || std.bytes.load_u64_le(b, 0) != MAGIC || std.bytes.load_u64_le(b, 8) != s.from || std.bytes.load_u64_le(b, 16) != s.to { return .None }
+    let t = core.Trace.new(s)
+    let from = 32 + n * 8
+    t.at = Vec.with_capacity<f32>((b.len - from) / 4)
+    for i in 0..(b.len - from) / 4 { t.at.push(std.f32.from_bits(std.bytes.load_u32_le(b, from + i * 4))) }
+    t.done = true
+    .Some(move t)
+}
+
+priv const MAGIC: u64 = 0x3143_5254_4442_5454

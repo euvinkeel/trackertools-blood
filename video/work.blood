@@ -1,12 +1,12 @@
 /// The workers. Each runs until `stop`.
 namespace video
 
-priv fn stopped(reel: std.sync.Mutex<Reel>) -> bool { reel.with { mut r => r.stop } }
+pub fn stopped(reel: std.sync.Mutex<Reel>) -> bool { reel.with { mut r => r.stop } }
 
-@derive(Copy) priv enum Pull { Data, Wait, End }
+@derive(Copy) pub enum Pull { Data, Wait, End }
 
 /// Takes what FFmpeg has written, waiting at most 10 ms, so a worker always notices it should stop.
-priv fn pull(mut c: std.sys.IoChild, mut into: std.bytes.Bytes) -> Pull {
+pub fn pull(mut c: std.sys.IoChild, mut into: std.bytes.Bytes) -> Pull {
     try { if c.read_stdout_within(mut into, 10_000_000)? == 0 { .End } else { .Data } } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { .Wait } else { .End } }
 }
 

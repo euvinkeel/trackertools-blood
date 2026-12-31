@@ -91,6 +91,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() < 2 { std.sys.Stdio.eprintln("bench CLIP CACHE [auto|720|1080|original] [first number]"); return 2u8 }
         let .Some(tools) = video.find_tools() else { std.sys.Stdio.eprintln("no FFmpeg"); return 2u8 }
+        if args.len() > 4 && args[2] == "dots" { dots(args[0], args[1], tools, args); return 0u8 }
         let size = if args.len() < 3 { core.Size.Auto } else { match args[2] { "720" => core.Size.P720, "1080" => core.Size.P1080, "original" => core.Size.Original, _ => core.Size.Auto } }
         let first = if args.len() < 4 { 0 } else { std.num.parse_u64(args[3]) ?? 0 }
         let reel = std.sync.Mutex.new(video.Reel { path: args[0].clone(), dir: "" })

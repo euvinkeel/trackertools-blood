@@ -1,4 +1,4 @@
 Workspace {
-    members: ["core", "video", "win", "app", "bench"]
+    members: ["core", "video", "track", "win", "app", "bench"]
     toolchain: "0.0.28"
 }

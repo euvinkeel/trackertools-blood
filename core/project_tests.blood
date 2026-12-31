@@ -120,7 +120,7 @@ test "a project comes back from its file, whatever it holds" {
     assert h.do(.Add { object: point("a \"quoted\" é", 3, 1.25, -7.5) }, 100)
     assert h.do(.Add { object: Object { id: 0, name: "pic", last: 40, follows: .None, pins: [Pin { frame: 0, at: Pose {} }], kind: .Media { file: "C:/x/é.png", w: 10.0, h: 20.0 } } }, 100)
     assert h.do(.Add { object: Object { id: 0, name: "s", last: 40, kind: .Sketch { strokes: [1, 2], feel: Feel {} } } }, 100)
-    assert h.do(.Add { object: Object { id: 0, name: "p", last: 40, guide: .Some(3), kind: .Paint { strokes: [Brush { frame: 2, size: 12.0, xy: [1.0, 2.0, 3.5, 4.0] }] } } }, 100)
+    assert h.do(.Add { object: Object { id: 0, name: "p", last: 40, guide: .Some(3), kind: .Paint { strokes: [Brush { frame: 2, size: 12.0, xy: [1.0, 2.0, 3.5, 4.0] }], dots: 200 } } }, 100)
     assert h.do(.Add { object: Object { id: 0, name: "l", last: 40, kind: .Pattern { looks: [Example { frame: 1, x: 2.0, y: 3.0, w: 4.0, h: 5.0 }] } } }, 100)
     assert h.do(.In { at: .Some(4) }, 100)
     assert Project.read(h.now.text()) == .Some(h.now)

@@ -1,0 +1,95 @@
+namespace core
+
+priv fn blob(frame: u64, x: f64, y: f64) -> Brush { Brush { frame, size: 20.0, xy: [x, y] } }
+
+/// Plays the model: every dot moves by `way(frame)`, except the first `lost` dots, which slide off.
+priv fn play(s: Stretch, way: |u64| -> Shift, lost: u64) -> Trace {
+    let t = Trace.new(s)
+    let start = way(s.from)
+    // Where each dot sits on the thing, from its place on frame `from`.
+    for i in 0..s.long() {
+        let f = if s.to < s.from { s.from - i } else { s.from + i }
+        let m = way(f)
+        for k in 0..s.dots.len() / 2 {
+            let d = start.a * start.a + start.b * start.b
+            let ex = s.dots[k * 2] - start.x
+            let ey = s.dots[k * 2 + 1] - start.y
+            let (x, y) = m.of((start.a * ex + start.b * ey) / d, (start.a * ey - start.b * ex) / d)
+            let off = if k < lost { 9.0 * i.to_f64() } else { 0.0 }
+            t.at.push((x + off).to_f32()); t.at.push((y - off).to_f32()); t.at.push(0.9f32)
+        }
+    }
+    t
+}
+
+/// Turns 0.02 a frame about its own middle, moves right 5 pixels a frame, and grows a little.
+priv fn way(f: u64) -> Shift {
+    let g = f.to_f64()
+    let k = 1.0 + 0.002 * g
+    Shift { a: k * std.f64.cos(0.02 * g), b: k * std.f64.sin(0.02 * g), x: 300.0 + 5.0 * g, y: 200.0 }
+}
+
+test "dots cover what was painted, evenly, and never more than asked" {
+    let stroke = Brush { frame: 3, size: 15.0, xy: [100.0, 100.0, 300.0, 100.0, 300.0, 250.0] }
+    for most in [10u64, 200, 2000] {
+        let d = spread([stroke.clone()], most)
+        let n = d.len() / 2
+        assert n <= most && n * 10 >= most * 6
+        for k in 0..n { assert painted([stroke.clone()], d[k * 2], d[k * 2 + 1], 0.001) }
+    }
+    assert spread([Brush { frame: 0, size: 0.2, xy: [5.0, 5.0] }], 100).len() >= 2
+}
+
+test "painting again redoes only the stretches next to it" {
+    let a = [blob(100, 300.0, 200.0), blob(200, 400.0, 200.0)]
+    let b = [blob(100, 300.0, 200.0), blob(200, 400.0, 200.0), blob(150, 350.0, 200.0)]
+    let was = stretches(a, 50, 0, 500)
+    let now = stretches(b, 50, 0, 500)
+    assert was.len() == 3 && now.len() == 4
+    let old: Vec<str> = []
+    for s in was { old.push(s.key()) }
+    let same: u64 = 0
+    for s in now { if old.contains(s.key()) { same += 1 } }
+    // Back to the start and on to the end stay.
+    assert same == 2
+}
+
+test "many dots give one motion, both ways, past half a turn, with some dots lost" {
+    let strokes = [blob(200, way(200).x, way(200).y)]
+    let all = stretches(strokes, 60, 0, 400)
+    let traces: Vec<Trace> = []
+    for s in all { let t = play(s, { f => way(f) }, 12); t.fit(2.0); t.done = true; traces.push(move t) }
+    let p = traced(1, strokes, all, traces, 2.0)
+    for f in 0..401u64 {
+        let assert .Some(s) = p.at(f)
+        let m = way(f)
+        assert std.f64.abs(s.at.x - m.x) < 0.01 && std.f64.abs(s.at.y - m.y) < 0.01
+        assert std.f64.abs(s.at.turn - (f.to_f64() - 200.0) * 0.02) < 0.001
+        assert std.f64.abs(s.at.scale - m.scale() / way(200).scale()) < 0.001
+        assert s.sure
+    }
+}
+
+test "between two paints only the dots that land on the second count" {
+    let strokes = [blob(0, way(0).x, way(0).y), blob(50, way(50).x, way(50).y)]
+    let all = stretches(strokes, 60, 0, 80)
+    let traces: Vec<Trace> = []
+    // More than half of the dots slide off, so a vote alone would follow them.
+    for s in all { let t = play(s, { f => way(f) }, if s.from == 0 { 40 } else { 0 }); t.fit(2.0); t.land(s.onto, 2.0); t.done = true; traces.push(move t) }
+    assert traces[0].on.len() < 25 && !traces[0].on.is_empty()
+    let p = traced(1, strokes, all, traces, 2.0)
+    for f in 0..81u64 { let assert .Some(s) = p.at(f); assert std.f64.abs(s.at.x - way(f).x) < 0.5 }
+}
+
+test "a paint nothing reached starts again there, and the way to it isn't sure" {
+    let strokes = [blob(0, way(0).x, way(0).y), blob(50, 900.0, 700.0)]
+    let all = stretches(strokes, 30, 0, 60)
+    let traces: Vec<Trace> = []
+    for s in all { let t = play(s, { f => if s.from == 0 { way(f) } else { Shift { x: f.to_f64() * 2.0 } } }, 0); t.fit(2.0); t.land(s.onto, 2.0); t.done = true; traces.push(move t) }
+    let p = traced(1, strokes, all, traces, 2.0)
+    let assert .Some(a) = p.at(25)
+    let assert .Some(b) = p.at(50)
+    let assert .Some(c) = p.at(60)
+    assert !a.sure && b.sure
+    assert std.f64.abs(b.at.x - 900.0) < 0.5 && std.f64.abs(c.at.x - 920.0) < 0.5
+}

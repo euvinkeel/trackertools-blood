@@ -1,0 +1,261 @@
+/// Runs CoTracker over the stretches on the board.
+namespace track
+
+/// Frames sent ahead of the answers. The worker holds more than this, so sending never waits for it.
+priv const AHEAD: u64 = 48
+
+/// Works until the board says stop: installs CoTracker if asked, and follows whatever is wanted.
+pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let failed: u64 = 0
+    let cleaned = false
+    while !(board.with { mut b => b.stop }) {
+        if (board.with { mut b => std.mem.replace(mut b.install, false) }) {
+            match install(board, h) {
+                .None => board.with { mut b => b.state = .Resting }
+                .Some(why) => board.with { mut b => b.state = .Broken { why } }
+            }
+        }
+        if !(reel.with { mut r => r.frames.len() > 0 }) || (board.with { mut b => b.state is .Broken { .. } }) { video.nap(30); continue }
+        if !cleaned { cleaned = true; tidy(board) }
+        load(board, reel)
+        if (board.with { mut b => b.next().is_empty() }) { video.nap(15); continue }
+        if !h.there() { board.with { mut b => b.state = .Missing }; video.nap(100); continue }
+        match serve(board, reel, tools, h) {
+            .None => { failed = 0 }
+            .Some(why) => {
+                failed += 1
+                // Once more by itself: a graphics driver that restarted is fine a moment later.
+                if failed > 1 { failed = 0; board.with { mut b => b.state = .Broken { why } } } else { video.nap(1500) }
+            }
+        }
+    }
+}
+
+/// Reads the traces kept from an earlier visit.
+priv fn load(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>) needs { std.sys.Fs } {
+    let far = slack(reel.with { mut r => r.info.width })
+    let (dir, left) = board.with { mut b =>
+        let v: Vec<core.Stretch> = []
+        for s in b.want { if b.find(s.key()) is .None { v.push(s.clone()) } }
+        (b.dir.clone(), move v)
+    }
+    for s in left {
+        let file = "$dir/${s.key()}.bin"
+        if !video.there(file) { continue }
+        let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => continue }
+        let .Some(t) = from_bytes(s, bytes) else { continue }
+        t.fit(far)
+        t.land(s.onto, far)
+        board.with { mut b => b.traces.push(t.clone()); b.version += 1 }
+    }
+}
+
+/// Deletes traces of this video that nothing uses any more. They can always be made again.
+priv fn tidy(board: std.sync.Mutex<Board>) needs { std.sys.Fs } {
+    let dir = board.with { mut b => b.dir.clone() }
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name.len() != 20 || !e.name.ends_with(".bin") { continue }
+        let key = e.name[0..16].clone()
+        if !(board.with { mut b => b.wants(key) }) { try { std.sys.Fs.remove("$dir/${e.name}")? } catch { std.sys.IoError { .. } => {} } }
+    }
+}
+
+/// Starts CoTracker and keeps it for as long as there is no trouble. Returns what went wrong, or None when told to stop.
+priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    board.with { mut b => b.state = .Starting }
+    let child = std.sys.spawn_io(std.sys.argv_command([h.python.clone(), "-E", "-s", "-B", h.worker.clone(), h.weights.clone()]), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .Some("CoTracker didn't start.") }
+    defer std.sys.IoChild.abort(move child)
+    let inbox = std.bytes.Bytes.new()
+    let number: u32 = 0
+    let ready = false
+    let began = std.sys.Clock.now()
+    while !(board.with { mut b => b.stop || b.install }) {
+        if !ready {
+            match video.pull(mut child, mut inbox) { .End => return .Some(last_words(mut child)), _ => {} }
+            if std.sys.Clock.now() - began > 120_000_000_000 { return .Some("CoTracker didn't start within two minutes.") }
+            match take(mut inbox) { .Some(.Ready) => { ready = true }, .Some(.Wrong { why }) => return .Some(why), _ => {} }
+            continue
+        }
+        load(board, reel)
+        let work = board.with { mut b => b.next() }
+        if work.is_empty() { board.with { mut b => b.state = .Resting }; video.nap(10); continue }
+        number += 1u32
+        if follow(board, reel, tools, mut child, mut inbox, number, work) is .Some(why) { return .Some(why) }
+    }
+    .None
+}
+
+priv enum Word { Ready, Window { run: u32, first: u64, frames: u64, dots: u64, from: u64 }, Done { run: u32 }, Wrong { why: str } }
+
+/// The next whole message. A window's numbers stay in `inbox` from `from` on, until `used`.
+priv fn take(mut inbox: std.bytes.Bytes) -> Option<Word> {
+    let b = inbox.view_of()
+    if b.len == 0 { return .None }
+    match b[0] {
+        65u8 => { inbox.consume(1); .Some(.Ready) }
+        68u8 => { if b.len < 5 { return .None }; let run = std.bytes.load_u32_le(b, 1); inbox.consume(5); .Some(.Done { run }) }
+        87u8 => {
+            if b.len < 17 { return .None }
+            let w = Word.Window { run: std.bytes.load_u32_le(b, 1), first: std.bytes.load_u32_le(b, 5).to_u64(), frames: std.bytes.load_u32_le(b, 9).to_u64(), dots: std.bytes.load_u32_le(b, 13).to_u64(), from: 17 }
+            let n = std.bytes.load_u32_le(b, 13).to_u64()
+            if b.len < 17 + n * 4 + n * std.bytes.load_u32_le(b, 9).to_u64() * 12 { .None } else { .Some(w) }
+        }
+        88u8 => { if b.len < 5 { return .None }; let n = std.bytes.load_u32_le(b, 1).to_u64(); if b.len < 5 + n { return .None }; .Some(.Wrong { why: std.text.from_utf8_lossy(b[5..5 + n].to_vec()) }) }
+        _ => .Some(.Wrong { why: "CoTracker said something that makes no sense." })
+    }
+}
+
+/// What it wrote before it stopped.
+priv fn last_words(mut child: std.sys.IoChild) -> str {
+    let b = std.bytes.Bytes.new()
+    while (try { child.read_stderr_within(mut b, 200_000_000)? > 0 } catch { std.sys.IoError { .. } => false }) {}
+    let last = ""
+    for line in std.text.from_utf8_lossy(b.view_of().to_vec()).lines() { if !line.trim().is_empty() { last = line.trim().clone() } }
+    if last.is_empty() { "CoTracker stopped." } else { "CoTracker stopped: $last" }
+}
+
+/// One run: its frames go out, and what became of the dots comes back.
+priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, mut child: std.sys.IoChild, mut inbox: std.bytes.Bytes, number: u32, work: [core.Stretch]) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let (wide, high, hd, fps) = reel.with { mut r => (r.info.width.to_f64(), r.info.height.to_f64(), r.info.hd, r.frames.rate()) }
+    let far = slack(wide.to_u64())
+    // Very large video is halved until its height is at most 1,440.
+    let half: u64 = 1
+    while high / half.to_f64() > 1440.0 { half = half * 2 }
+    let w = wide.to_u64() / half / 2 * 2
+    let h = high.to_u64() / half / 2 * 2
+    let kx = w.to_f64() / wide
+    let ky = h.to_f64() / high
+    let back = work[0].to < work[0].from
+    let a = work[0].from
+    let z = work[0].to
+    for s in work { a = if back { std.num.max(a, s.from) } else { std.num.min(a, s.from) }; z = if back { std.num.min(z, s.to) } else { std.num.max(z, s.to) } }
+    let total = core.gap(a, z) + 1
+    let traces: Vec<core.Trace> = []
+    let bases: Vec<u64> = []
+    let head = std.bytes.Bytes.new()
+    let n: u64 = 0
+    for s in work { bases.push(n); n += s.dots.len() / 2; traces.push(core.Trace.new(s)) }
+    head.push_byte(82u8)
+    head.push_u32_le(number)
+    head.push_u32_le(w.to_u32())
+    head.push_u32_le(h.to_u32())
+    head.push_u32_le(if hd { 1u32 } else { 0u32 })
+    head.push_u32_le(fps.to_f32().to_bits())
+    head.push_u32_le(n.to_u32())
+    for j in 0..work.len {
+        let s = work[j]
+        for k in 0..s.dots.len() / 2 {
+            head.push_u32_le(j.to_u32())
+            head.push_u32_le(core.gap(a, s.from).to_u32())
+            head.push_u32_le(core.gap(a, s.to).to_u32())
+            head.push_u32_le((s.dots[k * 2] * kx).to_f32().to_bits())
+            head.push_u32_le((s.dots[k * 2 + 1] * ky).to_f32().to_bits())
+        }
+    }
+    let sent = try { child.write_all(head.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    if !sent { return .Some(last_words(mut child)) }
+    board.with { mut b =>
+        b.state = .Working
+        b.done = 0
+        b.total = total
+        for t in traces { if b.find(t.key) is .Some(i) { b.traces[i] = core.Trace { key: t.key.clone(), from: t.from, to: t.to, dots: t.dots.clone(), on: t.on.clone() } } else { b.traces.push(t.clone()) } }
+        b.version += 1
+    }
+    let line = std.sync.Channel.new<Raw>(8)
+    let wrong: Option<str> = .None
+    let began = std.sys.Clock.now()
+    scope {
+        let feed = fork { source(reel, tools, a, z, w, h, line) }
+        let out: u64 = 0
+        let got: u64 = 0
+        let over = false
+        let told = false
+        while !over {
+            // Dropped as soon as something in it isn't wanted any more.
+            if (board.with { mut b => let keep = !b.stop; for t in traces { if !b.wants(t.key) { keep = false } }; !keep }) { break }
+            let idle = true
+            if out < total && out < got + AHEAD {
+                match line.try_recv() {
+                    .Ok(s) => {
+                        idle = false
+                        let ok = try { child.write_all([70u8])?; child.write_all(s.px)?; true } catch { std.sys.IoError { .. } => false }
+                        if !ok { wrong = .Some(last_words(mut child)); break }
+                        out += 1
+                    }
+                    .Err(e) => { if e is .Closed { wrong = .Some("FFmpeg couldn't read the video from frame $a."); break } }
+                }
+            }
+            if out == total && !told { told = true; let ok = try { child.write_all([69u8])?; true } catch { std.sys.IoError { .. } => false }; if !ok { wrong = .Some(last_words(mut child)); break } }
+            let size = inbox.len()
+            let end = try { child.read_stdout_within(mut inbox, if idle { 4_000_000 } else { 0 })? == 0 } catch { std.sys.IoError { kind, .. } => !(kind is .TimedOut) }
+            if end { wrong = .Some(last_words(mut child)); break }
+            if inbox.len() == size { continue }
+            while !over && take(mut inbox) is .Some(w) {
+                match w {
+                    .Ready => {}
+                    .Wrong { why } => { wrong = .Some(why); over = true }
+                    .Done { run } => { if run == number { over = true } }
+                    .Window { run, first, frames, dots, from } => {
+                        if run == number {
+                            read(inbox.view_of(), first, frames, dots, from, a, back, bases, mut traces, 1.0 / kx, 1.0 / ky)
+                            got = first + frames
+                            publish(board, work, mut traces, far)
+                            let ns = std.num.max(std.sys.Clock.now() - began, 1)
+                            board.with { mut b => b.done = got; b.rate = got.to_f64() * 1_000_000_000.0 / ns.to_f64() }
+                        }
+                        inbox.consume(17 + dots * 4 + dots * frames * 12)
+                    }
+                }
+            }
+        }
+        line.close()
+        while line.try_recv() is .Ok(_) {}
+        feed.join_ok()
+    }
+    std.sync.Channel.release(move line)
+    wrong
+}
+
+/// Puts a window's numbers in the traces they belong to.
+priv fn read(b: [u8], first: u64, frames: u64, dots: u64, from: u64, a: u64, back: bool, bases: [u64], mut traces: Vec<core.Trace>, kx: f64, ky: f64) {
+    let rows = from + dots * 4
+    for j in 0..bases.len {
+        let n = traces[j].dots.len() / 2
+        // A stretch's dots come and go together, so they stand in a row.
+        let at: Option<u64> = .None
+        for k in 0..dots { if std.bytes.load_u32_le(b, from + k * 4).to_u64() == bases[j] { at = .Some(k); break } }
+        let .Some(k0) = at else { continue }
+        let start = core.gap(a, traces[j].from)
+        for i in 0..frames {
+            let f = first + i
+            if f < start || f - start != traces[j].have() || f - start > core.gap(traces[j].from, traces[j].to) { continue }
+            for k in k0..k0 + n {
+                let p = rows + (i * dots + k) * 12
+                traces[j].at.push((std.f32.from_bits(std.bytes.load_u32_le(b, p)).to_f64() * kx).to_f32())
+                traces[j].at.push((std.f32.from_bits(std.bytes.load_u32_le(b, p + 4)).to_f64() * ky).to_f32())
+                traces[j].at.push(std.f32.from_bits(std.bytes.load_u32_le(b, p + 8)))
+            }
+        }
+    }
+}
+
+/// Fits what is new and hands it to the board. A finished stretch is saved.
+priv fn publish(board: std.sync.Mutex<Board>, work: [core.Stretch], mut traces: Vec<core.Trace>, far: f64) needs { std.sys.Fs } {
+    for j in 0..work.len {
+        if traces[j].done || traces[j].have() == traces[j].fits.len() { continue }
+        let was = traces[j].fits.len()
+        traces[j].fit(far)
+        let ended = traces[j].have() == work[j].long()
+        if ended { traces[j].land(work[j].onto, far); traces[j].done = true }
+        let dir = board.with { mut b =>
+            if b.find(traces[j].key) is .Some(i) {
+                for v in traces[j].at[was * traces[j].dots.len() / 2 * 3..traces[j].at.len()] { b.traces[i].at.push(v) }
+                if ended { b.traces[i].fits = traces[j].fits.clone(); b.traces[i].on = traces[j].on.clone(); b.traces[i].done = true }
+                else { for v in traces[j].fits[was..traces[j].fits.len()] { b.traces[i].fits.push(v) } }
+            }
+            b.version += 1
+            b.dir.clone()
+        }
+        if ended { try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/${traces[j].key}.bin", to_bytes(traces[j]).view_of())? } catch { std.sys.IoError { .. } => {} } }
+    }
+}

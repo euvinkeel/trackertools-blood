@@ -1,0 +1,46 @@
+/// Follows dots in a clip whose motion is known, without a window: `bench CLIP CACHE dots HOW-MANY FRAME [X Y RADIUS]`.
+namespace bench
+
+fn dots(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    let most = std.num.parse_u64(args[3]) ?? 200
+    let at = std.num.parse_u64(args[4]) ?? 0
+    let reel = std.sync.Mutex.new(video.Reel { path: clip.clone(), dir: "" })
+    let board = std.sync.Mutex.new(track.Board { dir: "$root/traces" })
+    let h = track.home(root, "track/worker.py")
+    scope {
+        let t1 = fork { video.build(reel, tools, root, .P720) { _ => .None } }
+        let t2 = fork { video.sharpen(reel, tools) }
+        let t3 = fork { track.run(board, reel, tools, h) }
+        while (reel.with { mut r => r.frames.len() == 0 && r.trouble is .None }) { video.nap(5) }
+        let (n, wide, high) = reel.with { mut r => (r.frames.len(), r.info.width.to_f64(), r.info.height.to_f64()) }
+        let brush = core.Brush { frame: at, size: number_at(args, 7, high / 8.0), xy: [number_at(args, 5, wide / 2.0), number_at(args, 6, high / 2.0)] }
+        let all = core.stretches([brush.clone()], most, 0, n - 1)
+        let count = all[0].dots.len() / 2
+        board.with { mut b => b.want = all.clone() }
+        let began = std.sys.Clock.now()
+        let first: u64 = 0
+        let last: u64 = 0
+        while true {
+            let (done, state, moved) = board.with { mut b => (b.next().is_empty(), b.state.clone(), b.done) }
+            if moved > 0 && first == 0 { first = std.sys.Clock.now() }
+            if done { last = std.sys.Clock.now(); break }
+            if state is .Broken { why } { std.sys.Stdio.eprintln("broken: $why"); break }
+            if state is .Missing { std.sys.Stdio.eprintln("CoTracker isn't there. Set TT_PYTHON and TT_WEIGHTS."); break }
+            video.nap(5)
+        }
+        if last > 0 {
+            std.sys.Stdio.eprintln("$count dots, $n frames: first answer after ${ms(first - began)}, then ${(n * 1_000_000_000) / std.num.max(last - first, 1)} frames a second")
+            let path = board.with { mut b => core.traced(1, [brush.clone()], all, b.traces, track.slack(wide.to_u64())) }
+            let text = ""
+            for f in 0..n { if path.at(f) is .Some(s) { text.push("$f ${s.at.x} ${s.at.y} ${s.at.scale} ${s.at.turn} ${s.sure}\n") } else { text.push("$f none\n") } }
+            try { std.sys.Stdio.write_out(text)? } catch { std.sys.IoError { .. } => {} }
+        }
+        reel.with { mut r => r.stop = true }
+        board.with { mut b => b.stop = true }
+        t1.join_ok(); t2.join_ok(); t3.join_ok()
+    }
+    let _ = std.sync.Mutex.into_inner(move reel)
+    let _ = std.sync.Mutex.into_inner(move board)
+}
+
+fn number_at(args: [str], i: u64, or: f64) -> f64 { if args.len > i { (std.num.parse_u64(args[i]) ?? 0).to_f64() } else { or } }

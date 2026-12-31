@@ -70,16 +70,30 @@ pub fn times(t: Tools, path: str) -> Option<core.Frames> needs { std.sys.Process
     if f.len() == 0 { .None } else { .Some(move f) }
 }
 
-/// FFmpeg turning frames from `from` on into JPEGs `tall` high. `one` stops after the first.
-fn jpegs(t: Tools, path: str, info: Info, from: i64, tall: u64, one: bool) -> Vec<str> {
+/// The first part of a command that reads the video from `from` on, keeping every frame's own time.
+priv fn reading(t: Tools, path: str, info: Info, from: i64) -> Vec<str> {
     let ms = std.num.max(from - info.start, 0) / 1000
     let part = ms % 1000
     let zeros = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
     let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin"]
     if ms > 0 { args.push("-ss"); args.push("${ms / 1000}.$zeros$part") }
+    for a in ["-copyts", "-i", path.clone(), "-map", "0:v:0", "-an", "-sn", "-dn"] { args.push(a.clone()) }
+    args
+}
+
+/// FFmpeg turning original frames from `from` on into plain yuv420p, `wide` x `high`.
+pub fn raw(t: Tools, path: str, info: Info, from: i64, wide: u64, high: u64) -> Vec<str> {
+    let args = reading(t, path, info, from)
+    for a in ["-vf", "scale=$wide:$high:flags=area:out_range=tv", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-allow_raw_vfw", "1", "-avoid_negative_ts", "disabled", "-f", "matroska", "-"] { args.push(a.clone()) }
+    args
+}
+
+/// FFmpeg turning frames from `from` on into JPEGs `tall` high. `one` stops after the first.
+fn jpegs(t: Tools, path: str, info: Info, from: i64, tall: u64, one: bool) -> Vec<str> {
+    let args = reading(t, path, info, from)
     let matrix = if info.hd { "in_color_matrix=bt709:" } else { "" }
     let size = if tall == info.height { "iw:ih" } else { "-2:$tall" }
-    for a in ["-copyts", "-i", path.clone(), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=$size:flags=bilinear:${matrix}out_color_matrix=bt601:out_range=pc", "-fps_mode", "passthrough", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", if one { "2" } else { "3" }] { args.push(a.clone()) }
+    for a in ["-vf", "scale=$size:flags=bilinear:${matrix}out_color_matrix=bt601:out_range=pc", "-fps_mode", "passthrough", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", if one { "2" } else { "3" }] { args.push(a.clone()) }
     if one { args.push("-frames:v"); args.push("1") }
     for a in ["-avoid_negative_ts", "disabled", "-cluster_time_limit", "100", "-f", "matroska", "-"] { args.push(a.clone()) }
     args

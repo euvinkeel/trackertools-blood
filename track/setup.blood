@@ -1,0 +1,85 @@
+/// Finds CoTracker, or installs it: a Python of its own, PyTorch, and Meta's weights, all in one folder of the app.
+namespace track
+
+priv const UV: str = "https://github.com/astral-sh/uv/releases/download/0.13.3/uv-x86_64-pc-windows-msvc.zip"
+priv const UV_SUM: str = "bb701bd35b586c45966654ea2703c9bd116a6a4fc0a8ca755bd644c2c41c5ebe"
+priv const WEIGHTS: str = "https://huggingface.co/facebook/cotracker3/resolve/bf55ea50d4390e1820a267f131cd6587240fb2c5/scaled_online.pth"
+priv const WEIGHTS_SUM: str = "205d34789f19699d64b22cf93f9b697f15f28d4025240e31532e504109837218"
+
+/// Where CoTracker is, or will be, and what its installer needs to know about this computer.
+@derive(Eq) pub struct Home { pub dir: str, pub python: str, pub weights: str, pub worker: str, nvidia: bool, env: Vec<str> }
+
+/// `root` is the app's data folder, and `worker` the program that runs the model. `TT_PYTHON` and `TT_WEIGHTS` point somewhere else, for development.
+pub fn home(root: str, worker: str) -> Home needs { std.sys.Fs, std.sys.Env } {
+    let dir = "$root/cotracker"
+    // Everything the installer downloads and unpacks stays in this folder.
+    let env: Vec<str> = ["UV_CACHE_DIR=$dir/work/uv", "UV_PYTHON_INSTALL_DIR=$dir/python", "UV_NO_CONFIG=1"]
+    for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+    Home {
+        python: std.sys.Env.var("TT_PYTHON") ?? "$dir/env/Scripts/python.exe"
+        weights: std.sys.Env.var("TT_WEIGHTS") ?? "$dir/scaled_online.pth"
+        nvidia: video.there("${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32/nvidia-smi.exe")
+        dir, worker: worker.clone(), env
+    }
+}
+
+pub fn Home.there(h: Home) -> bool needs { std.sys.Fs } { video.there(h.python) && video.there(h.weights) }
+
+/// Installs it. Returns what went wrong, if something did. What is already there is kept, so it can be tried again.
+priv fn install(board: std.sync.Mutex<Board>, h: Home) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let dir = h.dir.clone()
+    try { std.sys.Fs.make_dir_all("$dir/work")? } catch { std.sys.IoError { .. } => return .Some("Can't write to $dir.") }
+    let uv = "$dir/uv.exe"
+    if !video.there(uv) {
+        board.with { mut b => b.state = .Installing { what: "Getting the installer" } }
+        if fetch(board, h, UV, UV_SUM, "$dir/work/uv.zip") is .Some(why) { return .Some(why) }
+        if step(board, h, ["tar.exe", "-xf", "$dir/work/uv.zip", "-C", dir.clone(), "uv.exe"]) is .Some(why) { return .Some(why) }
+    }
+    let python = "$dir/env/Scripts/python.exe"
+    if !video.there(python) {
+        board.with { mut b => b.state = .Installing { what: "Getting Python" } }
+        if step(board, h, [uv.clone(), "venv", "--python", "3.12", "--managed-python", "$dir/env"]) is .Some(why) { return .Some(why) }
+    }
+    board.with { mut b => b.state = .Installing { what: "Getting PyTorch, 2.7 GB" } }
+    let index = "https://download.pytorch.org/whl/${if h.nvidia { "cu126" } else { "cpu" }}"
+    if step(board, h, [uv.clone(), "pip", "install", "--python", python, "--index-url", index, "torch==2.14.1", "numpy==2.5.2"]) is .Some(why) { return .Some(why) }
+    let weights = "$dir/scaled_online.pth"
+    if !video.there(weights) {
+        board.with { mut b => b.state = .Installing { what: "Getting CoTracker, 97 MB" } }
+        if fetch(board, h, WEIGHTS, WEIGHTS_SUM, weights) is .Some(why) { return .Some(why) }
+    }
+    // Downloads that are unpacked by now.
+    try { std.sys.Fs.remove_tree("$dir/work")? } catch { std.sys.IoError { .. } => {} }
+    .None
+}
+
+/// Downloads a file and checks that it is the one expected before giving it its name.
+priv fn fetch(board: std.sync.Mutex<Board>, h: Home, url: str, sum: str, to: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let part = "$to.part"
+    if step(board, h, ["curl.exe", "--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--proto-redir", "=https", "--output", part.clone(), url.clone()]) is .Some(why) { return .Some(why) }
+    try {
+        let got = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(part)?))
+        if got != sum { std.sys.Fs.remove(part)?; return .Some("The download of $url isn't the file it should be.") }
+        std.sys.Fs.rename(part, to)?
+        .None
+    } catch { std.sys.IoError { .. } => .Some("Can't write $to.") }
+}
+
+/// Runs a program to its end, or until the app closes. Its own last words if it failed.
+priv fn step(board: std.sync.Mutex<Board>, h: Home, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args.clone())
+    cmd.env = .Some(h.env.clone())
+    let how = std.sys.SpawnOptions.piped()
+    how.stderr = .MergeStdout
+    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return .Some("${args[0]} didn't start.") }
+    let said = std.bytes.Bytes.new()
+    while true {
+        match video.pull(mut child, mut said) { .End => break, _ => {} }
+        if (board.with { mut b => b.stop }) { std.sys.IoChild.abort(move child); return .Some("Stopped.") }
+    }
+    let ok = try { std.sys.IoChild.wait(move child)? == std.sys.Exit.Code { code: 0u8 } } catch { std.sys.IoError { .. } => false }
+    if ok { return .None }
+    let last = ""
+    for line in std.text.from_utf8_lossy(said.view_of().to_vec()).lines() { if !line.trim().is_empty() { last = line.trim().clone() } }
+    .Some(if last.is_empty() { "${args[0]} failed." } else { last })
+}

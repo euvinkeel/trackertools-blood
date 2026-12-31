@@ -1,0 +1,258 @@
+/// Paint tracking, without the model: where the dots go, and one motion made from many dots.
+///
+/// The brush lays dots on a frame. The model says where each dot went. Between two paints only the dots that travel from the first onto the second count, because the others slid off the thing. Every stretch from one paint to the next is worked out on its own, so painting again redoes only its neighbours.
+namespace core
+
+/// The dots painted on frame `from`, followed to frame `to`, which may lie before it. `onto`: `to` is painted too.
+@derive(Eq, Show) pub struct Stretch { pub from: u64, pub to: u64, pub dots: Vec<f64>, pub onto: Vec<Brush> = [] }
+
+/// What the model has to do for a stretch. Two stretches with the same key have the same traces.
+pub fn Stretch.key(s: Stretch) -> str { fingerprint("${s.from} ${s.to} ${s.dots}") }
+pub fn Stretch.long(s: Stretch) -> u64 { gap(s.from, s.to) + 1 }
+
+/// How far `x`, `y` is from a stroke's line.
+priv fn Brush.away(b: Brush, x: f64, y: f64) -> f64 {
+    let best = std.f64.MAX
+    let n = b.xy.len() / 2
+    for i in 0..n {
+        let ax = b.xy[i * 2]
+        let ay = b.xy[i * 2 + 1]
+        let j = std.num.min(i + 1, n - 1)
+        let dx = b.xy[j * 2] - ax
+        let dy = b.xy[j * 2 + 1] - ay
+        let l = dx * dx + dy * dy
+        let u = if l > 0.0 { std.num.clamp(((x - ax) * dx + (y - ay) * dy) / l, 0.0, 1.0) } else { 0.0 }
+        let ex = x - ax - dx * u
+        let ey = y - ay - dy * u
+        best = std.num.min(best, ex * ex + ey * ey)
+    }
+    std.f64.sqrt(best)
+}
+
+pub fn painted(strokes: [Brush], x: f64, y: f64, slack: f64) -> bool {
+    for b in strokes { if b.away(x, y) <= b.size + slack { return true } }
+    false
+}
+
+/// The rectangle strokes cover.
+@derive(Copy) priv struct Edges { l: f64 = 1e300, t: f64 = 1e300, r: f64 = -1e300, b: f64 = -1e300 }
+
+priv fn edges(strokes: [Brush]) -> Edges {
+    let e = Edges {}
+    for s in strokes {
+        for i in 0..s.xy.len() / 2 {
+            e.l = std.num.min(e.l, s.xy[i * 2] - s.size); e.r = std.num.max(e.r, s.xy[i * 2] + s.size)
+            e.t = std.num.min(e.t, s.xy[i * 2 + 1] - s.size); e.b = std.num.max(e.b, s.xy[i * 2 + 1] + s.size)
+        }
+    }
+    e
+}
+
+/// What was painted, moved by `m`: its middle, and its box.
+priv fn Edges.moved(e: Edges, m: Shift, turn: f64, sure: bool) -> Seen {
+    let k = m.scale()
+    let (x, y) = m.of((e.l + e.r) / 2.0, (e.t + e.b) / 2.0)
+    let w = (e.r - e.l) / 2.0 * k
+    let h = (e.b - e.t) / 2.0 * k
+    Seen { at: Pose { x, y, scale: k, turn }, l: w, t: h, r: w, b: h, sure }
+}
+
+/// At most `most` dots, spread evenly over what the strokes cover, in rows like bricks.
+pub fn spread(strokes: [Brush], most: u64) -> Vec<f64> {
+    let e = edges(strokes)
+    let (l, t, r, b) = (e.l, e.t, e.r, e.b)
+    let least = std.f64.MAX
+    for s in strokes { least = std.num.min(least, s.size) }
+    if r <= l || b <= t || most == 0 { return [] }
+    // First a coarse count, to see how much is covered, then closer or wider until it fits.
+    let step = std.num.max(std.f64.sqrt((r - l) * (b - t) / most.to_f64()), 0.5)
+    let out: Vec<f64> = []
+    for _ in 0..24u64 {
+        out = []
+        let y = t + step / 2.0
+        let odd = false
+        while y < b {
+            let x = l + (if odd { step } else { step / 2.0 })
+            while x < r { if painted(strokes, x, y, 0.0) { out.push(x); out.push(y) }; x += step }
+            y += step * 0.866
+            odd = !odd
+        }
+        let n = out.len() / 2
+        if n > most { step = step * std.num.max(std.f64.sqrt(n.to_f64() / most.to_f64()), 1.03) }
+        else if n * 10 < most * 7 && step > 1.0 && step > least * 0.02 { step = step * std.num.max(std.f64.sqrt(std.num.max(n, 1).to_f64() / most.to_f64()), 0.5) * 1.02 }
+        else { break }
+    }
+    if out.len() / 2 > most { out = out.slice(0, most * 2) }
+    if out.is_empty() { out = [(l + r) / 2.0, (t + b) / 2.0] }
+    out
+}
+
+/// The painted frames, in order.
+pub fn paints(strokes: [Brush]) -> Vec<u64> {
+    let f: Vec<u64> = []
+    for b in strokes { if !f.contains(b.frame) { f.push(b.frame) } }
+    f.sort()
+    f
+}
+
+pub fn on_frame(strokes: [Brush], f: u64) -> Vec<Brush> { let v: Vec<Brush> = []; for b in strokes { if b.frame == f { v.push(b.clone()) } }; v }
+
+/// Everything the model has to follow for these strokes: back from the first paint to `lo`, from each paint to the next, and from the last to `hi`.
+pub fn stretches(strokes: [Brush], most: u64, lo: u64, hi: u64) -> Vec<Stretch> {
+    let at = paints(strokes)
+    let out: Vec<Stretch> = []
+    for i in 0..at.len() {
+        let here = spread(on_frame(strokes, at[i]), most)
+        if i == 0 && at[0] > lo { out.push(Stretch { from: at[0], to: lo, dots: here.clone() }) }
+        if i + 1 < at.len() { out.push(Stretch { from: at[i], to: at[i + 1], dots: here, onto: on_frame(strokes, at[i + 1]) }) }
+        else { out.push(Stretch { from: at[i], to: std.num.max(hi, at[i]), dots: here }) }
+    }
+    out
+}
+
+/// A move, a turn and a growth in one: `x' = a x - b y + x0`, `y' = b x + a y + y0`.
+@derive(Copy, Eq, Show) pub struct Shift { pub a: f64 = 1.0, pub b: f64 = 0.0, pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+pub fn Shift.of(s: Shift, x: f64, y: f64) -> (f64, f64) { (s.a * x - s.b * y + s.x, s.b * x + s.a * y + s.y) }
+/// First `s`, then `t`.
+pub fn Shift.then(s: Shift, t: Shift) -> Shift { let (x, y) = t.of(s.x, s.y); Shift { a: t.a * s.a - t.b * s.b, b: t.b * s.a + t.a * s.b, x, y } }
+pub fn Shift.scale(s: Shift) -> f64 { std.f64.sqrt(s.a * s.a + s.b * s.b) }
+pub fn Shift.turn(s: Shift) -> f64 { std.f64.atan2(s.b, s.a) }
+
+/// The best shift taking `from` to `to` (x, y pairs), over the dots `on`. One dot only moves, and keeps `was`'s turn and size.
+priv fn fitted(from: [f64], to: [f64], on: [u64], was: Shift) -> Option<Shift> {
+    if on.is_empty() { return .None }
+    let n = on.len.to_f64()
+    let px = 0.0; let py = 0.0; let qx = 0.0; let qy = 0.0
+    for k in on { px += from[k * 2]; py += from[k * 2 + 1]; qx += to[k * 2]; qy += to[k * 2 + 1] }
+    px = px / n; py = py / n; qx = qx / n; qy = qy / n
+    let sa = 0.0; let sb = 0.0; let ss = 0.0
+    for k in on {
+        let x = from[k * 2] - px; let y = from[k * 2 + 1] - py
+        let u = to[k * 2] - qx; let v = to[k * 2 + 1] - qy
+        sa += x * u + y * v; sb += x * v - y * u; ss += x * x + y * y
+    }
+    let a = if ss < 0.000001 { was.a } else { sa / ss }
+    let b = if ss < 0.000001 { was.b } else { sb / ss }
+    .Some(Shift { a, b, x: qx - (a * px - b * py), y: qy - (b * px + a * py) })
+}
+
+/// The shift most dots agree on, and how many do. It starts from the last frame's shift `was`, moved by the middle dot's step, because a plain best fit bends towards dots that slid off together. Then it fits three times, each time without the dots further off than 2.5 times the middle one, and than `slack` pixels.
+pub fn agreed(from: [f64], to: [f64], on: [u64], was: Shift, slack: f64) -> Option<(Shift, u64)> {
+    if on.is_empty() { return .None }
+    let dx: Vec<f64> = Vec.with_capacity<f64>(on.len)
+    let dy: Vec<f64> = Vec.with_capacity<f64>(on.len)
+    for k in on { let (x, y) = was.of(from[k * 2], from[k * 2 + 1]); dx.push(to[k * 2] - x); dy.push(to[k * 2 + 1] - y) }
+    let s = Shift { a: was.a, b: was.b, x: was.x + middle(dx), y: was.y + middle(dy) }
+    let left = on.len
+    for _ in 0..3u64 {
+        let off: Vec<f64> = Vec.with_capacity<f64>(on.len)
+        for k in on { let (x, y) = s.of(from[k * 2], from[k * 2 + 1]); off.push(std.f64.sqrt((x - to[k * 2]) * (x - to[k * 2]) + (y - to[k * 2 + 1]) * (y - to[k * 2 + 1]))) }
+        let limit = std.num.max(2.5 * middle(off), slack)
+        let keep: Vec<u64> = []
+        for i in 0..on.len { if off[i] <= limit { keep.push(on[i]) } }
+        left = keep.len()
+        if fitted(from, to, keep, was) is .Some(t) { s = t }
+    }
+    .Some((s, left))
+}
+
+/// What the model found for a stretch so far. `at` holds x, y, score for every dot, frame after frame from `from` on. `fits` holds each frame's shift since `from`; None where no dot was seen.
+@derive(Eq) pub struct Trace { pub key: str, pub from: u64, pub to: u64, pub dots: Vec<f64>, pub at: Vec<f32> = [], pub fits: Vec<Option<Shift>> = [], pub done: bool = false, pub on: Vec<u64> = [] }
+
+/// A dot counts where the model is at least this sure of it.
+pub const SURE: f64 = 0.6
+
+pub fn Trace.new(s: Stretch) -> Trace {
+    let on: Vec<u64> = []
+    for k in 0..s.dots.len() / 2 { on.push(k) }
+    Trace { key: s.key(), from: s.from, to: s.to, dots: s.dots.clone(), on }
+}
+
+pub fn Trace.have(t: Trace) -> u64 { let n = t.dots.len() / 2; if n == 0 { 0 } else { t.at.len() / (n * 3) } }
+
+/// Which step of the trace shows frame `f`, if it has come that far.
+pub fn Trace.step(t: Trace, f: u64) -> Option<u64> {
+    let i = if t.to >= t.from { if f < t.from || f > t.to { return .None }; f - t.from } else { if f > t.from || f < t.to { return .None }; t.from - f }
+    if i < t.have() { .Some(i) } else { .None }
+}
+
+/// Fits the frames that have come in since the last time.
+pub fn Trace.fit(mut t: Trace, slack: f64) {
+    let n = t.dots.len() / 2
+    let was = Shift {}
+    for i in 0..t.fits.len() { if t.fits[t.fits.len() - 1 - i] is .Some(s) { was = s; break } }
+    let to: Vec<f64> = Vec.filled<f64>(n * 2, 0.0)
+    for i in t.fits.len()..t.have() {
+        let on: Vec<u64> = []
+        for k in t.on {
+            let q = (i * n + k) * 3
+            if t.at[q + 2].to_f64() >= SURE { on.push(k) }
+            to[k * 2] = t.at[q].to_f64()
+            to[k * 2 + 1] = t.at[q + 1].to_f64()
+        }
+        let got: Option<Shift> = .None
+        if agreed(t.dots, to, on, was, slack) is .Some(s) { was = s.0; got = .Some(s.0) }
+        t.fits.push(got)
+    }
+}
+
+/// The trace has reached the next paint: keeps only the dots that landed on it, and fits again with those.
+pub fn Trace.land(mut t: Trace, onto: [Brush], slack: f64) {
+    if onto.is_empty() || t.have() == 0 { return }
+    let n = t.dots.len() / 2
+    let i = t.have() - 1
+    let on: Vec<u64> = []
+    for k in 0..n { let q = (i * n + k) * 3; if painted(onto, t.at[q].to_f64(), t.at[q + 1].to_f64(), slack) { on.push(k) } }
+    t.on = move on
+    t.fits = []
+    t.fit(slack)
+}
+
+/// A painted object's path, from the traces of its stretches. The point is the middle of the first paint, and the box is the first paint's.
+pub fn traced(id: u64, strokes: [Brush], all: [Stretch], traces: [Trace], slack: f64) -> Path {
+    let at = paints(strokes)
+    if at.is_empty() { return Path { id } }
+    let lo = at[0]
+    let hi = at[0]
+    for s in all { lo = std.num.min(lo, std.num.min(s.from, s.to)); hi = std.num.max(hi, std.num.max(s.from, s.to)) }
+    let seen: Vec<Option<Seen>> = Vec.filled<Option<Seen>>(hi - lo + 1, .None)
+    let e = edges(on_frame(strokes, at[0]))
+    // The motion since the first paint, at the start of each stretch, and the turn there, counted on past half a circle.
+    let base = Shift {}
+    let turn = 0.0
+    seen[at[0] - lo] = .Some(e.moved(base, 0.0, true))
+    for s in all {
+        let back = s.to < s.from
+        let key = s.key()
+        let m = base
+        let w = turn
+        let came = false
+        for q in traces {
+            if q.key != key { continue }
+            came = true
+            for i in 0..q.fits.len() {
+                let f = if back { s.from - i } else { s.from + i }
+                if q.fits[i] is .Some(x) {
+                    m = base.then(x)
+                    let to = m.turn()
+                    w = to + std.f64.round((w - to) / 6.283185307179586) * 6.283185307179586
+                }
+                seen[f - lo] = .Some(e.moved(m, w, q.fits[i] is .Some(_)))
+            }
+            if back || s.onto.is_empty() { break }
+            // Nothing travelled from paint to paint: start again from the middle of the new one.
+            if q.done && q.on.is_empty() {
+                let n = edges(s.onto)
+                let (x, y) = m.of((e.l + e.r) / 2.0, (e.t + e.b) / 2.0)
+                m = Shift { a: m.a, b: m.b, x: m.x + (n.l + n.r) / 2.0 - x, y: m.y + (n.t + n.b) / 2.0 - y }
+                seen[s.to - lo] = .Some(e.moved(m, w, true))
+            }
+            break
+        }
+        if !back { base = m; turn = w }
+        // What comes after a stretch still being followed can't be placed yet.
+        if !back && !came { break }
+    }
+    Path { id, first: lo, seen: move seen }
+}

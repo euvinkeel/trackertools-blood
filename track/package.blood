@@ -1,0 +1,10 @@
+/// Follows painted dots with CoTracker, a separate Python program.
+Package {
+    name: "track"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Process, .Env]
+    deps: [
+        Dep { name: "core", source: .Workspace }
+        Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+    ]
+}

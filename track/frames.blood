@@ -1,0 +1,67 @@
+/// Original frames of the video, for the model. Never the proxy.
+namespace track
+
+pub struct Raw { pub frame: u64, pub px: Vec<u8> }
+
+/// Sends frames `from` to `to`, in that order, also backwards. Stops when `line` closes.
+fn source(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, from: u64, to: u64, w: u64, h: u64, line: std.sync.Channel<Raw>) needs { std.sys.Process } {
+    if to >= from {
+        let none: Vec<Raw> = []
+        let _ = range(reel, tools, from, to, w, h, line, false, mut none)
+    } else {
+        // Video only decodes forwards, so it is read in pieces from the back, each turned round.
+        let end = from
+        while true {
+            let start = if end >= to + PIECE { end + 1 - PIECE } else { to }
+            let held: Vec<Raw> = []
+            if !range(reel, tools, start, end, w, h, line, true, mut held) { break }
+            let open = true
+            while held.len() > 0 && open { let s = held.pop() catch { std.NotFound { .. } => break }; open = line.send(move s) is .Ok(_) }
+            if !open || start == to { break }
+            end = start - 1
+        }
+    }
+    line.close()
+}
+
+/// Sends a frame on, or keeps it. False if nobody wants more.
+priv fn put(line: std.sync.Channel<Raw>, keep: bool, mut held: Vec<Raw>, move f: Raw) -> bool { if keep { held.push(move f); true } else { line.send(move f) is .Ok(_) } }
+
+/// Frames read at once when going back: 200 MB of 1080p.
+priv const PIECE: u64 = 64
+
+/// Hands every frame from `a` to `b` on, until nobody wants more. A frame that can't be decoded shows the one before it. False if it was told to stop, or nothing could be read.
+priv fn range(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, a: u64, b: u64, w: u64, h: u64, line: std.sync.Channel<Raw>, keep: bool, mut held: Vec<Raw>) -> bool needs { std.sys.Process } {
+    while true {
+        let args = reel.with { mut r => video.raw(tools, r.path, r.info, r.start(a), w, h) }
+        let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return false }
+        defer std.sys.IoChild.abort(move child)
+        let stream = core.Stream.new()
+        let into = std.bytes.Bytes.new()
+        let next = a
+        let last: Vec<u8> = []
+        let again = false
+        while next <= b && !again {
+            into.clear()
+            match video.pull(mut child, mut into) { .Data => {}, .Wait => { if video.stopped(reel) { return false }; continue }, .End => break }
+            stream.feed(into.view_of())
+            while stream.next() is .Some(shot) {
+                let f = reel.with { mut r => r.frames.nearest(shot.ms * 1000) }
+                if f < next { continue }
+                // Reading began too late: start further back.
+                if last.is_empty() && f > a && (reel.with { mut r => r.lead_more(a) }) { again = true; break }
+                let px = stream.held.view_range(shot.from, shot.to).to_vec()
+                if px.len() != w * h * 3 / 2 { continue }
+                while next < f && next <= b { if !put(line, keep, mut held, Raw { frame: next, px: if last.is_empty() { px.clone() } else { last.clone() } }) { return false }; next += 1 }
+                if next <= b { if !put(line, keep, mut held, Raw { frame: next, px: px.clone() }) { return false }; next += 1 }
+                last = move px
+                if next > b { break }
+            }
+        }
+        if again { continue }
+        if last.is_empty() { return false }
+        while next <= b { if !put(line, keep, mut held, Raw { frame: next, px: last.clone() }) { return false }; next += 1 }
+        return true
+    }
+    false
+}
