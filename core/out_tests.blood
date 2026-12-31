@@ -1,0 +1,43 @@
+namespace core
+
+@derive(std.Json) priv struct Keys { keys: Vec<Vec<f64>> }
+@derive(std.Json) priv struct From { path: str, width: f64, height: f64, fps: Vec<u64>, frame_count: u64 }
+@derive(std.Json) priv struct Sheet { format: str, version: u64, name: str, pixel_centre: f64, source: From, rotation: bool, reference_frame: u64, follow: Keys, stabilize: Keys }
+
+priv fn even(n: i64, us: f64) -> Frames { let at: Vec<i64> = []; for i in 0..n { at.push(std.f64.round(i.to_f64() * us).to_i64()) }; Frames { at: move at } }
+
+test "Blender gets the numbers of the sample both sides agreed on" {
+    // docs/v2/samples/blender_motion_sample.json in the Rust repo: 740 + 4, 325 + 2.5 and 30 + 3 degrees to the left on each frame from 10 on.
+    let keys: Vec<(u64, Seen)> = []
+    for f in 10..80u64 { keys.push((f, Seen { at: Pose { x: 700.0 + 4.0 * f.to_f64(), y: 300.0 + 2.5 * f.to_f64(), turn: -(f.to_f64() * 3.0) * 3.141592653589793 / 180.0 } })) }
+    let assert .Some(text) = for_blender("Subject \"1\"", Source { path: "C:/clips/shot.mp4", width: 1920.0, height: 1080.0, frames: even(100, 1_000_000.0 / 30.0), fps: (30, 1) }, keys)
+    let m: Sheet = std.json.decode<Sheet>(text) catch { std.json.Bad { .. } => { assert false; return } }
+    assert m.format == "trackertools-motion" && m.version == 1 && m.name == "Subject \"1\"" && m.source.path == "C:\\clips\\shot.mp4"
+    assert m.source.fps == [30, 1] && m.source.frame_count == 100 && m.reference_frame == 10
+    assert m.follow.keys.len() == 70 && m.stabilize.keys.len() == 70
+    let want: [(u64, [f64; 4], [f64; 4]); 4] = [(0, [10.0, 740.0, 325.0, 30.0], [10.0, 220.0, 215.0, 0.0]), (1, [11.0, 744.0, 327.5, 33.0], [11.0, 204.5826, 223.5133, -3.0]), (2, [12.0, 748.0, 330.0, 36.0], [12.0, 188.8877, 231.0096, -6.0]), (30, [40.0, 860.0, 400.0, 120.0], [40.0, -140.0, 100.0, -90.0])]
+    for w in want { for i in 0..4u64 {
+        assert std.f64.abs(m.follow.keys[w.0][i] - w.1[i]) < 0.0001
+        assert std.f64.abs(m.stabilize.keys[w.0][i] - w.2[i]) < 0.0001
+    } }
+}
+
+test "film rates are fractions, and uneven frames land on an even grid" {
+    assert even(100, 1_001_000.0 / 24.0).fraction() == (24000, 1001)
+    assert even(100, 1_001_000.0 / 60.0).fraction() == (60000, 1001)
+    assert even(100, 40_000.0).fraction() == (25, 1)
+    // 25 a second with a hole after the tenth frame.
+    let at: Vec<i64> = []
+    for i in 0..100i64 { at.push(i * 40_000 + (if i > 9 { 80_000 } else { 0 })) }
+    let s = Source { path: "", width: 1.0, height: 1.0, frames: Frames { at: move at }, fps: (25, 1) }
+    assert s.grid(9) == 9 && s.grid(10) == 12
+}
+
+test "the JSON says what was seen and what was guessed" {
+    let p = Project { objects: [Object { id: 1, name: "Paint 1", first: 2, last: 4, kind: .Paint { strokes: [], dots: 9 } }] }
+    let paths = Paths {}
+    paths.put(Path { id: 1, first: 0, seen: [.None, .None, .Some(Seen { at: Pose { x: 5.0, y: 6.5 }, l: 1.0, t: 1.0, r: 1.0, b: 1.0 }), .Some(Seen { at: Pose { x: 6.0, y: 6.5 }, sure: false }), .None] })
+    let assert .Some(t) = as_json(p, paths, 1, Source { path: "a.mp4", width: 100.0, height: 50.0, frames: even(9, 40_000.0), fps: (25, 1) })
+    assert t.contains("\"frame\": 2, \"seconds\": 0.08, \"x\": 5") && t.contains("\"seen\": false") && !t.contains("\"frame\": 4")
+    assert p.track(paths, 1).len() == 1
+}

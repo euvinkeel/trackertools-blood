@@ -33,11 +33,11 @@ fn output(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     } catch { _ => .None }
 }
 
-/// What a video is, from its headers.
-@derive(Copy, Eq) pub struct Info { pub width: u64 = 0, pub height: u64 = 0, pub start: i64 = 0, pub length: i64 = 0, pub hd: bool = false, pub sound: bool = false }
+/// What a video is, from its headers. `fps`: the frame rate it states, as a fraction, or 0 of 1.
+@derive(Copy, Eq) pub struct Info { pub width: u64 = 0, pub height: u64 = 0, pub start: i64 = 0, pub length: i64 = 0, pub hd: bool = false, pub sound: bool = false, pub fps: (u64, u64) = core.NO_RATE }
 
 pub fn probe(t: Tools, path: str) -> Option<Info> needs { std.sys.Process } {
-    let .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-show_entries", "stream=codec_type,width,height,color_space:format=start_time,duration", "-of", "default=nw=1", path.clone()]) else { return .None }
+    let .Some(text) = output([t.ffprobe.clone(), "-v", "error", "-show_entries", "stream=codec_type,width,height,color_space,r_frame_rate:format=start_time,duration", "-of", "default=nw=1", path.clone()]) else { return .None }
     read_info(text)
 }
 
@@ -53,6 +53,7 @@ fn read_info(text: str) -> Option<Info> {
             "width" => { if i.width == 0 { i.width = std.num.parse_u64(value) ?? 0 } }
             "height" => { if i.height == 0 { i.height = std.num.parse_u64(value) ?? 0 } }
             "color_space" => { if space.is_empty() { space = value.clone() } }
+            "r_frame_rate" => { if i.fps.0 == 0 { i.fps = ratio(value) } }
             "codec_type" => { if value == "audio" { i.sound = true } }
             "start_time" => { i.start = core.micros(value) ?? 0 }
             "duration" => { i.length = core.micros(value) ?? 0 }
@@ -61,6 +62,14 @@ fn read_info(text: str) -> Option<Info> {
     }
     i.hd = space == "bt709" || (space.starts_with("unknown") && i.height >= 720)
     if i.width == 0 || i.height == 0 { .None } else { .Some(i) }
+}
+
+priv fn ratio(s: str) -> (u64, u64) {
+    let parts = s.split("/")
+    if parts.len() != 2 { return (0, 1) }
+    let a: u64 = std.num.parse_u64(parts[0]) ?? 0
+    let b: u64 = std.num.parse_u64(parts[1]) ?? 0
+    if a == 0 || b == 0 { (0, 1) } else { (a, b) }
 }
 
 /// Every frame's time.

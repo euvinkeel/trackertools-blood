@@ -110,6 +110,14 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     .Take { number } => { for t in a.takes { if t.0 == number && !store.take(number, t.1) { a.trouble = .Some("Can't save the sketch to ${store.dir}.") } } }
                     .Install => board.with { mut b => b.install = true }
                     .Retry => board.with { mut b => b.state = .Resting }
+                    .Copy => {
+                        if a.motion(path) is .Some(m) {
+                            let ok = false
+                            let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(m.0) }
+                            if ok { a.note = "Copied for Blender: ${m.1}" } else { a.trouble = .Some("Windows didn't let the motion be copied. Try again.") }
+                        } else { a.trouble = .Some("There is no motion to copy yet.") }
+                    }
+                    .Save => save_json(mut a, path)
                     .Reopen => { next = .Some(path.clone()); a.again = true }
                     .Open => {
                         match win.pick("Video", win.VIDEOS) {
@@ -242,6 +250,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             a.tall = q.tall
             a.wide = q.info.width.to_f64()
             a.high = q.info.height.to_f64()
+            a.fps = q.info.fps
             if s.keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release() }
         }
         if q.spots.len() > 0 {

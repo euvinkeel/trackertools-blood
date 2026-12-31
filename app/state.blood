@@ -16,10 +16,12 @@ pub enum Msg {
     /// Takes the paint off this frame.
     Rub
     Install, Retry
+    /// The selected object's motion, to the clipboard for Blender or to a file.
+    Copy, Save
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings, Take { number: u64 }, Install, Retry }
+@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings, Take { number: u64 }, Install, Retry, Copy, Save }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -55,11 +57,15 @@ pub struct App {
     pub wide: f64 = 1.0
     pub high: f64 = 1.0
     pub tall: u64 = 0
+    /// The rate the file states, as a fraction, or 0 of 1.
+    pub fps: (u64, u64) = core.NO_RATE
     pub built: f64 = 0.0
     /// Frames made ready each second, lately.
     pub pace: f64 = 0.0
     pub sharp: bool = false
     pub trouble: Option<str> = .None
+    /// What was just done, until something else is.
+    pub note: str = ""
     pub asks: Vec<Ask> = []
     /// The window's size in points, as last drawn.
     pub vw: f64 = 1280.0
@@ -180,6 +186,7 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64) {
 
 pub fn App.on(mut a: App, move msg: Msg) {
     let ready = a.frames.len() > 0
+    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } => {}, _ => a.note = "" }
     match move msg {
         .Open => a.asks.push(.Open)
         .Media => if ready { a.asks.push(.Media) }
@@ -214,6 +221,8 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Rub => a.rub()
         .Install => a.asks.push(.Install)
         .Retry => a.asks.push(.Retry)
+        .Copy => if ready && a.on is .Some(_) { a.asks.push(.Copy) }
+        .Save => if ready && a.on is .Some(_) { a.asks.push(.Save) }
         .Unfollow => if a.on is .Some(id) && a.h_.now.follow(a.paths, id, .None, a.seen()) is .Some(c) { let _ = a.do(c) }
         .Unguide => if a.on is .Some(id) { let _ = a.do(.Guide { id, by: .None }) }
         .Undo => { if a.h_.undo() { a.check_on(); a.work() } }

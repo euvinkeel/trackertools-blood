@@ -28,7 +28,7 @@ pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Siz
     let file = "$dir/frames.bin"
     let old = std.sys.Fs.read("$dir/index.bin") ?? []
     let big: u64 = try { std.sys.Fs.stat(file)?.len } catch { std.sys.IoError { .. } => 0 }
-    let again = reel.with { mut r => r.dir = dir.clone(); let ok = r.from_bytes(old, big); if ok { r.make_room(); r.saved = false }; ok }
+    let again = reel.with { mut r => r.dir = dir.clone(); let ok = r.from_bytes(old, big); if ok { r.info = info; r.make_room(); r.saved = false }; ok }
     if !again {
         let .Some(frames) = times(tools, path) else { reel.with { mut r => r.fail("FFmpeg found no frames in this video.") }; return }
         // Auto needs to know how fast this computer decodes, which the first sharp picture tells.

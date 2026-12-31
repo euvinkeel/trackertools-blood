@@ -78,12 +78,15 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
                 if core.on_frame(p.strokes, a.seen()).len() > 0 && core.paints(p.strokes).len() > 1 { v.button_box("rub", "Remove this paint", .Fixed { pt: 118.0 }, tall, press, .Rub) }
             }
             if a.tool is .Paint { knob(mut v, "brush", "Brush ${std.f64.round(a.settings.brush * a.high).to_i64()} px", .Brush) }
+            v.button_box("copy", "Copy for Blender", .Hug, tall, press, .Copy)
+            v.button_box("save", "Save JSON", .Hug, tall, press, .Save)
             v.button_box("delete", "Delete", .Fixed { pt: 58.0 }, tall, press, .Delete)
         } else if a.tool is .Sketch { v.text("how", "Hold the mouse on something and follow it. Space plays. Hold while paused to set one frame.", dim) }
         else if a.tool is .Paint { v.text("how", "Paint over something to track it. Paint again on another frame to correct it.", dim); knob(mut v, "brush", "Brush ${std.f64.round(a.settings.brush * a.high).to_i64()} px", .Brush); knob(mut v, "dots", "Dots ${a.settings.dots}", .Dots) }
         else if a.tool is .Pattern { v.text("how", "Drag a box round something that looks the same each time, like a cursor or a logo.", dim) }
         else if a.tool is .Point { v.text("how", "Click the picture to place a point.", dim) }
         v.space()
+        if !a.note.is_empty() { v.text("note", a.note, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x5FD38D, 1.0)), font })) }
         if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) }
         match a.paint.state {
             .Missing => { v.text("need", "Paint needs CoTracker.", dim); v.button_box("install", "Set it up (2.8 GB download)", .Hug, tall, v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2F6FC4, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x3A7FDA, 1.0)), color: .Some(grey(250u8)), radius: 4.0, font }), .Install) }

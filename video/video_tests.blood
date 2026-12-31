@@ -1,8 +1,8 @@
 namespace video
 
 test "ffprobe's headers are read, and an untagged HD video counts as HD colour" {
-    let .Some(i) = read_info("codec_type=video\nwidth=3840\nheight=2160\ncolor_space=unknown\ncodec_type=audio\nstart_time=-0.021\nduration=60.02\n") else { assert false; return }
-    assert i == Info { width: 3840, height: 2160, start: -21000, length: 60020000, hd: true, sound: true }
+    let .Some(i) = read_info("codec_type=video\nwidth=3840\nheight=2160\ncolor_space=unknown\nr_frame_rate=30000/1001\ncodec_type=audio\nr_frame_rate=0/0\nstart_time=-0.021\nduration=60.02\n") else { assert false; return }
+    assert i == Info { width: 3840, height: 2160, start: -21000, length: 60020000, hd: true, sound: true, fps: (30000, 1001) }
     assert read_info("codec_type=audio\n") == .None
     let .Some(sd) = read_info("width=640\nheight=480\ncolor_space=unknown\n") else { assert false; return }
     assert !sd.hd

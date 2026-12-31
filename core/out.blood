@@ -1,0 +1,74 @@
+/// The motion of an object as text for other programs.
+namespace core
+
+/// The video a motion was measured on. `fps`: the rate its file states, as a fraction.
+pub struct Source { pub path: str, pub width: f64, pub height: f64, pub frames: Frames, pub fps: (u64, u64) }
+
+/// A file that states no frame rate.
+pub const NO_RATE: (u64, u64) = (0, 1)
+
+/// The average frame rate as a fraction, for a file that states none: 60000/1001 rather than 59.94.
+pub fn Frames.fraction(f: Frames) -> (u64, u64) {
+    let r = f.rate()
+    let whole = std.f64.round(r)
+    if std.f64.abs(r - whole) < 0.004 { return (whole.to_u64(), 1) }
+    let near = std.f64.round(r * 1.001)
+    if std.f64.abs(r - near / 1.001) < 0.004 { return ((near * 1000.0).to_u64(), 1001) }
+    (std.f64.round(r * 1000.0).to_u64(), 1000)
+}
+
+/// The number of frame `n` on an even grid at the video's rate. The same as `n`, unless the video's frames don't all last equally long, as in some screen recordings.
+pub fn Source.grid(s: Source, n: u64) -> u64 { std.f64.round((s.frames.time(n) - s.frames.time(0)).to_f64() / 1_000_000.0 * s.fps.0.to_f64() / s.fps.1.to_f64()).to_u64() }
+
+priv fn short(v: f64, digits: u64) -> str { let p = std.f64.pow(10.0, digits.to_f64()); let r = std.f64.round(v * p) / p; if r == std.f64.round(r) && std.f64.abs(r) < 1e15 { "${r.to_i64()}" } else { "$r" } }
+
+/// Everywhere the object really was seen, in frames `lo` to `hi`.
+pub fn Project.track(p: Project, paths: Paths, id: u64) -> Vec<(u64, Seen)> {
+    let out: Vec<(u64, Seen)> = []
+    let .Some(i) = p.index(id) else { return out }
+    for f in p.objects[i].first..p.objects[i].last + 1 { if p.place(paths, id, f) is .Some(s) && s.sure { out.push((f, s)) } }
+    out
+}
+
+/// Text for Blender's "Paste tracked subject" ("trackertools-motion", version 1). The other side of this is the euvinvse add-on: tell it before changing anything here, and raise the version.
+///
+/// Frames count from the file's first one, on an even grid at `fps`. Pixels go right and down from the picture's top left corner, and a pixel's middle is at its number and a half. Angles are degrees, turning left as seen on screen, and count on past a full circle. A key is frame, x, y, angle. A frame without a key wasn't measured: go straight between its neighbours, and hold the ends. `follow` is where the thing is. `stabilize` holds it still in the middle of the picture: turn by the angle round the picture's middle, then move by x, y.
+pub fn for_blender(name: str, s: Source, keys: [(u64, Seen)]) -> Option<str> {
+    if keys.len == 0 { return .None }
+    let back = 180.0 / 3.141592653589793
+    let zero = -keys[0].1.at.turn * back
+    let go = ""
+    let hold = ""
+    for i in 0..keys.len {
+        let f = s.grid(keys[i].0)
+        // Two frames can fall on one place of the grid.
+        if i > 0 && s.grid(keys[i - 1].0) == f { continue }
+        let at = keys[i].1.at
+        let angle = -at.turn * back
+        let end = if i > 0 { ",\n" } else { "" }
+        go.push("$end      [$f, ${short(at.x, 4)}, ${short(at.y, 4)}, ${short(angle, 5)}]")
+        let turn = (zero - angle) / back
+        let dx = at.x - s.width / 2.0
+        let dy = at.y - s.height / 2.0
+        let x = -(std.f64.cos(turn) * dx + std.f64.sin(turn) * dy)
+        let y = -(std.f64.cos(turn) * dy - std.f64.sin(turn) * dx)
+        hold.push("$end      [$f, ${short(x, 4)}, ${short(y, 4)}, ${short(zero - angle, 5)}]")
+    }
+    let (a, b) = s.fps
+    let title = std.json.encode(name)
+    let path = std.json.encode(s.path.replace("/", "\\"))
+    .Some("{\n  \"format\": \"trackertools-motion\",\n  \"version\": 1,\n  \"name\": $title,\n  \"from\": \"subject\",\n  \"used\": 1,\n  \"pixel_centre\": 0.5,\n  \"source\": { \"path\": $path, \"width\": ${short(s.width, 4)}, \"height\": ${short(s.height, 4)}, \"fps\": [$a, $b], \"frame_count\": ${s.grid(s.frames.len() - 1) + 1} },\n  \"rotation\": true,\n  \"reference_frame\": ${s.grid(keys[0].0)},\n  \"smoothing_seconds\": { \"position\": 0, \"rotation\": 0 },\n  \"follow\": {\n    \"keys\": [\n$go\n    ]\n  },\n  \"stabilize\": {\n    \"centred\": true,\n    \"keys\": [\n$hold\n    ]\n  }\n}\n")
+}
+
+/// Every frame of an object as plain JSON, for scripts: its place, box, size against where it began, angle, and whether it was seen or only guessed.
+pub fn as_json(p: Project, paths: Paths, id: u64, s: Source) -> Option<str> {
+    let .Some(i) = p.index(id) else { return .None }
+    let rows = ""
+    for f in p.objects[i].first..p.objects[i].last + 1 {
+        let .Some(q) = p.place(paths, id, f) else { continue }
+        rows.push("${if rows.is_empty() { "" } else { ",\n" }}    { \"frame\": $f, \"seconds\": ${short((s.frames.time(f) - s.frames.time(0)).to_f64() / 1_000_000.0, 4)}, \"x\": ${short(q.at.x, 3)}, \"y\": ${short(q.at.y, 3)}, \"box\": [${short(q.at.x - q.l, 3)}, ${short(q.at.y - q.t, 3)}, ${short(q.at.x + q.r, 3)}, ${short(q.at.y + q.b, 3)}], \"scale\": ${short(q.at.scale, 5)}, \"angle\": ${short(q.at.turn * 180.0 / 3.141592653589793, 4)}, \"seen\": ${q.sure} }")
+    }
+    if rows.is_empty() { return .None }
+    let (a, b) = s.fps
+    .Some("{\n  \"made_by\": \"trackertools\",\n  \"units\": \"pixels of the video from its top left corner, y down; angle in degrees, clockwise on screen; frames counted from 0\",\n  \"video\": ${std.json.encode(s.path)},\n  \"width\": ${short(s.width, 4)},\n  \"height\": ${short(s.height, 4)},\n  \"fps\": [$a, $b],\n  \"name\": ${std.json.encode(p.objects[i].name)},\n  \"frames\": [\n$rows\n  ]\n}\n")
+}

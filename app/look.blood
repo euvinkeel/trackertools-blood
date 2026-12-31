@@ -42,6 +42,7 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(.Escape, none, .Escape)
     v.key(.Char { ch: 111 }, ctrl, .Open)
     v.key(.Char { ch: 122 }, ctrl, .Undo)
+    v.key(.Char { ch: 99 }, ctrl, .Copy)
     v.key(.Char { ch: 121 }, ctrl, .Redo)
     v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Redo)
     v.key(.Char { ch: 44 }, none, .Speed { up: false })
