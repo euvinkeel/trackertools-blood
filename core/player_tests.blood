@@ -5,7 +5,7 @@ fn sixty(n: u64) -> Frames { Frames { at: [(i * 1_000_000 / 60).to_i64() for i i
 test "playing moves one frame a refresh and stops on the last" {
     let f = sixty(100)
     let p = Player {}
-    p.toggle(f)
+    p.toggle(f, 1.0)
     assert p.take_order() == .Some(.Play { from: 0.0, rate: 1.0 })
     assert p.take_order() == .None
     for i in 0..60u64 { p.tick(f, 16_666.7, .Nothing) }
@@ -14,20 +14,20 @@ test "playing moves one frame a refresh and stops on the last" {
     assert p.aim == 99
     assert p.motion is .Rest
     assert p.take_order() == .Some(.Quiet)
-    p.toggle(f)
+    p.toggle(f, 1.0)
     assert p.aim == 0
 }
 
 test "the picture waits for the sound to start, but not forever" {
     let f = sixty(100)
     let p = Player {}
-    p.toggle(f)
+    p.toggle(f, 1.0)
     for i in 0..5u64 { p.tick(f, 16_666.7, .Soon) }
     assert p.aim == 0
     p.tick(f, 16_666.7, .At { us: 10_000.0 })
     assert p.at > 0.0
     let q = Player {}
-    q.toggle(f)
+    q.toggle(f, 1.0)
     for i in 0..60u64 { q.tick(f, 16_666.7, .Soon) }
     assert q.aim > 40
 }
@@ -64,7 +64,7 @@ test "with every frame shown, the playhead stays with the picture and visits eac
 test "with every frame shown, a late picture holds the playhead back" {
     let f = sixty(100)
     let p = Player { pace: .Every, shown: .Some(0) }
-    p.toggle(f)
+    p.toggle(f, 1.0)
     for i in 0..30u64 { p.tick(f, 16_666.7, .Nothing) }
     assert p.aim <= 1
     for i in 0..30u64 { p.shown = .Some(p.aim); p.tick(f, 16_666.7, .Nothing) }

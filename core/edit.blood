@@ -17,7 +17,8 @@ namespace core
     /// Follows `on` from now on. `pins` are its own pins, measured from `on`.
     Follow { id: u64, on: Option<u64>, pins: Vec<Pin> }
     Guide { id: u64, by: Option<u64> }
-    SetKind { id: u64, kind: Kind }
+    /// Changes what a tracked object is made from, and with it where its bar lies and which pins still hold.
+    Remake { id: u64, kind: Kind, first: u64, last: u64, pins: Vec<Pin> }
     In { at: Option<u64> }
     Out { at: Option<u64> }
 }
@@ -101,7 +102,15 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             if by is .Some(g) && (g == id || p.index(g) is .None) { return .None }
             q.objects[i].guide = by
         }
-        .SetKind { id, kind } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].kind = kind.clone() }
+        .Remake { id, kind, first, last, pins } => {
+            let .Some(i) = p.index(id) else { return .None }
+            let b = std.num.min(last, end)
+            if first > b { return .None }
+            q.objects[i].kind = kind.clone()
+            q.objects[i].first = first
+            q.objects[i].last = b
+            q.objects[i].pins = pins.clone()
+        }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
     }

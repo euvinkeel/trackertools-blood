@@ -44,6 +44,8 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(.Char { ch: 122 }, ctrl, .Undo)
     v.key(.Char { ch: 121 }, ctrl, .Redo)
     v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Char { ch: 44 }, none, .Speed { up: false })
+    v.key(.Char { ch: 46 }, none, .Speed { up: true })
     // Small letters, and capitals for when Caps Lock is on.
     for caps in [0u32, 32u32] {
         v.key(.Char { ch: 106u32 - caps }, none, .Shuttle { back: true })
@@ -52,6 +54,7 @@ priv fn keys(mut v: ui.View<Msg>) {
         v.key(.Char { ch: 105u32 - caps }, none, .In)
         v.key(.Char { ch: 111u32 - caps }, none, .Out)
         v.key(.Char { ch: 100u32 - caps }, none, .Use { tool: .Point })
+        v.key(.Char { ch: 115u32 - caps }, none, .Use { tool: .Sketch })
         v.key(.Char { ch: 109u32 - caps }, none, .Media)
         v.key(.Char { ch: 118u32 - caps }, none, .Use { tool: .Select })
     }

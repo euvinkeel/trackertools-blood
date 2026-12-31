@@ -57,6 +57,14 @@ pub fn Frames.showing(f: Frames, us: i64) -> u64 {
     if lo == 0 { 0 } else { lo - 1 }
 }
 
+/// The same with how far into the frame it is: 12.5 is halfway through frame 12.
+pub fn Frames.spot(f: Frames, us: f64) -> f64 {
+    let n = f.showing(us.to_i64())
+    let from = f.time(n).to_f64()
+    let long = if n + 1 < f.at.len() { f.time(n + 1).to_f64() - from } else { f.step() }
+    n.to_f64() + std.num.clamp((us - from) / std.num.max(long, 1.0), 0.0, 0.999999)
+}
+
 /// The frame whose time is closest to `us`. FFmpeg's stream rounds times to the millisecond.
 pub fn Frames.nearest(f: Frames, us: i64) -> u64 {
     let i = f.showing(us)
@@ -75,6 +83,9 @@ pub fn Frames.step(f: Frames) -> f64 {
     let s = (f.at[n - 1] - f.at[0]).to_f64() / (n - 1).to_f64()
     if s < 1.0 { 1.0 } else { s }
 }
+
+/// Frames a second, on average.
+pub fn Frames.rate(f: Frames) -> f64 { 1_000_000.0 / f.step() }
 
 /// Where the video ends: the last frame's time plus one frame.
 pub fn Frames.end(f: Frames) -> i64 { f.time(f.len()) + f.step().to_i64() }

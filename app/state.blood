@@ -12,10 +12,11 @@ pub enum Msg {
     Zoom { x: f64, by: f64 }, Pan { by: f64 }, Roll { by: f64 }
     Use { tool: Tool }, Media, Name { text: str }, Delete, Unpin, Unfollow, Unguide
     Undo, Redo, In, Out, Escape
+    Speed { up: bool }, Knob { what: Knob, up: bool }, Drive
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings }
+@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings, Take { number: u64 } }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -29,6 +30,8 @@ pub enum Msg {
     Thing { id: u64, x: f64, y: f64, sx: f64, sy: f64, moved: bool }
     /// A corner of an image: its place when taken, and the mouse then.
     Corner { id: u64, at: core.Pose, x: f64, y: f64 }
+    /// Something is followed by hand.
+    Follow
 }
 
 pub struct App {
@@ -71,6 +74,13 @@ pub struct App {
     pub again: bool = false
     /// The images ready to draw.
     pub shelf: Vec<Shown> = []
+    /// How fast Space plays: 1 is normal.
+    pub speed: f64 = 1.0
+    pub live: Live = Live {}
+    /// The hand's raw movement in every take, by number, and the next number.
+    pub takes: Vec<(u64, core.Take)> = []
+    pub stroke: u64 = 1
+    pub made: Vec<Made> = []
 }
 
 /// An object's image on the graphics card. `w`, `h`: its size there against the image's own, larger when it is turned.
@@ -170,7 +180,13 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Pace => { a.settings.pace = match a.settings.pace { .Fast => .Every, .Every => .Fast }; a.player.pace = a.settings.pace; a.asks.push(.Settings) }
         .Slices => { a.settings.slices = !a.settings.slices; a.asks.push(.Settings) }
         .Settings => { a.show_settings = !a.show_settings }
-        .Toggle => a.player.toggle(a.frames)
+        .Toggle => a.player.toggle(a.frames, a.speed)
+        .Speed { up } => {
+            a.speed = std.num.clamp(a.speed * (if up { 2.0 } else { 0.5 }), 0.125, 4.0)
+            if a.player.motion is .Play { .. } { a.player.play(a.frames, a.speed) }
+        }
+        .Knob { what, up } => a.turn_knob(what, up)
+        .Drive => { a.settings.drive = !a.settings.drive; a.asks.push(.Settings) }
         .Shuttle { back } => if ready { a.player.shuttle(a.frames, back) }
         .Step { by } => if ready { a.player.step(a.frames, by) }
         .Edge { end } => if ready { a.player.scrub(a.frames, if end { a.frames.len() } else { 0 }); a.player.release() }
@@ -180,7 +196,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Look { x, y, by, .. } => { let (l, t, w, h) = a.place(); a.look = a.look.zoom(x - l, y - t, by).settle(w, h) }
         .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
         .Move { x, y, mods } => a.move_to(x, y, mods)
-        .Let => { let _ = a.h_.let_go(); a.grab = .Nothing }
+        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else { let _ = a.h_.let_go() } }
         .Hold { x, y, button } => if ready { a.hold(x, y, button) }
         .Drag { x, y } => a.drag(x, y)
         .Drop => a.drop()
@@ -190,14 +206,14 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Unpin => if a.on is .Some(id) { let _ = a.do(.DropPin { id, frame: a.seen() }) }
         .Unfollow => if a.on is .Some(id) && a.h_.now.follow(a.paths, id, .None, a.seen()) is .Some(c) { let _ = a.do(c) }
         .Unguide => if a.on is .Some(id) { let _ = a.do(.Guide { id, by: .None }) }
-        .Undo => { if a.h_.undo() { a.check_on() } }
-        .Redo => { if a.h_.redo() { a.check_on() } }
+        .Undo => { if a.h_.undo() { a.check_on(); a.work() } }
+        .Redo => { if a.h_.redo() { a.check_on(); a.work() } }
         .In => if ready { let f = a.player.head(); let _ = a.do(.In { at: if a.h_.now.in_ == .Some(f) { .None } else { .Some(f) } }) }
         .Out => if ready { let f = a.player.head(); let _ = a.do(.Out { at: if a.h_.now.out == .Some(f) { .None } else { .Some(f) } }) }
         .Escape => {
             if a.grab is .Nothing { if a.tool is .Select { a.on = .None } else { a.tool = .Select } }
             // A drag given up leaves everything as it was.
-            else { a.h_.cancel(); a.grab = .Nothing; a.landing = .Nowhere; a.player.release() }
+            else { a.h_.cancel(); a.live = Live {}; a.grab = .Nothing; a.landing = .Nowhere; a.player.release() }
         }
     }
 }
@@ -237,6 +253,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
             let _ = a.add(core.Object { id: 0, name: a.named("Point"), first: 0, last: a.frames.len() - 1, pins: [core.Pin { frame: f, at: core.Pose { x: px, y: py } }], kind: .Point })
             a.tool = .Select
         }
+        .Sketch => a.follow_start(x, y, mods)
         _ => {
             if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
             match a.h_.now.under(a.paths, a.seen(), px, py, 9.0 / a.zoom()) {

@@ -1,0 +1,124 @@
+namespace core
+
+/// A hand following `x = 960 + 400 sin(2 pi t / 3)`, `y = 540`, late by `lag`, with the video playing from frame 0 at 60 frames a second for `long` seconds.
+priv fn followed(long: f64, lag: f64, jiggle: f64) -> Take {
+    let t = Take {}
+    for i in 0..(long * 1000.0).to_u64() {
+        let s = i.to_f64() / 1000.0
+        t.move_to(s, course(s - lag) + jiggle * std.f64.sin(44.0 * s), 540.0 + jiggle * std.f64.cos(44.0 * s))
+    }
+    for i in 0..(long * 174.0).to_u64() { let s = i.to_f64() / 174.0; t.show(s, s * 60.0, true) }
+    t
+}
+priv fn course(s: f64) -> f64 { 960.0 + 400.0 * std.f64.sin(6.283185307179586 * s / 3.0) }
+
+test "when each frame was shown: played, held, and visited again" {
+    let t = Take {}
+    for c in [(0.0f64, 0.0f64, true), (0.05, 3.0, true), (0.5, 3.0, false), (1.05, 3.0, false), (1.10, 4.2, true), (1.20, 1.2, false)] { t.show(c.0, c.1, c.2) }
+    let (first, v) = t.visits()
+    assert first == 0
+    let assert .Some(a) = v[0]
+    assert std.f64.abs(a.from - 0.05 * 0.5 / 3.0) < 0.000001
+    // Playing on through a held frame doesn't undo the hold.
+    let assert .Some(b) = v[3]
+    assert b.held && b.from == 0.5 && b.to == 1.05
+    let assert .Some(c) = v[1]
+    assert c.from == 1.20
+}
+
+test "the hand's delay is taken out, and the path is smooth without being late" {
+    let p = sketched(1, [followed(6.0, 0.25, 0.0)], Feel {}, 60.0)
+    let worst = 0.0
+    for f in 30..300u64 {
+        let assert .Some(s) = p.at(f)
+        worst = std.num.max(worst, std.f64.abs(s.at.x - course((f.to_f64() + 0.5) / 60.0)))
+    }
+    // The subject moves up to 838 pixels a second here, so 12 pixels is about 14 ms.
+    assert worst < 12.0
+    // The hand let go before it reached the last quarter of a second.
+    assert p.at(355) is .None
+}
+
+test "jiggling makes the box bigger, by the same amount held or played" {
+    let calm = sketched(1, [followed(4.0, 0.25, 0.0)], Feel {}, 60.0)
+    let wild = sketched(1, [followed(4.0, 0.25, 40.0)], Feel {}, 60.0)
+    let assert .Some(a) = calm.at(120)
+    let assert .Some(b) = wild.at(120)
+    assert b.t > a.t + 30.0
+    let held = Take {}
+    for i in 0..1000u64 { let s = i.to_f64() / 1000.0; held.move_to(s, 500.0 + 40.0 * std.f64.sin(44.0 * s), 300.0 + 40.0 * std.f64.cos(44.0 * s)) }
+    held.show(0.0, 10.0, false)
+    held.show(1.0, 10.0, false)
+    let h = sketched(1, [move held], Feel {}, 60.0)
+    let assert .Some(c) = h.at(10)
+    assert std.f64.abs(c.t - b.t) < b.t * 0.35
+}
+
+test "holding one frame moves only that frame" {
+    let fix = Take {}
+    fix.move_to(0.0, 700.0, 600.0)
+    fix.move_to(0.5, 1200.0, 200.0)
+    fix.move_to(0.8, 1200.0, 200.0)
+    fix.show(0.0, 100.0, false)
+    fix.show(0.8, 100.0, false)
+    let one = sketched(1, [followed(4.0, 0.25, 0.0)], Feel {}, 60.0)
+    let two = sketched(1, [followed(4.0, 0.25, 0.0), move fix], Feel {}, 60.0)
+    let assert .Some(s) = two.at(100)
+    assert std.f64.abs(s.at.x - 1200.0) < 1.0 && std.f64.abs(s.at.y - 200.0) < 1.0
+    for f in [99u64, 101] { let assert .Some(a) = one.at(f); let assert .Some(b) = two.at(f); assert a.at == b.at }
+}
+
+test "a take with nothing in it makes no path" {
+    assert sketched(1, [Take {}], Feel {}, 60.0).seen.is_empty()
+    let t = Take {}
+    t.move_to(0.0, 1.0, 1.0)
+    t.show(0.0, 5.0, false)
+    assert sketched(1, [move t], Feel {}, 60.0).seen.is_empty()
+}
+
+test "playback slows before a busy stretch and speeds up slowly after it" {
+    let seen: Vec<Option<Seen>> = []
+    for f in 0..600u64 { let busy = f >= 300 && f < 360; seen.push(.Some(Seen { at: Pose { x: if busy { f.to_f64() * 30.0 } else { 0.0 } }, l: if busy { 90.0 } else { 20.0 }, r: 20.0, t: 20.0, b: 20.0 })) }
+    let p = Path { id: 1, seen: move seen }
+    let assert .Some(u) = p.usual()
+    let assert .Some(calm) = p.busy(u, 200, 60.0)
+    let assert .Some(soon) = p.busy(u, 250, 60.0)
+    assert calm < 0.05 && soon > 0.95
+    assert p.busy(u, 5000, 60.0) is .None
+    let r = Range {}
+    let rate = 1.0
+    for _ in 0..60u64 { rate = r.ease(rate, 1.0, 1.0, 0.01) }
+    assert rate < 0.11
+    let after = r.ease(rate, 0.0, 1.0, 0.1)
+    assert after < 0.15
+}
+
+test "a take that only moves keeps the box's size" {
+    let base = Take {}
+    for i in 0..1000u64 { let s = i.to_f64() / 1000.0; base.move_to(s, 500.0 + 40.0 * std.f64.sin(44.0 * s), 300.0 + 40.0 * std.f64.cos(44.0 * s)) }
+    base.show(0.0, 10.0, false)
+    base.show(1.0, 10.0, false)
+    let still = Take { sized: false }
+    still.move_to(0.0, 900.0, 100.0)
+    still.move_to(0.5, 900.0, 100.0)
+    still.show(0.0, 10.0, false)
+    still.show(0.5, 10.0, false)
+    let assert .Some(a) = sketched(1, [base.clone()], Feel {}, 60.0).at(10)
+    let assert .Some(b) = sketched(1, [move base, still.clone()], Feel {}, 60.0).at(10)
+    assert std.f64.abs(b.l - a.l) < 0.001 && std.f64.abs(b.at.x - 900.0) < 0.01
+    assert Take.parse(still.text()) == .Some(still)
+}
+
+test "reading the mouse once per refresh is enough, even at 60 a second" {
+    let fine = followed(6.0, 0.25, 20.0)
+    let rough = Take { clock: fine.clock.clone() }
+    let next = 0.0
+    for i in 0..fine.hand.len() / 3 { if fine.hand[i * 3] >= next { rough.move_to(fine.hand[i * 3], fine.hand[i * 3 + 1], fine.hand[i * 3 + 2]); next += 1.0 / 60.0 } }
+    let a = sketched(1, [move fine], Feel {}, 60.0)
+    let b = sketched(1, [move rough], Feel {}, 60.0)
+    for f in 30..300u64 {
+        let assert .Some(p) = a.at(f)
+        let assert .Some(q) = b.at(f)
+        assert std.f64.abs(p.at.x - q.at.x) < 3.0 && std.f64.abs(p.l - q.l) < 3.0
+    }
+}

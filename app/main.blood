@@ -50,7 +50,12 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.asks = []
     a.grab = .Nothing
     let (store, project, unread) = Store.open(root, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    a.live = Live {}
     if !again {
+        let (takes, stroke) = store.takes(project)
+        a.takes = move takes
+        a.stroke = stroke
+        a.made = []
         a.near = false
         a.look = core.Look {}
         a.h_ = core.History { now: move project }
@@ -92,6 +97,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             for ask in std.mem.replace(mut a.asks, []) {
                 match ask {
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
+                    .Take { number } => { for t in a.takes { if t.0 == number && !store.take(number, t.1) { a.trouble = .Some("Can't save the sketch to ${store.dir}.") } } }
                     .Reopen => { next = .Some(path.clone()); a.again = true }
                     .Open => {
                         match win.pick("Video", win.VIDEOS) {
@@ -218,6 +224,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         if a.trouble != q.trouble && q.trouble is .Some(_) { a.trouble = q.trouble.clone() }
         if a.frames.len() == 0 && q.spots.len() > 0 {
             a.frames = q.frames.clone()
+            a.made = []
             a.tall = q.tall
             a.wide = q.info.width.to_f64()
             a.high = q.info.height.to_f64()
@@ -246,6 +253,9 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             if right { if move std.mem.take(mut q.sharp) is .Some(p) { up = .Some((.None, move p)) } }
         }
     }
+    a.follow_on(now)
+    a.follow_pace(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
+    if a.frames.len() > 0 { a.work() }
     if a.player.take_order() is .Some(o) {
         let off = zero.to_f64()
         let to: Option<core.Order> = match o {

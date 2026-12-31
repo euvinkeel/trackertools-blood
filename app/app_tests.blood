@@ -129,3 +129,68 @@ test "drawing an app with everything in it doesn't fail" {
     press(mut s, .Delete, ui.Mods {})
     assert s.a.h_.now.objects.len() == 1
 }
+
+/// Holds the mouse with the Sketch tool for `long` seconds, on the paused frame, moving from `x` by `by` pixels of the video.
+priv fn hold(mut a: App, x: f64, by: f64, long: f64, mods: ui.Mods) {
+    let (sx, sy) = a.outside(x, 500.0)
+    a.on(.Press { x: sx, y: sy, button: .Left, clicks: 1, mods })
+    for i in 0..(long * 100.0).to_u64() + 1 {
+        let (mx, my) = a.outside(x + by * i.to_f64() / (long * 100.0), 500.0)
+        go(mut a, mx, my)
+        a.follow_on(1_000_000_000 + i * 10_000_000)
+    }
+    a.on(.Let)
+}
+
+test "something held becomes a sketch, holding again corrects it, and each is one undo" {
+    let a = opened()
+    a.on(.Use { tool: .Sketch })
+    a.player.shown = .Some(20)
+    hold(mut a, 400.0, 0.0, 0.5, ui.Mods {})
+    assert a.h_.now.objects.len() == 1 && a.on == .Some(1) && a.takes.len() == 1
+    let assert .Some(s) = a.h_.now.place(a.paths, 1, 20)
+    assert std.f64.abs(s.at.x - 400.0) < 0.01 && s.l >= 16.0
+    // The same frame again, somewhere else.
+    hold(mut a, 900.0, 0.0, 0.5, ui.Mods {})
+    let assert .Some(t) = a.h_.now.place(a.paths, 1, 20)
+    assert std.f64.abs(t.at.x - 900.0) < 0.01 && a.h_.now.objects.len() == 1
+    a.on(.Undo)
+    let assert .Some(u) = a.h_.now.place(a.paths, 1, 20)
+    assert std.f64.abs(u.at.x - 400.0) < 0.01
+    a.on(.Redo)
+    // Shift starts another.
+    hold(mut a, 100.0, 0.0, 0.5, ui.Mods { shift: true })
+    assert a.h_.now.objects.len() == 2
+    // Escape while holding leaves nothing behind.
+    let (x, y) = a.outside(700.0, 500.0)
+    down(mut a, x, y)
+    a.follow_on(1)
+    a.on(.Escape)
+    a.on(.Let)
+    assert a.takes.len() == 3 && !a.live.on
+}
+
+test "a quick click with the Sketch tool selects" {
+    let a = opened()
+    a.on(.Use { tool: .Sketch })
+    a.player.shown = .Some(20)
+    hold(mut a, 400.0, 0.0, 0.5, ui.Mods {})
+    a.on = .None
+    hold(mut a, 402.0, 0.0, 0.05, ui.Mods {})
+    assert a.on == .Some(1) && a.h_.now.objects.len() == 1
+}
+
+test "a sketch's settings change its path afterwards, and are kept" {
+    let a = opened()
+    a.on(.Use { tool: .Sketch })
+    a.player.shown = .Some(20)
+    hold(mut a, 400.0, 0.0, 0.5, ui.Mods {})
+    let assert .Some(s) = a.h_.now.place(a.paths, 1, 20)
+    a.on(.Knob { what: .Pad, up: true })
+    a.on(.Knob { what: .Pad, up: true })
+    a.on(.Knob { what: .Pad, up: true })
+    let assert .Some(t) = a.h_.now.place(a.paths, 1, 20)
+    assert std.f64.abs(t.l - 18.0) < 0.001 && s.l == 16.0
+    a.on(.Undo)
+    assert Settings.parse(a.settings.text()) == a.settings
+}

@@ -19,6 +19,8 @@ namespace core
     pub pace: Pace = .Fast
     pub order: Option<Order> = .None
     waited: f64 = 0.0
+    /// Its speed is being driven, without sound.
+    driven: bool = false
 }
 
 /// Takes the order waiting for the speakers, once.
@@ -53,6 +55,7 @@ pub fn Player.play(mut p: Player, f: Frames, rate: f64) {
     p.motion = .Play { rate }
     p.back = rate < 0.0
     p.waited = 0.0
+    p.driven = false
     p.order = .Some(.Play { from: p.at, rate })
 }
 
@@ -63,7 +66,23 @@ pub fn Player.rest(mut p: Player) {
 }
 
 /// Space.
-pub fn Player.toggle(mut p: Player, f: Frames) { if p.motion is .Play { .. } { p.rest() } else { p.play(f, 1.0) } }
+pub fn Player.toggle(mut p: Player, f: Frames, rate: f64) { if p.motion is .Play { .. } { p.rest() } else { p.play(f, rate) } }
+
+/// Changes the speed while playing. A speed that keeps changing has no sound.
+pub fn Player.drive(mut p: Player, rate: f64) {
+    let .Play { .. } = p.motion else { return }
+    p.motion = .Play { rate }
+    if !p.driven { p.order = .Some(.Quiet) }
+    p.driven = true
+}
+
+/// Where the playhead is, with how far into the frame it is while playing.
+pub fn Player.spot(p: Player, f: Frames) -> f64 {
+    let s = p.shown ?? p.aim
+    if !(p.motion is .Play { .. }) { return s.to_f64() }
+    // Never further than the picture on screen.
+    std.num.clamp(f.spot(p.at), s.to_f64(), s.to_f64() + 0.999999)
+}
 
 /// J and L: play that way, and faster each time, up to 8 times.
 pub fn Player.shuttle(mut p: Player, f: Frames, back: bool) {

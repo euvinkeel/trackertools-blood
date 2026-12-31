@@ -1,0 +1,143 @@
+/// Motion sketch in the window: the mouse is held on something and follows it.
+namespace app
+
+/// The take being made.
+pub struct Live { pub on: bool = false, id: Option<u64> = .None, take: core.Take = core.Take {}, began: u64 = 0, sx: f64 = 0.0, sy: f64 = 0.0 }
+
+/// What an object's path was last worked out from, and how big its box usually is.
+pub struct Made { id: u64, kind: core.Kind, usual: Option<(f64, f64)> = .None }
+
+@derive(Copy, Eq) pub enum Knob { Delay, Steady, Jiggle, Pad }
+
+/// The selected object, if it is a sketch: its number, takes and feel.
+pub fn App.sketch(a: App) -> Option<(u64, Vec<u64>, core.Feel)> {
+    let .Some(id) = a.on else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    match a.h_.now.objects[i].kind { .Sketch { strokes, feel } => .Some((id, strokes.clone(), feel)), _ => .None }
+}
+
+/// The mouse goes down with the Sketch tool. Shift starts a new sketch; Ctrl moves the point and leaves the box's size.
+pub fn App.follow_start(mut a: App, x: f64, y: f64, mods: ui.Mods) {
+    let id: Option<u64> = if mods.shift { .None } else if a.sketch() is .Some(s) { .Some(s.0) } else { .None }
+    a.mouse = .Some((x, y))
+    a.grab = .Follow
+    a.live = Live { on: true, id, take: core.Take { sized: !(mods.cmd && id is .Some(_)) }, sx: x, sy: y }
+}
+
+/// Every refresh while the mouse is held: where the hand is, and what is on screen.
+pub fn App.follow_on(mut a: App, now: u64) {
+    if !a.live.on { return }
+    if a.live.began == 0 { a.live.began = now }
+    let .Some(m) = a.mouse else { return }
+    let t = (now - a.live.began).to_f64() / 1_000_000_000.0
+    let (x, y) = a.inside(m.0, m.1)
+    a.live.take.move_to(t, x, y)
+    a.live.take.show(t, a.player.spot(a.frames), a.player.motion is .Play { .. })
+}
+
+/// While something is followed again, playback slows down before the parts that were hard last time.
+pub fn App.follow_pace(mut a: App, dt: f64) {
+    if !a.live.on || !a.settings.drive { return }
+    let .Play { rate } = a.player.motion else { return }
+    let .Some(id) = a.live.id else { return }
+    if rate <= 0.0 { return }
+    let usual: Option<(f64, f64)> = .None
+    for m in a.made { if m.id == id { usual = m.usual } }
+    let .Some(u) = usual else { return }
+    let .Some(k) = a.paths.index(id) else { return }
+    if a.paths.all[k].busy(u, a.seen(), a.frames.rate()) is .Some(b) { a.player.drive(core.Range {}.ease(rate, b, a.speed, dt)) }
+}
+
+/// The mouse lets go: the take becomes a sketch, or part of one. A quick click selects instead.
+pub fn App.follow_end(mut a: App) {
+    let live = std.mem.replace(mut a.live, Live {})
+    let end = if live.take.hand.len() >= 3 { live.take.hand[live.take.hand.len() - 3] } else { 0.0 }
+    if a.player.motion is .Play { rate } && rate > 0.0 && rate != a.speed { a.player.play(a.frames, a.speed) }
+    let (mx, my) = a.mouse ?? (live.sx, live.sy)
+    if end < 0.2 && std.f64.abs(mx - live.sx) + std.f64.abs(my - live.sy) < 4.0 {
+        let (x, y) = a.inside(live.sx, live.sy)
+        a.on = a.h_.now.under(a.paths, a.seen(), x, y, 9.0 / a.zoom())
+        return
+    }
+    let feel = a.settings.feel
+    let strokes: Vec<u64> = []
+    let to: Option<u64> = .None
+    if live.id is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].kind is .Sketch { strokes: s, feel: f } { strokes = s.clone(); feel = f; to = .Some(id) }
+    // What this take alone reaches.
+    let alone = core.sketched(0, [live.take.clone()], feel, a.frames.rate())
+    if alone.seen.is_empty() { return }
+    let first = alone.first
+    let last = alone.first + alone.seen.len() - 1
+    let n = a.stroke
+    a.stroke += 1
+    a.takes.push((n, live.take.clone()))
+    a.asks.push(.Take { number: n })
+    strokes.push(n)
+    match to {
+        .Some(id) => {
+            let .Some(i) = a.h_.now.index(id) else { return }
+            // A correction made by hand gives way where the thing was followed again.
+            let pins: Vec<core.Pin> = []
+            for p in a.h_.now.objects[i].pins { if alone.at(p.frame) is .None { pins.push(p) } }
+            let _ = a.do(.Remake { id, kind: .Sketch { strokes: move strokes, feel }, first: std.num.min(first, a.h_.now.objects[i].first), last: std.num.max(last, a.h_.now.objects[i].last), pins: move pins })
+        }
+        .None => { let _ = a.add(core.Object { id: 0, name: a.named("Sketch"), first, last, kind: .Sketch { strokes: move strokes, feel } }) }
+    }
+    a.work()
+}
+
+/// Works out the path of every sketch that has changed.
+pub fn App.work(mut a: App) {
+    for i in 0..a.h_.now.objects.len() {
+        let .Sketch { strokes, feel } = a.h_.now.objects[i].kind else { continue }
+        let id = a.h_.now.objects[i].id
+        let at: Option<u64> = .None
+        for k in 0..a.made.len() { if a.made[k].id == id { at = .Some(k) } }
+        if at is .Some(k) && a.made[k].kind == a.h_.now.objects[i].kind { continue }
+        let takes: Vec<core.Take> = []
+        for n in strokes { for t in a.takes { if t.0 == n { takes.push(t.1.clone()) } } }
+        let p = core.sketched(id, takes, feel, a.frames.rate())
+        let m = Made { id, kind: a.h_.now.objects[i].kind.clone(), usual: p.usual() }
+        a.paths.put(move p)
+        if at is .Some(k) { a.made[k] = move m } else { a.made.push(move m) }
+    }
+}
+
+/// Turns one of a sketch's settings a step up or down, for the selected sketch and for those to come.
+pub fn App.turn_knob(mut a: App, what: Knob, up: bool) {
+    let sel = a.sketch()
+    let f = if sel is .Some(s) { s.2 } else { a.settings.feel }
+    let by: f64 = if up { 1.0 } else { -1.0 }
+    match what {
+        .Delay => { f.lag = std.f64.round(std.num.clamp(f.lag + by * 0.02, 0.0, 2.0) * 100.0) / 100.0 }
+        // Steadier is a lower number underneath.
+        .Steady => { f.steady = std.num.clamp(f.steady * (if up { 0.8 } else { 1.25 }), 0.1, 10.0) }
+        .Jiggle => { f.gain = std.f64.round(std.num.clamp(f.gain + by * 0.1, 0.0, 5.0) * 10.0) / 10.0 }
+        .Pad => { f.pad = std.num.clamp(f.pad + by * 2.0, 0.0, 400.0) }
+    }
+    a.settings.feel = f
+    a.asks.push(.Settings)
+    if sel is .Some(s) && a.h_.now.index(s.0) is .Some(i) {
+        let _ = a.do(.Remake { id: s.0, kind: .Sketch { strokes: s.1.clone(), feel: f }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() })
+        a.work()
+    }
+}
+
+/// The box and trail under the hand while something is followed.
+priv fn hand(a: App, mut v: ui.View<Msg>, room: f64) {
+    if !a.live.on { return }
+    let .Some(s) = a.live.take.now(if a.sketch() is .Some(q) { q.2 } else { a.settings.feel }) else { return }
+    v.canvas("hand", ui.Size { w: a.vw.to_f32(), h: room.to_f32() }) { mut c, _ =>
+        let white = grey(250u8)
+        let n = a.live.take.hand.len() / 3
+        let from = if n > 100 { n - 100 } else { 0 }
+        for i in from + 1..n {
+            let p = a.outside(a.live.take.hand[i * 3 - 2], a.live.take.hand[i * 3 - 1])
+            let q = a.outside(a.live.take.hand[i * 3 + 1], a.live.take.hand[i * 3 + 2])
+            c.line(pt(p.0, p.1), pt(q.0, q.1), ui.canvas.StrokeStyle { width: 2.0, ink: white.with_alpha((0.7 * (i - from).to_f64() / 100.0).to_f32()) })
+        }
+        let line = ui.canvas.StrokeStyle { width: 1.5, ink: white }
+        let q = corners(s)
+        for i in 0..4u64 { let p = a.outside(q[i].0, q[i].1); let r = a.outside(q[(i + 1) % 4].0, q[(i + 1) % 4].1); c.line(pt(p.0, p.1), pt(r.0, r.1), line) }
+    }
+}

@@ -1,0 +1,76 @@
+/// Slowing playback before a hard part, while something is being followed by hand.
+///
+/// An earlier sketch of the same thing says how hard each part was: its box grew where the hand raced or jiggled. The worst of the next second, against how the sketch usually is and against the last three seconds, sets the speed.
+namespace core
+
+@derive(Copy, Eq, Show) pub struct Range { pub slowest: f64 = 0.1, pub fastest: f64 = 2.0 }
+
+priv const AHEAD: f64 = 1.0
+priv const LATELY: f64 = 3.0
+/// Up to 1.5 times what it was lately is ordinary; 3 times is as busy as it gets.
+priv const ORDINARY: f64 = 1.5
+priv const BUSY: f64 = 3.0
+/// Slower than this, in pixels a second, counts as standing still.
+priv const STILL: f64 = 6.0
+
+priv fn side(s: Seen) -> f64 { (s.l + s.r + s.t + s.b) / 2.0 }
+
+priv fn at_part(v: [f64], p: f64) -> f64 { let s = v.to_vec(); s.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }; s[std.f64.round((s.len() - 1).to_f64() * p).to_u64()] }
+
+/// `ahead` against `lately`: 0 is ordinary, 1 is as busy as it gets.
+pub fn change(ahead: f64, lately: f64) -> f64 {
+    let ratio = std.num.max(ahead, 0.000001) / std.num.max(lately, 0.000001)
+    std.num.clamp((std.f64.ln(ratio) - std.f64.ln(ORDINARY)) / (std.f64.ln(BUSY) - std.f64.ln(ORDINARY)), 0.0, 1.0)
+}
+
+/// How usual each box size is for a path: its calm size and its busy size. None for an empty path.
+pub fn Path.usual(p: Path) -> Option<(f64, f64)> {
+    let v: Vec<f64> = []
+    for s in p.seen { if s is .Some(x) { v.push(side(x)) } }
+    if v.is_empty() { .None } else { .Some((at_part(v, 0.2), at_part(v, 0.8))) }
+}
+
+/// How busy the path is just after frame `f`: 0 calm, 1 busy. None if there is nothing there to go by.
+pub fn Path.busy(p: Path, usual: (f64, f64), f: u64, fps: f64) -> Option<f64> {
+    let ahead = std.f64.ceil(AHEAD * fps).to_u64()
+    let back = std.f64.ceil(LATELY * fps).to_u64()
+    let size: Option<f64> = .None
+    let speed: Option<f64> = .None
+    for g in f..f + ahead + 1 {
+        if p.at(g) is .Some(s) { size = .Some(std.num.max(size ?? 0.0, side(s))) }
+        if p.pace(g, fps) is .Some(v) { speed = .Some(std.num.max(speed ?? 0.0, v)) }
+    }
+    let .Some(most) = size else { return .None }
+    let spread = std.num.max(std.num.max(usual.1 - usual.0, 0.5 * usual.0), 0.000001)
+    let u = std.num.clamp((most - usual.0) / spread, 0.0, 1.0)
+    let sizes: Vec<f64> = []
+    let speeds: Vec<f64> = []
+    for g in (if f > back { f - back } else { 0 })..f {
+        if p.at(g) is .Some(s) { sizes.push(side(s)) }
+        if p.pace(g, fps) is .Some(v) { speeds.push(v) }
+    }
+    if speed is .Some(v) && !speeds.is_empty() { u = std.num.max(u, change(v + STILL, at_part(speeds, 0.2) + STILL)) }
+    if !sizes.is_empty() { u = std.num.max(u, change(most, at_part(sizes, 0.2))) }
+    .Some(u)
+}
+
+/// How fast the point moves at a frame, in pixels a second.
+priv fn Path.pace(p: Path, f: u64, fps: f64) -> Option<f64> {
+    if f < 2 { return .None }
+    let .Some(a) = p.at(f - 2) else { return .None }
+    let .Some(b) = p.at(f + 2) else { return .None }
+    let dx = b.at.x - a.at.x
+    let dy = b.at.y - a.at.y
+    .Some(std.f64.sqrt(dx * dx + dy * dy) / 4.0 * fps)
+}
+
+/// The next speed, `dt` seconds on: quickly down to what the path asks for, slowly up.
+pub fn Range.ease(r: Range, rate: f64, busy: f64, by_hand: f64, dt: f64) -> f64 {
+    let a = std.f64.ln(r.fastest)
+    let b = std.f64.ln(r.slowest)
+    let aim = std.num.clamp(std.f64.exp(a + std.num.clamp(busy, 0.0, 1.0) * (b - a)) * by_hand, 0.02, 8.0)
+    let tau = if aim < rate { 0.1 } else { 1.0 }
+    let k = 1.0 - std.f64.exp(-dt / tau)
+    let now = std.f64.ln(std.num.max(rate, 0.02))
+    std.num.clamp(std.f64.exp(now + (std.f64.ln(aim) - now) * k), 0.02, 8.0)
+}

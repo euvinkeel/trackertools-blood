@@ -8,14 +8,19 @@ priv fn bar(a: App, mut v: ui.View<Msg>) {
     let lit = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2F6FC4, 1.0)), hover_bg: .Some(ui.Color.from_rgb(0x3A7FDA, 1.0)), color: .Some(grey(250u8)), radius: 5.0, font })
     let time = v.style(ui.Style { color: .Some(grey(235u8)), font: ui.Font.sized(15.0, 0u8) })
     let dim = v.style(ui.Style { color: .Some(grey(140u8)), font })
+    let time_small = v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })
     let tall: ui.Sizing = .Fixed { pt: 28.0 }
     let head = a.player.head()
     v.row("bar", ui.Box { style: strip, w: .Fill, h: .Fixed { pt: BAR.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
         v.button_box("play", if a.player.motion is .Play { .. } { "Pause" } else { "Play" }, .Fixed { pt: 56.0 }, tall, press, .Toggle)
         v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: 76.0 }, .Hug, time)
         v.text_box("frame", if a.frames.len() == 0 { "" } else { "frame $head of ${a.frames.len()}" }, .Fixed { pt: 150.0 }, .Hug, dim)
-        if a.player.motion is .Play { rate } && rate != 1.0 { v.text("rate", "${std.f64.round(rate * 100.0).to_i64()}%", dim) }
+        let rate = if a.player.motion is .Play { rate } { rate } else { a.speed }
+        v.button_box("slower", "−", .Fixed { pt: 24.0 }, tall, press, .Speed { up: false })
+        v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 44.0 }, .Hug, if rate == 1.0 { dim } else { time_small })
+        v.button_box("faster", "+", .Fixed { pt: 24.0 }, tall, press, .Speed { up: true })
         v.space()
+        v.button_box("sketch", "Sketch", .Fixed { pt: 62.0 }, tall, if a.tool is .Sketch { lit } else { press }, .Use { tool: .Sketch })
         v.button_box("point", "Point", .Fixed { pt: 58.0 }, tall, if a.tool is .Point { lit } else { press }, .Use { tool: .Point })
         v.button_box("media", "Media", .Fixed { pt: 58.0 }, tall, press, .Media)
         v.space()
@@ -58,10 +63,34 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
             let here = false
             for p in a.h_.now.objects[i].pins { if p.frame == a.seen() { here = true } }
             if here && (a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1) { v.button_box("unpin", "Remove pin", .Fixed { pt: 84.0 }, tall, press, .Unpin) }
+            if a.sketch() is .Some(s) { knobs(a, s.2, mut v) }
             v.button_box("delete", "Delete", .Fixed { pt: 58.0 }, tall, press, .Delete)
-        } else if a.tool is .Point { v.text("how", "Click the picture to place a point.", dim) }
+        } else if a.tool is .Sketch { v.text("how", "Hold the mouse on something and follow it. Space plays. Hold while paused to set one frame.", dim) }
+        else if a.tool is .Point { v.text("how", "Click the picture to place a point.", dim) }
         v.space()
         if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) }
         v.text("doing", a.doing(), dim)
+    }
+}
+
+/// A sketch's settings. They work on takes already made.
+priv fn knobs(a: App, f: core.Feel, mut v: ui.View<Msg>) {
+    knob(mut v, "delay", "Hand delay ${std.f64.round(f.lag * 1000.0).to_i64()} ms", .Delay)
+    knob(mut v, "steady", "Steady ${std.f64.round(100.0 / f.steady).to_i64()}", .Steady)
+    knob(mut v, "jiggle", "Jiggle ${std.f64.round(f.gain * 100.0).to_i64()}%", .Jiggle)
+    knob(mut v, "pad", "Padding ${f.pad.to_i64()}", .Pad)
+    let press = v.style(ui.Style { bg: .Some(grey(40u8)), hover_bg: .Some(grey(56u8)), color: .Some(grey(210u8)), radius: 4.0, font: ui.Font.sized(12.0, 0u8) })
+    if a.tool is .Sketch { v.button_box("drive", if a.settings.drive { "Slow down: On" } else { "Slow down: Off" }, .Hug, .Fixed { pt: 23.0 }, press, .Drive) }
+}
+
+priv fn knob(mut v: ui.View<Msg>, key: str, label: str, what: Knob) {
+    let font = ui.Font.sized(12.0, 0u8)
+    let press = v.style(ui.Style { bg: .Some(grey(40u8)), hover_bg: .Some(grey(56u8)), color: .Some(grey(210u8)), radius: 4.0, font })
+    let dim = v.style(ui.Style { color: .Some(grey(165u8)), font })
+    let tall: ui.Sizing = .Fixed { pt: 23.0 }
+    v.row(key, ui.Box { w: .Hug, h: tall, gap: 3.0, align: .Center }) { mut v =>
+        v.button_box("less", "−", .Fixed { pt: 20.0 }, tall, press, .Knob { what, up: false })
+        v.text("value", label, dim)
+        v.button_box("more", "+", .Fixed { pt: 24.0 }, tall, press, .Knob { what, up: true })
     }
 }
