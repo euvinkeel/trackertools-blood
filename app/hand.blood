@@ -7,7 +7,7 @@ pub struct Live { pub on: bool = false, id: Option<u64> = .None, take: core.Take
 /// What an object's path was last worked out from, and how big its box usually is.
 pub struct Made { id: u64, kind: core.Kind, usual: Option<(f64, f64)> = .None }
 
-@derive(Copy, Eq) pub enum Knob { Delay, Steady, Jiggle, Pad }
+@derive(Copy, Eq) pub enum Knob { Delay, Steady, Jiggle, Pad, Brush, Dots }
 
 /// The selected object, if it is a sketch: its number, takes and feel.
 pub fn App.sketch(a: App) -> Option<(u64, Vec<u64>, core.Feel)> {
@@ -88,6 +88,11 @@ pub fn App.follow_end(mut a: App) {
 
 /// Works out the path of every sketch that has changed.
 pub fn App.work(mut a: App) {
+    a.sketches()
+    a.plan()
+}
+
+priv fn App.sketches(mut a: App) {
     for i in 0..a.h_.now.objects.len() {
         let .Sketch { strokes, feel } = a.h_.now.objects[i].kind else { continue }
         let id = a.h_.now.objects[i].id
@@ -105,6 +110,7 @@ pub fn App.work(mut a: App) {
 
 /// Turns one of a sketch's settings a step up or down, for the selected sketch and for those to come.
 pub fn App.turn_knob(mut a: App, what: Knob, up: bool) {
+    if what is .Brush || what is .Dots { a.brush_knob(what is .Brush, up); return }
     let sel = a.sketch()
     let f = if sel is .Some(s) { s.2 } else { a.settings.feel }
     let by: f64 = if up { 1.0 } else { -1.0 }
@@ -114,6 +120,7 @@ pub fn App.turn_knob(mut a: App, what: Knob, up: bool) {
         .Steady => { f.steady = std.num.clamp(f.steady * (if up { 0.8 } else { 1.25 }), 0.1, 10.0) }
         .Jiggle => { f.gain = std.f64.round(std.num.clamp(f.gain + by * 0.1, 0.0, 5.0) * 10.0) / 10.0 }
         .Pad => { f.pad = std.num.clamp(f.pad + by * 2.0, 0.0, 400.0) }
+        _ => {}
     }
     a.settings.feel = f
     a.asks.push(.Settings)

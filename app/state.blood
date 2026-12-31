@@ -13,10 +13,13 @@ pub enum Msg {
     Use { tool: Tool }, Media, Name { text: str }, Delete, Unpin, Unfollow, Unguide
     Undo, Redo, In, Out, Escape
     Speed { up: bool }, Knob { what: Knob, up: bool }, Drive
+    /// Takes the paint off this frame.
+    Rub
+    Install, Retry
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings, Take { number: u64 } }
+@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings, Take { number: u64 }, Install, Retry }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -32,6 +35,7 @@ pub enum Msg {
     Corner { id: u64, at: core.Pose, x: f64, y: f64 }
     /// Something is followed by hand.
     Follow
+    Brush
 }
 
 pub struct App {
@@ -81,6 +85,7 @@ pub struct App {
     pub takes: Vec<(u64, core.Take)> = []
     pub stroke: u64 = 1
     pub made: Vec<Made> = []
+    pub paint: Painting = Painting {}
 }
 
 /// An object's image on the graphics card. `w`, `h`: its size there against the image's own, larger when it is turned.
@@ -193,10 +198,10 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Zoom { x, by } => { a.lens = a.lens.zoom(x, by, a.frames.len(), a.vw); a.near = a.lens != core.Lens.fit(a.frames.len(), a.vw) }
         .Pan { by } => { a.lens = core.Lens { from: a.lens.from + by * a.lens.each, each: a.lens.each }.settle(a.frames.len(), a.vw) }
         .Roll { by } => { let r = a.rows(); a.rolled = std.num.max(r.from + by, 0.0); a.rolled = a.rows().from }
-        .Look { x, y, by, .. } => { let (l, t, w, h) = a.place(); a.look = a.look.zoom(x - l, y - t, by).settle(w, h) }
+        .Look { x, y, by, mods } => if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else { let (l, t, w, h) = a.place(); a.look = a.look.zoom(x - l, y - t, by).settle(w, h) }
         .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
         .Move { x, y, mods } => a.move_to(x, y, mods)
-        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else { let _ = a.h_.let_go() } }
+        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else { let _ = a.h_.let_go() } }
         .Hold { x, y, button } => if ready { a.hold(x, y, button) }
         .Drag { x, y } => a.drag(x, y)
         .Drop => a.drop()
@@ -204,6 +209,9 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Name { text } => if a.on is .Some(id) { let _ = a.do(.Rename { id, name: text }) }
         .Delete => if a.on is .Some(id) { if a.do(.Remove { id }) { a.on = .None } }
         .Unpin => if a.on is .Some(id) { let _ = a.do(.DropPin { id, frame: a.seen() }) }
+        .Rub => a.rub()
+        .Install => a.asks.push(.Install)
+        .Retry => a.asks.push(.Retry)
         .Unfollow => if a.on is .Some(id) && a.h_.now.follow(a.paths, id, .None, a.seen()) is .Some(c) { let _ = a.do(c) }
         .Unguide => if a.on is .Some(id) { let _ = a.do(.Guide { id, by: .None }) }
         .Undo => { if a.h_.undo() { a.check_on(); a.work() } }
@@ -213,7 +221,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Escape => {
             if a.grab is .Nothing { if a.tool is .Select { a.on = .None } else { a.tool = .Select } }
             // A drag given up leaves everything as it was.
-            else { a.h_.cancel(); a.live = Live {}; a.grab = .Nothing; a.landing = .Nowhere; a.player.release() }
+            else { a.h_.cancel(); a.live = Live {}; a.paint.stroke = .None; a.grab = .Nothing; a.landing = .Nowhere; a.player.release() }
         }
     }
 }
@@ -254,6 +262,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
             a.tool = .Select
         }
         .Sketch => a.follow_start(x, y, mods)
+        .Paint => a.brush_start(px, py, mods)
         _ => {
             if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
             match a.h_.now.under(a.paths, a.seen(), px, py, 9.0 / a.zoom()) {
@@ -289,6 +298,7 @@ priv fn App.move_to(mut a: App, x: f64, y: f64, mods: ui.Mods) {
             let to = core.Pose { x: at.x, y: at.y, scale: std.num.max(at.scale * now / std.num.max(was, 0.001), 0.001), turn: at.turn + turn }
             a.h_.redo_held(.SetPin { id, pin: a.h_.now.pin_for(a.paths, id, f, to) }, n)
         }
+        .Brush => a.brush_on(px, py)
         _ => {}
     }
 }
@@ -357,7 +367,11 @@ priv fn App.drop(mut a: App) {
 /// `id` dropped onto `on`: it follows it, or, measured from the video itself, is guided by it.
 pub fn App.join(mut a: App, id: u64, on: u64) {
     let .Some(i) = a.h_.now.index(id) else { return }
-    if a.h_.now.objects[i].tracked() { let _ = a.do(.Guide { id, by: .Some(on) }); return }
+    if a.h_.now.objects[i].tracked() {
+        if a.h_.now.index(on) is .Some(j) && (a.h_.now.objects[j].kind is .Paint { .. } || a.h_.now.objects[j].kind is .Pattern { .. }) { a.trouble = .Some("A guide is something you placed or sketched."); return }
+        let _ = a.do(.Guide { id, by: .Some(on) })
+        return
+    }
     // Stick where both can be seen: here, or where the bar starts.
     let c = a.h_.now.follow(a.paths, id, .Some(on), a.seen())
     if c is .None { c = a.h_.now.follow(a.paths, id, .Some(on), a.h_.now.objects[i].first) }

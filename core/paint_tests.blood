@@ -47,9 +47,9 @@ test "painting again redoes only the stretches next to it" {
     let now = stretches(b, 50, 0, 500)
     assert was.len() == 3 && now.len() == 4
     let old: Vec<str> = []
-    for s in was { old.push(s.key()) }
+    for s in was { old.push(s.key.clone()) }
     let same: u64 = 0
-    for s in now { if old.contains(s.key()) { same += 1 } }
+    for s in now { if old.contains(s.key) { same += 1 } }
     // Back to the start and on to the end stay.
     assert same == 2
 }
@@ -92,4 +92,37 @@ test "a paint nothing reached starts again there, and the way to it isn't sure" 
     let assert .Some(c) = p.at(60)
     assert !a.sure && b.sure
     assert std.f64.abs(b.at.x - 900.0) < 0.5 && std.f64.abs(c.at.x - 920.0) < 0.5
+}
+
+test "a shorter bar keeps its trace, a longer one asks for more" {
+    let a = [Brush { frame: 10, size: 20.0, xy: [100.0, 100.0] }]
+    let long = stretches(a, 20, 0, 80)
+    let short = stretches(a, 20, 5, 40)
+    assert long[0].key == short[0].key && long[1].key == short[1].key && long[0].key != long[1].key
+    let t = Trace.new(long[1])
+    assert t.reaches(short[1]) && !t.reaches(stretches(a, 20, 0, 90)[1])
+    let back = Trace.new(short[0])
+    assert back.reaches(short[0]) && !back.reaches(long[0])
+}
+
+test "while hidden, it goes straight from where it left to where it came back" {
+    let strokes = [Brush { frame: 0, size: 20.0, xy: [100.0, 100.0] }]
+    let all = stretches(strokes, 30, 0, 30)
+    let t = Trace.new(all[0])
+    let n = t.dots.len() / 2
+    for i in 0..31u64 { for k in 0..n {
+        let hidden = i > 10 && i < 20
+        // Hidden, one stray dot still claims to be seen, somewhere else.
+        t.at.push((t.dots[k * 2] + (if hidden { 500.0 } else { i.to_f64() * 4.0 })).to_f32())
+        t.at.push(t.dots[k * 2 + 1].to_f32())
+        t.at.push(if hidden && k > 0 { 0.1f32 } else { 0.9f32 })
+    } }
+    t.fit(2.0)
+    t.done = true
+    let p = traced(1, strokes, all, [t], 2.0)
+    for i in 0..31u64 {
+        let assert .Some(s) = p.at(i)
+        assert std.f64.abs(s.at.x - 100.0 - i.to_f64() * 4.0) < 0.1
+        assert s.sure == !(i > 10 && i < 20)
+    }
 }

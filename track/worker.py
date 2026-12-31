@@ -279,12 +279,12 @@ def search(model, film, g, there, real, at0, have):
     # As big and as turned as it was last, as it was at the start, and between.
     last = complex(*there[have - 1][:2])
     ways = [last] if 0.75 < abs(last) < 1.35 and abs(np.angle(last)) < 0.4 else [last, np.sqrt(last), 1 + 0j]
-    tries = [hunt(model, film, g, way, [real[i] for i in frames]) for way in ways]
-    way, found = max(zip(ways, tries), key=lambda t: max(f[0] for f in t[1]))
-    found = [(s, i, p) for (s, p), i in zip(found, frames)]
-    top = max(found, key=lambda f: f[0])
-    if top[0] < LIKE:
+    # The newest frame says whether it is back. The two before it are only searched if it is.
+    (new, at), way = max(((hunt(model, film, g, way, [real[frames[0]]])[0], way) for way in ways), key=lambda t: t[0][0])
+    if new < LIKE:
         return None
+    found = [(new, frames[0], at)] + [(s, i, p) for (s, p), i in zip(hunt(model, film, g, way, [real[i] for i in frames[1:]]), frames[1:])]
+    top = max(found, key=lambda f: f[0])
     good = sorted((i, p) for s, i, p in found if s >= LIKE and np.hypot(*(p - top[2])) <= abs(i - top[1]) * film.wide / 60) or [top[1:]]
     x, y = (np.interp(range(WINDOW), [i for i, _ in good], [p[k] for _, p in good]) for k in (0, 1))
     return [np.array([way.real, way.imag, x[i], y[i]]) for i in range(WINDOW)]

@@ -194,3 +194,55 @@ test "a sketch's settings change its path afterwards, and are kept" {
     a.on(.Undo)
     assert Settings.parse(a.settings.text()) == a.settings
 }
+
+priv fn brush(mut a: App, f: i64, x: f64, y: f64, mods: ui.Mods) {
+    a.on(.Step { by: f - a.player.aim.to_i64() })
+    let (x0, y0) = a.outside(x, y)
+    a.on(.Press { x: x0, y: y0, button: .Left, clicks: 1, mods })
+    go(mut a, x0 + 60.0, y0)
+    a.on(.Let)
+}
+
+test "painting makes an object, more paint adds to it, Shift starts another, and each is one undo" {
+    let a = opened()
+    a.on(.Use { tool: .Paint })
+    brush(mut a, 40, 400.0, 300.0, ui.Mods {})
+    assert a.h_.now.objects.len() == 1 && a.on == .Some(1)
+    assert a.h_.now.objects[0].first == 0 && a.h_.now.objects[0].last == 99
+    // Back to the start, and on to the end.
+    assert a.paint.plans[0].all.len() == 2
+    brush(mut a, 60, 500.0, 300.0, ui.Mods {})
+    assert a.h_.now.objects.len() == 1 && a.paint.plans[0].all.len() == 3
+    brush(mut a, 60, 900.0, 700.0, ui.Mods { shift: true })
+    assert a.h_.now.objects.len() == 2 && a.paint.plans.len() == 2
+    a.on(.Undo)
+    a.on(.Undo)
+    assert a.h_.now.objects.len() == 1 && a.paint.plans[0].all.len() == 2
+}
+
+test "the selected paint shows every dot where the tracker says it is" {
+    let a = opened()
+    a.on(.Use { tool: .Paint })
+    brush(mut a, 40, 400.0, 300.0, ui.Mods {})
+    let s = a.paint.plans[0].all[1].clone()
+    let t = core.Trace.new(s)
+    let n = s.dots.len() / 2
+    for i in 0..60u64 { for k in 0..n { t.at.push((s.dots[k * 2] + i.to_f64()).to_f32()); t.at.push(s.dots[k * 2 + 1].to_f32()); t.at.push(if k == 0 { 0.1f32 } else { 0.9f32 }) } }
+    a.on(.Step { by: 10 })
+    let v = a.spotted([move t])
+    assert v.len() == n && v[0].how is .Hidden && v[1].how is .Used
+    assert std.f64.abs(v[1].x - s.dots[2] - 10.0) < 0.001
+    // On the painted frame, the dots as laid.
+    a.on(.Step { by: -10 })
+    assert a.spotted([]).len() == n
+}
+
+test "Escape while painting leaves nothing behind" {
+    let a = opened()
+    a.on(.Use { tool: .Paint })
+    down(mut a, 300.0, 300.0)
+    go(mut a, 340.0, 300.0)
+    a.on(.Escape)
+    a.on(.Let)
+    assert a.h_.now.objects.is_empty() && a.paint.stroke is .None
+}

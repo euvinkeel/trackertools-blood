@@ -19,6 +19,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             images(a, mut v)
             marks(a, mut v, room)
             hand(a, mut v, room)
+            dots(a, mut v, room)
         } else {
             v.stack("hello", ui.Box { pad: at_pad(24.0, 20.0), ..all }) { mut v =>
                 v.text("hint", if a.trouble is .Some(why) { why.clone() } else if a.name.is_empty() { "Open a video: Ctrl+O" } else { "Opening ${a.name}" }, v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(15.0, 0u8) }))

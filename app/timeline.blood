@@ -84,7 +84,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
     v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
         v.stack("area", ui.Box { style: clip, ..area }) { mut v =>
             if a.h_.now.objects.is_empty() {
-                v.stack("empty", ui.Box { pad: at_pad(10.0, 6.0) }) { mut v => v.text("hint", "Nothing here yet. Add a point or an image.", v.style(ui.Style { color: .Some(grey(100u8)), font })) }
+                v.stack("empty", ui.Box { pad: at_pad(10.0, 6.0) }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(100u8)), font })) }
             }
             for i in 0..a.h_.now.objects.len() {
                 let y = rows.y(i) - HEAD
@@ -107,6 +107,16 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                     v.text("name", name, v.style(ui.Style { color: .Some(grey(if on { 255u8 } else { 215u8 })), font }))
                 }
             }
+            // Under a tracked bar: white where it was found, amber where it wasn't seen, nothing where it hasn't been looked for.
+            for i in 0..a.h_.now.objects.len() {
+                let y = rows.y(i) - HEAD + rows.each - 3.5
+                if !a.h_.now.objects[i].tracked() || y < 0.0 || y > tall { continue }
+                v.stack_ix(1_000_000 + a.h_.now.objects[i].id, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.canvas("found", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
+                        for r in a.found(i) { c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(240u8).with_alpha(0.75) } else { ui.Color.from_rgb(AMBER, 1.0) } }) }
+                    }
+                }
+            }
             v.canvas("pins", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
                 for i in 0..a.h_.now.objects.len() {
                     let y = rows.y(i) - HEAD + rows.each / 2.0
@@ -127,4 +137,30 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+/// A piece of a bar, in points, with one answer to whether the object was seen.
+@derive(Copy, Eq, Show) pub struct Run { pub l: f64, pub r: f64, pub sure: bool }
+
+/// What the tracker found of object `i`, for each two points of its bar. An unsure frame shows even when many share a point.
+pub fn App.found(a: App, i: u64) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let .Some(k) = a.paths.index(a.h_.now.objects[i].id) else { return out }
+    let l = std.num.max(a.lens.x(a.h_.now.objects[i].first.to_f64()), 0.0)
+    let r = std.num.min(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), a.vw)
+    let x = l
+    while x < r && out.len() < 250 {
+        let to = std.num.min(x + 2.0, r)
+        let f = std.num.max(a.lens.frame(x + 0.01), 0.0).to_u64()
+        let end = std.num.max(a.lens.frame(to - 0.01), 0.0).to_u64()
+        let there = false
+        let sure = true
+        while f <= end { if a.paths.all[k].at(f) is .Some(s) { there = true; if !s.sure { sure = false } }; f += 1 }
+        if there {
+            let n = out.len()
+            if n > 0 && out[n - 1].sure == sure && out[n - 1].r >= x { out[n - 1].r = to } else { out.push(Run { l: x, r: to, sure }) }
+        }
+        x = to
+    }
+    out
 }

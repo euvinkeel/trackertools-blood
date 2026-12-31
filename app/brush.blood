@@ -1,0 +1,252 @@
+/// Paint in the window: the brush, the dots it lays, and what the tracker says about them.
+namespace app
+
+pub const LEAST: u64 = 25
+pub const MOST: u64 = 3200
+
+/// A dot of the selected paint on the frame on screen.
+@derive(Copy, Eq) pub struct Spot { pub x: f64, pub y: f64, pub how: How }
+@derive(Copy, Eq) pub enum How {
+    /// The object's place comes from these.
+    Used
+    /// The model doesn't see it here. This is where it thinks it is.
+    Hidden
+    /// It slid off: it didn't arrive on the next paint.
+    Dropped
+}
+
+/// What the tracker has to follow for one object.
+pub struct Plan { pub id: u64, pub all: Vec<core.Stretch> }
+
+pub struct Painting {
+    /// The stroke being drawn, and the object it goes to if that isn't a new one.
+    pub stroke: Option<core.Brush> = .None
+    onto: Option<u64> = .None
+    /// The project the plans were made from.
+    of: core.Project = core.Project {}
+    pub plans: Vec<Plan> = []
+    /// The plans have changed, and the tracker doesn't know yet.
+    pub news: bool = true
+    /// What the tracker last said.
+    pub state: track.State = .Resting
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub rate: f64 = 0.0
+    version: u64 = 0
+    fitted: u64 = 0
+    pub spots: Vec<Spot> = []
+}
+
+@derive(Eq) pub struct Painted { pub id: u64, pub strokes: Vec<core.Brush>, pub dots: u64 }
+
+/// The selected object, if it is painted.
+pub fn App.painted(a: App) -> Option<Painted> {
+    let .Some(id) = a.on else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    match a.h_.now.objects[i].kind { .Paint { strokes, dots } => .Some(Painted { id, strokes: strokes.clone(), dots }), _ => .None }
+}
+
+/// The brush goes down. It adds to the selected paint. Shift starts a new one.
+pub fn App.brush_start(mut a: App, x: f64, y: f64, mods: ui.Mods) {
+    if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }
+    a.paint.onto = if mods.shift { .None } else if a.painted() is .Some(p) { .Some(p.id) } else { .None }
+    a.paint.stroke = .Some(core.Brush { frame: a.seen(), size: a.settings.brush * a.high, xy: [x, y] })
+    a.grab = .Brush
+}
+
+pub fn App.brush_on(mut a: App, x: f64, y: f64) {
+    let .Some(b) = a.paint.stroke else { return }
+    let n = b.xy.len()
+    let dx = x - b.xy[n - 2]
+    let dy = y - b.xy[n - 1]
+    if dx * dx + dy * dy < b.size * b.size * 0.06 { return }
+    let c = b.clone()
+    c.xy.push(x)
+    c.xy.push(y)
+    a.paint.stroke = .Some(move c)
+}
+
+/// The brush is lifted: what was painted is followed from now on.
+pub fn App.brush_end(mut a: App) {
+    let .Some(b) = std.mem.replace(mut a.paint.stroke, .None) else { return }
+    if a.paint.onto is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].kind is .Paint { strokes, dots } {
+        let all = strokes.clone()
+        all.push(b.clone())
+        // A correction made by hand on this frame gives way to the new paint.
+        let pins: Vec<core.Pin> = []
+        for p in a.h_.now.objects[i].pins { if p.frame != b.frame { pins.push(p) } }
+        let _ = a.do(.Remake { id, kind: .Paint { strokes: move all, dots }, first: std.num.min(a.h_.now.objects[i].first, b.frame), last: std.num.max(a.h_.now.objects[i].last, b.frame), pins: move pins })
+    } else {
+        let (first, last) = a.reach(b.frame)
+        let _ = a.add(core.Object { id: 0, name: a.named("Paint"), first, last, kind: .Paint { strokes: [b.clone()], dots: a.settings.dots } })
+    }
+    a.work()
+}
+
+/// The frames something new is followed on: from In to Out, or else half a minute both ways. Pull the bar for more.
+priv fn App.reach(a: App, f: u64) -> (u64, u64) {
+    let far = (30_000_000.0 / a.frames.step()).to_u64()
+    let first = a.h_.now.in_ ?? (if f > far { f - far } else { 0 })
+    let last = a.h_.now.out ?? std.num.min(f + far, a.frames.len() - 1)
+    (std.num.min(first, f), std.num.max(last, f))
+}
+
+/// Takes the paint off the frame on screen.
+pub fn App.rub(mut a: App) {
+    let .Some(p) = a.painted() else { return }
+    let .Some(i) = a.h_.now.index(p.id) else { return }
+    let f = a.seen()
+    let left: Vec<core.Brush> = []
+    for b in p.strokes { if b.frame != f { left.push(b.clone()) } }
+    if left.is_empty() { return }
+    let _ = a.do(.Remake { id: p.id, kind: .Paint { strokes: move left, dots: p.dots }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() })
+    a.work()
+}
+
+pub fn App.brush_knob(mut a: App, brush: bool, up: bool) {
+    if brush { a.settings.brush = std.num.clamp(a.settings.brush * (if up { 1.2 } else { 1.0 / 1.2 }), 0.001, 0.5) }
+    else {
+        let was = if a.painted() is .Some(p) { p.dots } else { a.settings.dots }
+        a.settings.dots = std.num.clamp(if up { was * 2 } else { was / 2 }, LEAST, MOST)
+        if a.painted() is .Some(p) && a.h_.now.index(p.id) is .Some(i) {
+            let _ = a.do(.Remake { id: p.id, kind: .Paint { strokes: p.strokes.clone(), dots: a.settings.dots }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() })
+            a.work()
+        }
+    }
+    a.asks.push(.Settings)
+}
+
+/// Works out what has to be followed, whenever the project has changed and nothing is being dragged.
+pub fn App.plan(mut a: App) {
+    if !(a.grab is .Nothing) || a.paint.of == a.h_.now { return }
+    a.paint.of = a.h_.now.clone()
+    let plans: Vec<Plan> = []
+    for o in a.h_.now.objects {
+        let .Paint { strokes, dots } = o.kind else { continue }
+        let at = core.paints(strokes)
+        if at.is_empty() { continue }
+        let all = core.stretches(strokes, dots, std.num.min(o.first, at[0]), std.num.max(o.last, at[at.len() - 1]))
+        if o.guide is .Some(g) { for i in 0..all.len() { all[i].near = a.near_of(g, all[i].from, all[i].to); all[i] = all[i].clone().sealed() } }
+        plans.push(Plan { id: o.id, all: move all })
+    }
+    a.paint.plans = move plans
+    a.paint.news = true
+}
+
+/// Where object `g` is on every frame of a stretch. On frames it isn't there, where it was last.
+priv fn App.near_of(a: App, g: u64, from: u64, to: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let was: Option<(f64, f64)> = .None
+    let late: u64 = 0
+    for i in 0..core.gap(from, to) + 1 {
+        if a.h_.now.path(a.paths, g, if to < from { from - i } else { from + i }) is .Some(s) { was = .Some((s.at.x, s.at.y)) }
+        if was is .Some(p) { out.push(p.0); out.push(p.1) } else { late += 1 }
+    }
+    if out.is_empty() || late == 0 { return out }
+    let all: Vec<f64> = []
+    for _ in 0..late { all.push(out[0]); all.push(out[1]) }
+    for v in out { all.push(v) }
+    all
+}
+
+/// Tells the tracker what is wanted, and takes over what it has found, up to ten times a second.
+pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, now: u64) {
+    let far = track.slack(a.wide.to_u64())
+    board.with { mut b =>
+        if a.paint.news {
+            b.want = []
+            for p in a.paint.plans { for s in p.all { b.want.push(s.clone()) } }
+            b.told = true
+        }
+        if a.paint.state != b.state { a.paint.state = b.state.clone() }
+        a.paint.done = b.done
+        a.paint.total = b.total
+        a.paint.rate = b.rate
+        if a.paint.news || (b.version != a.paint.version && now - a.paint.fitted > 100_000_000) {
+            a.paint.version = b.version
+            a.paint.fitted = now
+            for p in a.paint.plans {
+                let .Some(i) = a.h_.now.index(p.id) else { continue }
+                if a.h_.now.objects[i].kind is .Paint { strokes, .. } { a.paths.put(core.traced(p.id, strokes, p.all, b.traces, far)) }
+            }
+        }
+        a.paint.news = false
+        a.paint.spots = a.spotted(b.traces)
+    }
+}
+
+/// Every dot of the selected paint on the frame on screen.
+pub fn App.spotted(a: App, traces: [core.Trace]) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let .Some(p) = a.painted() else { return out }
+    let f = a.seen()
+    for q in a.paint.plans {
+        if q.id != p.id { continue }
+        for s in q.all {
+            if f < std.num.min(s.from, s.to) || f > std.num.max(s.from, s.to) || (f == s.to && !s.onto.is_empty()) { continue }
+            let n = s.dots.len() / 2
+            out = []
+            for t in traces {
+                if t.key != s.key { continue }
+                let .Some(i) = t.step(f) else { continue }
+                let used: Vec<bool> = Vec.filled<bool>(n, false)
+                for k in t.on { used[k] = true }
+                for k in 0..n {
+                    let at = (i * n + k) * 3
+                    out.push(Spot { x: t.at[at].to_f64(), y: t.at[at + 1].to_f64(), how: if t.at[at + 2].to_f64() < core.SURE { .Hidden } else if used[k] { .Used } else { .Dropped } })
+                }
+            }
+            if out.is_empty() && f == s.from { for k in 0..n { out.push(Spot { x: s.dots[k * 2], y: s.dots[k * 2 + 1], how: .Used }) } }
+        }
+    }
+    out
+}
+
+/// What the tracker is doing, in a few words.
+pub fn App.tracking(a: App) -> str {
+    match a.paint.state {
+        .Installing { what } => "$what…"
+        .Starting => "Starting CoTracker…"
+        .Working => "Tracking ${a.paint.done * 100 / std.num.max(a.paint.total, 1)}%, ${a.paint.rate.to_u64()} frames a second"
+        _ => ""
+    }
+}
+
+/// The dots, where they are on this very frame, and the brush.
+priv fn dots(a: App, mut v: ui.View<Msg>, room: f64) {
+    let all = ui.Size { w: a.vw.to_f32(), h: room.to_f32() }
+    let spots = a.paint.spots.clone()
+    let id = a.on ?? 0
+    if a.paint.stroke is .Some(b) {
+        // While painting, the dots it will lay.
+        let strokes: Vec<core.Brush> = []
+        let most = a.settings.dots
+        if a.paint.onto is .Some(on) { if a.painted() is .Some(p) { strokes = core.on_frame(p.strokes, b.frame); most = p.dots } } else { id = a.h_.now.next }
+        strokes.push(b.clone())
+        spots = []
+        let xy = core.spread(strokes, most)
+        for k in 0..xy.len() / 2 { spots.push(Spot { x: xy[k * 2], y: xy[k * 2 + 1], how: .Used }) }
+    }
+    // A canvas takes 256 strokes.
+    let each: u64 = 120
+    for n in 0..(spots.len() + each - 1) / each {
+        v.stack_ix(n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("dots", all) { mut c, _ =>
+                for k in n * each..std.num.min((n + 1) * each, spots.len()) {
+                    let p = a.outside(spots[k].x, spots[k].y)
+                    if p.0 < -4.0 || p.1 < -4.0 || p.0 > a.vw + 4.0 || p.1 > room + 4.0 { continue }
+                    let ink = match spots[k].how { .Used => tint(id), .Hidden => grey(160u8).with_alpha(0.55), .Dropped => ui.Color.from_rgb(RED, 0.9) }
+                    c.line(pt(p.0 - 1.6, p.1), pt(p.0 + 1.6, p.1), ui.canvas.StrokeStyle { width: 4.4, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.5) })
+                    c.line(pt(p.0 - 1.0, p.1), pt(p.0 + 1.0, p.1), ui.canvas.StrokeStyle { width: 2.6, ink })
+                }
+            }
+        }
+    }
+    if a.tool is .Paint && a.mouse is .Some(m) {
+        v.canvas("brush", all) { mut c, _ =>
+            let r = (a.settings.brush * a.high * a.zoom()).to_f32()
+            c.arc(pt(m.0, m.1), r, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.4) })
+            c.arc(pt(m.0, m.1), r, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.25, ink: grey(250u8) })
+        }
+    }
+}

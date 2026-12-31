@@ -15,7 +15,11 @@ pub struct Board {
     pub dir: str = ""
     /// Everything that should be followed, for as long as it is on this list.
     pub want: Vec<core.Stretch> = []
+    /// The list has been filled in. Before that, nothing may be taken for unused.
+    pub told: bool = false
     pub traces: Vec<core.Trace> = []
+    /// What isn't on the disk either, so it isn't looked for again and again.
+    missed: Vec<str> = []
     /// Grows whenever `traces` changes.
     pub version: u64 = 0
     pub state: State = .Resting
@@ -33,12 +37,12 @@ pub fn slack(wide: u64) -> f64 { std.num.max(wide.to_f64() / 960.0, 1.0) }
 
 pub fn Board.find(b: Board, key: str) -> Option<u64> { for i in 0..b.traces.len() { if b.traces[i].key == key { return .Some(i) } } ; .None }
 
-pub fn Board.wants(b: Board, key: str) -> bool { for s in b.want { if s.key() == key { return true } } ; false }
+pub fn Board.wants(b: Board, key: str) -> bool { for s in b.want { if s.key == key { return true } } ; false }
 
 /// The first stretches still to be followed that go the same way and share frames: one run does them all.
 pub fn Board.next(b: Board) -> Vec<core.Stretch> {
     let left: Vec<core.Stretch> = []
-    for s in b.want { if s.dots.len() > 0 && !(b.find(s.key()) is .Some(i) && b.traces[i].done) { left.push(s.clone()) } }
+    for s in b.want { if s.dots.len() > 0 && !(b.find(s.key) is .Some(i) && b.traces[i].done && b.traces[i].reaches(s)) { left.push(s.clone()) } }
     if left.is_empty() { return [] }
     // Forwards first.
     let start: u64 = 0
@@ -80,11 +84,13 @@ fn to_bytes(t: core.Trace) -> std.bytes.Bytes {
     b
 }
 
-/// The trace of `s`, if these bytes are all of it.
+/// The trace of `s`, if these bytes are all of it, or more.
 fn from_bytes(s: core.Stretch, b: [u8]) -> Option<core.Trace> {
     let n = s.dots.len()
-    if b.len != 32 + n * 8 + s.long() * n / 2 * 12 || std.bytes.load_u64_le(b, 0) != MAGIC || std.bytes.load_u64_le(b, 8) != s.from || std.bytes.load_u64_le(b, 16) != s.to { return .None }
+    if b.len < 32 || std.bytes.load_u64_le(b, 0) != MAGIC || std.bytes.load_u64_le(b, 8) != s.from { return .None }
     let t = core.Trace.new(s)
+    t.to = std.bytes.load_u64_le(b, 16)
+    if !t.reaches(s) || b.len != 32 + n * 8 + (core.gap(t.from, t.to) + 1) * n / 2 * 12 { return .None }
     let from = 32 + n * 8
     t.at = Vec.with_capacity<f32>((b.len - from) / 4)
     for i in 0..(b.len - from) / 4 { t.at.push(std.f32.from_bits(std.bytes.load_u32_le(b, from + i * 4))) }

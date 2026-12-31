@@ -13,7 +13,7 @@ priv fn home() -> str needs { std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, win.Os, ui.WindowHost } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, win.Os, ui.WindowHost } {
         let args = std.os.args()
         let root = home()
         let _ = win.Os.timer_fine(1)
@@ -23,22 +23,28 @@ pub fn main() -> u8 {
         let check = Check { on: args.len() > 1 && args[1] == "--check", shots: if args.len() > 2 { args[2].clone() } else { "" } }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
+        let own = (try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }).replace("\\", "/")
+        let near = own[0..(last(own, 47u8) ?? 0)].clone()
+        // The tracker's program lies beside the app, or, while developing, in the repo above it.
+        let worker = if video.there("${near}track/worker.py") { "${near}track/worker.py" } else { "${near}../track/worker.py" }
+        let brain = track.home(root, worker)
         let next: Option<str> = .Some(if args.len() > 0 { args[0].replace("\\", "/") } else { "" })
         let .Some(tools) = video.find_tools() else {
             a.trouble = .Some("FFmpeg isn't installed. Install it, or set TT_FFMPEG to its folder.")
-            let _ = session(mut r, mut a, mut check, "", video.Tools { ffmpeg: "", ffprobe: "" }, root)
+            let _ = session(mut r, mut a, mut check, "", video.Tools { ffmpeg: "", ffprobe: "" }, root, brain)
             return 0u8
         }
-        while next is .Some(path) { next = session(mut r, mut a, mut check, path, tools, root) }
+        while next is .Some(path) { next = session(mut r, mut a, mut check, path, tools, root, brain) }
         0u8
     }
 }
 
 /// One open video, from opening it until another is opened or the window closes.
-fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, path: str, tools: video.Tools, root: str) -> Option<str>
+fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, path: str, tools: video.Tools, root: str, brain: track.Home) -> Option<str>
     needs { ui.WindowHost, win.Os, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
     let desk = std.sync.Mutex.new(Desk { stop: path.is_empty() })
+    let board = std.sync.Mutex.new(track.Board { stop: path.is_empty() })
     let wake = std.sync.Channel.new<u8>(16)
     // Opened again only to change the proxy: everything else stays as it is.
     let again = a.again
@@ -50,7 +56,9 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.asks = []
     a.grab = .Nothing
     let (store, project, unread) = Store.open(root, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
+    board.with { mut b => b.dir = "${store.dir}/traces" }
     a.live = Live {}
+    a.paint = Painting {}
     if !again {
         let (takes, stroke) = store.takes(project)
         a.takes = move takes
@@ -82,14 +90,15 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         let t6 = fork { video.decode(reel, wake) }
         let t7 = fork { video.decode(reel, wake) }
         let t8 = fork { video.decode(reel, wake) }
+        let t9 = fork { track.run(board, reel, tools, brain) }
         let s = Stage { keep }
         let films: Vec<Film> = []
         if again { a.shelf = [] }
         while true {
-            let busy = s.turn(mut r, mut a, mut check, reel, desk, wake)
+            let busy = s.turn(mut r, mut a, mut check, reel, desk, board, wake)
             r.invalidate(ui.app.MAIN)
             if busy { r.wake_now() }
-            r.set_idle_wait_ms(if a.built > 0.0 && a.built < 1.0 { 60 } else { 500 })
+            r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working { 60 } else { 500 })
             let open = r.next(mut a, { a, mut sh => sh.window(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, 1280.0, 800.0) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _ => a.on(move m) })
             if !store.keep(a.h_.now, std.sys.Clock.now(), false) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
             show_films(mut r, mut a, mut films)
@@ -98,6 +107,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                 match ask {
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
                     .Take { number } => { for t in a.takes { if t.0 == number && !store.take(number, t.1) { a.trouble = .Some("Can't save the sketch to ${store.dir}.") } } }
+                    .Install => board.with { mut b => b.install = true }
+                    .Retry => board.with { mut b => b.state = .Resting }
                     .Reopen => { next = .Some(path.clone()); a.again = true }
                     .Open => {
                         match win.pick("Video", win.VIDEOS) {
@@ -122,13 +133,15 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         }
         reel.with { mut q => q.stop = true }
         desk.with { mut d => d.stop = true }
+        board.with { mut b => b.stop = true }
         std.sync.Channel.close(wake)
         if !store.keep(a.h_.now, std.sys.Clock.now(), true) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
-        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok()
+        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok(); t9.join_ok()
     }
     std.sync.Channel.release(move wake)
     let _ = std.sync.Mutex.into_inner(move reel)
     let _ = std.sync.Mutex.into_inner(move desk)
+    let _ = std.sync.Mutex.into_inner(move board)
     next
 }
 
@@ -195,7 +208,7 @@ struct Stage {
 }
 
 /// Everything between two refreshes: time passes, workers are told what is wanted, and a new picture goes up. True while something is moving.
-fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, wake: std.sync.Channel<u8>) -> bool
+fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, board: std.sync.Mutex<track.Board>, wake: std.sync.Channel<u8>) -> bool
     needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let dt = if s.then == 0 { 0 } else { now - s.then }
@@ -255,7 +268,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     }
     a.follow_on(now)
     a.follow_pace(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
-    if a.frames.len() > 0 { a.work() }
+    if a.frames.len() > 0 { a.work(); a.trade(board, now) }
     if a.player.take_order() is .Some(o) {
         let off = zero.to_f64()
         let to: Option<core.Order> = match o {

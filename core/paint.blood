@@ -3,11 +3,11 @@
 /// The brush lays dots on a frame. The model says where each dot went. Between two paints only the dots that travel from the first onto the second count, because the others slid off the thing. Every stretch from one paint to the next is worked out on its own, so painting again redoes only its neighbours.
 namespace core
 
-/// The dots painted on frame `from`, followed to frame `to`, which may lie before it. `onto`: `to` is painted too.
-@derive(Eq, Show) pub struct Stretch { pub from: u64, pub to: u64, pub dots: Vec<f64>, pub onto: Vec<Brush> = [] }
+/// The dots painted on frame `from`, followed to frame `to`, which may lie before it. `onto`: `to` is painted too. `near`: x, y on each frame from `from` on, of something that goes roughly the same way.
+@derive(Eq, Show) pub struct Stretch { pub from: u64, pub to: u64, pub dots: Vec<f64>, pub onto: Vec<Brush> = [], pub near: Vec<f64> = [], pub key: str = "" }
 
-/// What the model has to do for a stretch. Two stretches with the same key have the same traces.
-pub fn Stretch.key(s: Stretch) -> str { fingerprint("${s.from} ${s.to} ${s.dots}") }
+/// What the model has to do for a stretch. Two stretches with the same key have the same traces, as far as those go: how far a last stretch runs isn't part of it, so shortening a bar loses nothing.
+pub fn Stretch.sealed(move s: Stretch) -> Stretch { s.key =  fingerprint("${s.from} ${if s.onto.is_empty() { if s.to < s.from { "back" } else { "on" } } else { "to ${s.to}" }} ${s.dots} ${s.near}"); s }
 pub fn Stretch.long(s: Stretch) -> u64 { gap(s.from, s.to) + 1 }
 
 /// How far `x`, `y` is from a stroke's line.
@@ -103,9 +103,9 @@ pub fn stretches(strokes: [Brush], most: u64, lo: u64, hi: u64) -> Vec<Stretch> 
     let out: Vec<Stretch> = []
     for i in 0..at.len() {
         let here = spread(on_frame(strokes, at[i]), most)
-        if i == 0 && at[0] > lo { out.push(Stretch { from: at[0], to: lo, dots: here.clone() }) }
-        if i + 1 < at.len() { out.push(Stretch { from: at[i], to: at[i + 1], dots: here, onto: on_frame(strokes, at[i + 1]) }) }
-        else { out.push(Stretch { from: at[i], to: std.num.max(hi, at[i]), dots: here }) }
+        if i == 0 && at[0] > lo { out.push(Stretch { from: at[0], to: lo, dots: here.clone() }.sealed()) }
+        if i + 1 < at.len() { out.push(Stretch { from: at[i], to: at[i + 1], dots: here, onto: on_frame(strokes, at[i + 1]) }.sealed()) }
+        else { out.push(Stretch { from: at[i], to: std.num.max(hi, at[i]), dots: here }.sealed()) }
     }
     out
 }
@@ -166,8 +166,11 @@ pub const SURE: f64 = 0.6
 pub fn Trace.new(s: Stretch) -> Trace {
     let on: Vec<u64> = []
     for k in 0..s.dots.len() / 2 { on.push(k) }
-    Trace { key: s.key(), from: s.from, to: s.to, dots: s.dots.clone(), on }
+    Trace { key: s.key.clone(), from: s.from, to: s.to, dots: s.dots.clone(), on }
 }
+
+/// Goes at least as far as `s` needs.
+pub fn Trace.reaches(t: Trace, s: Stretch) -> bool { if s.to < s.from { t.to <= s.to } else { t.to >= s.to } }
 
 pub fn Trace.have(t: Trace) -> u64 { let n = t.dots.len() / 2; if n == 0 { 0 } else { t.at.len() / (n * 3) } }
 
@@ -177,7 +180,7 @@ pub fn Trace.step(t: Trace, f: u64) -> Option<u64> {
     if i < t.have() { .Some(i) } else { .None }
 }
 
-/// Fits the frames that have come in since the last time.
+/// Fits the frames that have come in since the last time. One dot in a hundred says nothing: at least a tenth of them must be seen.
 pub fn Trace.fit(mut t: Trace, slack: f64) {
     let n = t.dots.len() / 2
     let was = Shift {}
@@ -192,7 +195,7 @@ pub fn Trace.fit(mut t: Trace, slack: f64) {
             to[k * 2 + 1] = t.at[q + 1].to_f64()
         }
         let got: Option<Shift> = .None
-        if agreed(t.dots, to, on, was, slack) is .Some(s) { was = s.0; got = .Some(s.0) }
+        if on.len() * 10 >= t.on.len() && agreed(t.dots, to, on, was, slack) is .Some(s) { was = s.0; got = .Some(s.0) }
         t.fits.push(got)
     }
 }
@@ -224,7 +227,7 @@ pub fn traced(id: u64, strokes: [Brush], all: [Stretch], traces: [Trace], slack:
     seen[at[0] - lo] = .Some(e.moved(base, 0.0, true))
     for s in all {
         let back = s.to < s.from
-        let key = s.key()
+        let key = s.key
         let m = base
         let w = turn
         let came = false
@@ -233,6 +236,8 @@ pub fn traced(id: u64, strokes: [Brush], all: [Stretch], traces: [Trace], slack:
             came = true
             for i in 0..q.fits.len() {
                 let f = if back { s.from - i } else { s.from + i }
+                // A trace may go further than is asked now.
+                if f < lo || f > hi { break }
                 if q.fits[i] is .Some(x) {
                     m = base.then(x)
                     let to = m.turn()
@@ -254,5 +259,24 @@ pub fn traced(id: u64, strokes: [Brush], all: [Stretch], traces: [Trace], slack:
         // What comes after a stretch still being followed can't be placed yet.
         if !back && !came { break }
     }
+    bridge(mut seen)
     Path { id, first: lo, seen: move seen }
 }
+
+/// Where it wasn't seen, between two places where it was, it goes straight from one to the other.
+priv fn bridge(mut seen: Vec<Option<Seen>>) {
+    let last: Option<u64> = .None
+    for j in 0..seen.len() {
+        if !(seen[j] is .Some(q) && q.sure) { continue }
+        if last is .Some(i) && j > i + 1 && seen[i] is .Some(a) && seen[j] is .Some(b) {
+            for k in i + 1..j {
+                if seen[k] is .None { continue }
+                let u = (k - i).to_f64() / (j - i).to_f64()
+                seen[k] = .Some(Seen { at: Pose { x: mix(a.at.x, b.at.x, u), y: mix(a.at.y, b.at.y, u), scale: mix(a.at.scale, b.at.scale, u), turn: mix(a.at.turn, b.at.turn, u) }, l: mix(a.l, b.l, u), t: mix(a.t, b.t, u), r: mix(a.r, b.r, u), b: mix(a.b, b.b, u), sure: false })
+            }
+        }
+        last = .Some(j)
+    }
+}
+
+priv fn mix(x: f64, y: f64, u: f64) -> f64 { x + (y - x) * u }
