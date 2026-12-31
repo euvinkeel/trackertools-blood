@@ -1,0 +1,224 @@
+/// The network: its graphs, opened when they are needed, and the memory for what goes in and out.
+namespace brain
+
+/// Pictures looked at in one go.
+const BATCH: u64 = 8
+/// Dots solved in one go. A graph with a fixed size is twice as fast, so there is one for each of these, and places left over stay empty.
+fn sizes() -> Vec<u64> { [64, 112, 160, 228, 360, 528] }
+/// A dot's look at one of the four sizes: 128 rows of 7 x 7, two bytes each.
+priv const LOOK: u64 = 12544
+
+struct Solver { size: u64, graph: Graph, ins: Vec<Tensor> }
+struct Seeker { high: u64, wide: u64, size: u64, graph: Graph, wall: Tensor, stamps: Tensor }
+
+/// `dir`: where the graphs lie. `most`: dots solved at once, by the memory of the card.
+struct Net { ort: Ort, dir: str, on: Backend, most: u64, look: Graph, pictures: Tensor, buffer: Vec<f32>, solvers: Vec<Solver> = [], seeker: Option<Seeker> = .None, spare: Vec<Vec<Tensor>> = [] }
+
+/// The bytes of one frame's map, at size `l`.
+fn map(l: u64) -> u64 { (96u64 >> l) * (128u64 >> l) * 256 }
+
+priv fn file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Wrong } { std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail Wrong { why: "Can't read $path." } } }
+
+fn Net.new(move ort: Ort, dir: str, on: Backend, most: u64) -> Net needs { Sys, Call, std.sys.Fs } fails { Wrong } {
+    let o = ort
+    let look = o.graph(file("$dir/look.onnx")?, on, [("pictures", BATCH)], ["x"], ["l0", "l1", "l2", "l3"])?
+    let pictures = o.tensor(.F32, [BATCH, 3, HIGH, WIDE])?
+    Net { ort: move o, dir: dir.clone(), on, most, look, pictures, buffer: Vec.filled(BATCH * PICTURE, 0.0f32) }
+}
+
+/// Room for the maps of a window.
+fn Net.maps(mut n: Net) -> Vec<Tensor> needs { Sys, Call } fails { Wrong } {
+    if !n.spare.is_empty() { return n.spare.remove(n.spare.len() - 1) catch { std.NotFound { .. } => [] } }
+    let out: Vec<Tensor> = []
+    for l in 0..4u64 { out.push(n.ort.tensor(.F16, [WINDOW, 96u64 >> l, 128u64 >> l, 128])?) }
+    out
+}
+
+/// Looks at `frames`, places in the film, through `views`. Their maps go into `into`, from its frame `at` on: all four sizes, or only as many as `into` has.
+fn Net.look(mut n: Net, mut film: Film, frames: [u64], views: [core.Shift], sizes: [u64], into: [Tensor], at: u64) needs { Sys, Call, std.tasks.Tasks } fails { Wrong } {
+    let a: u64 = 0
+    while a < frames.len {
+        let b = std.num.min(a + BATCH, frames.len)
+        film.close_ups(frames[a..b], views[a..b], sizes[a..b], mut n.buffer)
+        let _ = Sys.put_f32(n.pictures.at, n.buffer, (b - a) * PICTURE * 4)
+        let got = n.ort.run(n.look, [n.pictures])?
+        for l in 0..into.len { let _ = Sys.copy(into[l].at + (at + a) * map(l), got[l].at, (b - a) * map(l)) }
+        for g in got { n.ort.drop(g) }
+        a = b
+    }
+}
+
+/// What dots look like: `at`, x and y in the maps, on the window's frame `frame`. Between pixels it mixes the four nearest.
+fn learn(maps: [Tensor], frame: u64, at: [f64], zoom: f64) -> Look needs { Sys, std.tasks.Tasks } {
+    let n = at.len / 2
+    let out: Vec<Vec<f16>> = []
+    for l in 0..4u64 {
+        let w = 128u64 >> l
+        let h = 96u64 >> l
+        let f: Vec<f16> = Vec.filled(w * h * 128, std.f16.from_bits(0u16))
+        let _ = Sys.get_f16(mut f, maps[l].at + frame * map(l), map(l))
+        let one: Vec<f16> = Vec.filled(n * 6272, std.f16.from_bits(0u16))
+        let small = (1u64 << l).to_f32()
+        std.tasks.par_for_chunks_mut(mut one, 6272, { k, mut dot =>
+            let x = at[k * 2].to_f32() / small
+            let y = at[k * 2 + 1].to_f32() / small
+            let u = x - std.f32.floor(x)
+            let v = y - std.f32.floor(y)
+            let near: fn(f32, u64, u64) -> u64 = { x, i, n => std.num.clamp(std.f32.floor(x).to_i64() - 3 + i.to_i64(), 0, n.to_i64() - 1).to_u64() }
+            for i in 0..7u64 { for j in 0..7u64 {
+                let xa = near(x, i, w); let xb = near(x, i + 1, w)
+                let ya = near(y, j, h) * w; let yb = near(y, j + 1, h) * w
+                let (p, q, r, s) = (f[(ya + xa) * 128..(ya + xa + 1) * 128], f[(yb + xa) * 128..(yb + xa + 1) * 128], f[(ya + xb) * 128..(ya + xb + 1) * 128], f[(yb + xb) * 128..(yb + xb + 1) * 128])
+                for c in 0..128u64 {
+                    let a = p[c].to_f32() + (q[c].to_f32() - p[c].to_f32()) * v
+                    let b = r[c].to_f32() + (s[c].to_f32() - r[c].to_f32()) * v
+                    dot[c * 49 + i * 7 + j] = (a + (b - a) * u).to_f16()
+                }
+            } }
+        })
+        out.push(move one)
+    }
+    Look { zoom, n, at: out }
+}
+
+/// How `dots` are solved when at most `most` fit at once: in how many goes, and with which size. The helpers take part in each.
+fn shares(dots: u64, most: u64) -> (u64, u64) {
+    let goes = std.num.max((dots + most - HELPERS - 1) / (most - HELPERS), 1)
+    let each = (dots + goes - 1) / goes + HELPERS
+    for s in sizes() { if s >= each { return (goes, s) } }
+    (goes, most)
+}
+
+/// The network's best guesses for a thing's dots and helpers in this window.
+fn Net.solve(mut n: Net, mut t: Thing, look: u64) needs { Sys, Call, std.sys.Fs } fails { Wrong } {
+    while true {
+        try { n.solved(mut t, look)?; return } catch {
+            Wrong { why } => {
+                // Too much for the card's memory: fewer at once.
+                if !full(why) { fail Wrong { why } }
+                let less: u64 = 0
+                for s in sizes() { if s < n.most { less = s } }
+                if less == 0 { fail Wrong { why: NO_ROOM.clone() } }
+                n.forget()
+                n.most = less
+            }
+        }
+    }
+}
+
+const NO_ROOM: str = "The graphics card has too little free memory to follow dots. Close other programs that use it, such as games, and try again."
+
+/// Out of memory, as Windows numbers it.
+fn full(why: str) -> bool { why.contains("8007000E") || why.contains("887A0024") }
+/// The graphics driver stopped or restarted.
+fn gone(why: str) -> bool { for c in ["887A0005", "887A0006", "887A0007", "887A0020"] { if why.contains(c) { return true } } ; false }
+
+/// Closes the graphs that take the most memory.
+fn Net.forget(mut n: Net) needs { Sys, Call } {
+    for s in std.mem.replace(mut n.solvers, []) { for t in s.ins { n.ort.free(t) }; n.ort.close(s.graph) }
+    n.unseek()
+}
+
+priv fn Net.solver(mut n: Net, size: u64) -> u64 needs { Sys, Call, std.sys.Fs } fails { Wrong } {
+    for i in 0..n.solvers.len() { if n.solvers[i].size == size { return i } }
+    // Things with more or fewer dots each need a graph of their own. When the card gets full, only the last one is kept.
+    if !n.solvers.is_empty() && n.on is .Card { if n.ort.card()? is .Some(c) { if c.free < 2_500_000_000 { n.forget() } } }
+    let ins: Vec<str> = ["l0", "l1", "l2", "l3", "k0", "k1", "k2", "k3", "at", "seen", "sure", "there"]
+    let graph = n.ort.graph(file("${n.dir}/solve.onnx")?, n.on, [("frames", WINDOW), ("dots", size), ("groups", 1), ("points", size)], ins, ["at_", "seen_", "sure_"])?
+    let room: Vec<Tensor> = []
+    for _ in 0..4u64 { room.push(n.ort.tensor(.F16, [size, 128, 49])?) }
+    room.push(n.ort.tensor(.F32, [size, WINDOW, 2])?)
+    room.push(n.ort.tensor(.F32, [size, WINDOW])?)
+    room.push(n.ort.tensor(.F32, [size, WINDOW])?)
+    room.push(n.ort.tensor(.Bool, [1, size])?)
+    n.solvers.push(Solver { size, graph, ins: room })
+    n.solvers.len() - 1
+}
+
+priv fn Net.solved(mut n: Net, mut t: Thing, look: u64) needs { Sys, Call, std.sys.Fs } fails { Wrong } {
+    let .Some(g) = t.sight.guess else { return }
+    let .Some(h) = t.sight.helpers else { return }
+    let count = t.all.len()
+    let (goes, size) = shares(count, n.most)
+    let s = n.solver(size)?
+    let new = Guess { at: Vec.filled(count * WINDOW * 2, 0.0f32), seen: Vec.filled(count * WINDOW, 0.0f32), sure: Vec.filled(count * WINDOW, 0.0f32) }
+    let helped: Option<Guess> = .None
+    let at: Vec<f32> = Vec.filled(size * WINDOW * 2, 0.0f32)
+    let seen: Vec<f32> = Vec.filled(size * WINDOW, 0.0f32)
+    let sure: Vec<f32> = seen.clone()
+    for go in 0..goes {
+        let ins = n.solvers[s].ins.clone()
+        // Every so-many-th dot, so that each go sees the whole thing.
+        let mine: Vec<u64> = []
+        let k = go
+        while k < count { mine.push(k); k += goes }
+        let there: Vec<u8> = Vec.filled(size, 0u8)
+        for j in 0..mine.len() + HELPERS {
+            if j < mine.len() { seat(ins, j, t.looks[look], g, mine[j], mut at, mut seen, mut sure) } else { seat(ins, j, h.look, h.guess, j - mine.len(), mut at, mut seen, mut sure) }
+            there[j] = 1u8
+        }
+        let _ = Sys.put_f32(ins[4].at, at, ins[4].bytes)
+        let _ = Sys.put_f32(ins[5].at, seen, ins[5].bytes)
+        let _ = Sys.put_f32(ins[6].at, sure, ins[6].bytes)
+        let _ = Sys.put(ins[7].at, there)
+        let all = t.sight.maps.clone()
+        all.append_copy(ins)
+        let got = n.ort.run(n.solvers[s].graph, all)?
+        let _ = Sys.get_f32(mut at, got[0].at, ins[4].bytes)
+        let _ = Sys.get_f32(mut seen, got[1].at, ins[5].bytes)
+        let _ = Sys.get_f32(mut sure, got[2].at, ins[6].bytes)
+        for v in got { n.ort.drop(v) }
+        for j in 0..mine.len() {
+            for i in 0..WINDOW * 2 { new.at[mine[j] * WINDOW * 2 + i] = at[j * WINDOW * 2 + i] }
+            for i in 0..WINDOW { new.seen[mine[j] * WINDOW + i] = seen[j * WINDOW + i]; new.sure[mine[j] * WINDOW + i] = sure[j * WINDOW + i] }
+        }
+        if go == 0 {
+            let a = mine.len() * WINDOW
+            let z = (mine.len() + HELPERS) * WINDOW
+            helped = .Some(Guess { at: at[a * 2..z * 2].to_vec(), seen: seen[a..z].to_vec(), sure: sure[a..z].to_vec() })
+        }
+    }
+    let kept = h.look.clone()
+    t.sight.guess = .Some(move new)
+    if move helped is .Some(q) { t.sight.helpers = .Some(Helpers { look: move kept, guess: move q }) }
+}
+
+/// Puts dot `k` in place `j` of a solver.
+priv fn seat(ins: [Tensor], j: u64, look: Look, g: Guess, k: u64, mut at: [f32], mut seen: [f32], mut sure: [f32]) needs { Sys } {
+    for l in 0..4u64 { let _ = Sys.put_f16(ins[l].at + j * LOOK, look.at[l][k * 6272..(k + 1) * 6272], LOOK) }
+    for i in 0..WINDOW * 2 { at[j * WINDOW * 2 + i] = g.at[k * WINDOW * 2 + i] }
+    for i in 0..WINDOW { seen[j * WINDOW + i] = g.seen[k * WINDOW + i]; sure[j * WINDOW + i] = g.sure[k * WINDOW + i] }
+}
+
+/// How much every place of a wall of maps looks like the thing. The wall is `rows` x `cols` maps, taken from `tiles` in the order of `places`; the others stay empty.
+fn Net.compare(mut n: Net, tiles: Tensor, first: u64, places: [u64], rows: u64, cols: u64, stamps: [f32], size: u64) -> Vec<f32> needs { Sys, Call, std.sys.Fs } fails { Wrong } {
+    let (high, wide) = (rows * 96, cols * 128)
+    let fits = if n.seeker is .Some(s) { s.high == high && s.wide == wide && s.size == size } else { false }
+    if !fits {
+        n.unseek()
+        let graph = n.ort.graph(file("${n.dir}/seek.onnx")?, n.on, [("high", high), ("wide", wide), ("size", size)], ["wall", "stamps"], ["like"])?
+        n.seeker = .Some(Seeker { high, wide, size, graph, wall: n.ort.tensor(.F16, [1, high, wide, 128])?, stamps: n.ort.tensor(.F32, [9, 128, size, size])? })
+    }
+    let out: Vec<f32> = Vec.filled(high * wide, 0.0f32)
+    if n.seeker is .Some(s) {
+        let none: Vec<u8> = Vec.filled(ROW, 0u8)
+        for p in 0..rows * cols {
+            let k: Option<u64> = .None
+            for i in 0..places.len { if places[i] == p { k = .Some(first + i) } }
+            for y in 0..96u64 {
+                let to = s.wall.at + ((p / cols * 96 + y) * cols + p % cols) * ROW
+                let _ = if k is .Some(i) { Sys.copy(to, tiles.at + i * map(0) + y * ROW, ROW) } else { Sys.put(to, none) }
+            }
+        }
+        let _ = Sys.put_f32(s.stamps.at, stamps, s.stamps.bytes)
+        let got = n.ort.run(s.graph, [s.wall, s.stamps])?
+        let _ = Sys.get_f32(mut out, got[0].at, high * wide * 4)
+        n.ort.drop(got[0])
+    }
+    out
+}
+/// One row of the biggest map, in bytes.
+priv const ROW: u64 = 32768
+priv fn Net.unseek(mut n: Net) needs { Sys, Call } {
+    if std.mem.replace(mut n.seeker, .None) is .Some(s) { n.ort.free(s.wall); n.ort.free(s.stamps); n.ort.close(s.graph) }
+}

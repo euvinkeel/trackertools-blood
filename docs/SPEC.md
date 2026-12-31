@@ -30,7 +30,7 @@ ECS pays off with many thousands of objects changing every frame. You have tens.
 | Piece | Why | How it's contained |
 |---|---|---|
 | FFmpeg | Reads every video format. The Rust app uses it too. | A separate program. Blood starts it and reads its output. |
-| CoTracker | The model runs on PyTorch. I found no version that runs without Python. | A separate program behind one small protocol, so it can be swapped later. |
+| CoTracker | Our program for it is Blood (`track/brain`). The network itself runs on Microsoft's ONNX Runtime and DirectML, two DLLs. The older one, in Python with PyTorch, is still there. | A separate program behind one small protocol, the same for both. |
 
 ---
 
@@ -244,6 +244,8 @@ The plain template tracker, including the cursor tracker, as one tool in pure Bl
 **Many dots, one motion.** Hundreds of dots vote on how the object moved, turned and scaled. Dots that disagree with the rest are ignored. Between two paints, only dots that travel from the first to the second count. This logic works well in the Rust app and is worth carrying over.
 
 **What was built.** CoTracker3, with Meta's own weights, in about 400 lines of Python that are ours (`track/model.py`, `track/worker.py`). It needs only PyTorch, so none of the packages below are installed. Each painted thing gets a close-up that moves, turns and zooms with it, and if it is lost, the whole picture is searched for its look.
+
+**Without Python.** `track/brain` is the same worker in Blood. Its graphs (`track/brain/*.onnx`, made by `make.py` from `track/model.py`) hold no weights: they say where each lies in Meta's own file, which is downloaded and left as it is. A graph is Meta's network in another form, so it carries CoTracker's licence, CC BY-NC 4.0: not for commercial use. Many dots are solved in groups, as big as the free memory of the card allows.
 
 **[measured]** On clips with known motion, 4K at 23.976 and 1080p at 30 and 60 frames a second, painted in the middle and tracked both ways: half of the frames within 0.12 pixels (counted at 1080p), the worst 0.31. After being hidden completely, it is found again within 2 to 5 frames. About 70 to 110 frames a second with 87 dots. **2,000 dots run at 39 frames a second, which misses the target of 60.**
 

@@ -2,8 +2,8 @@
 namespace track
 
 @derive(Eq, Show) pub enum State {
-    /// CoTracker isn't installed.
-    Missing
+    /// CoTracker isn't installed. `size`: how much installing it downloads.
+    Missing { size: str }
     /// It is being installed. `what` is the step.
     Installing { what: str }
     Resting, Starting, Working
@@ -34,6 +34,8 @@ pub struct Board {
     pub done: u64 = 0
     pub total: u64 = 0
     pub rate: f64 = 0.0
+    /// No graphics card can do it here, so the processor does, many times slower.
+    pub slow: bool = false
     /// The looks to search for, and on which frames.
     pub hunts: Vec<Hunt> = []
     pub found: Vec<core.Found> = []

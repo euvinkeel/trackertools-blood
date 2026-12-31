@@ -1,0 +1,268 @@
+/// Calls ONNX Runtime, whose DLL is loaded while running. No C.
+namespace brain
+
+/// The Windows functions this needs.
+pub shareable extern service Sys {
+    fn load(path: u64, file: u64, flags: u32) -> u64 = "LoadLibraryExW"
+    fn find(dll: u64, name: u64) -> u64 = "GetProcAddress"
+    fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
+    fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
+    fn copy(to: u64, from: u64, bytes: u64) -> u64 = "memcpy"
+    fn put(to: u64, from: [u8]) -> u64 = "memcpy"
+    fn put_f32(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
+    fn put_f16(to: u64, @ptr from: [f16], bytes: u64) -> u64 = "memcpy"
+    fn get(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn get_f32(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn get_f16(@ptr mut to: [f16], from: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// Calls through an address. In Windows' x64 convention every argument here takes one 8-byte place, numbers and addresses alike.
+pub shareable extern service Call {
+    @indirect fn c0(f: u64) -> u64
+    @indirect fn c1(f: u64, a: u64) -> u64
+    @indirect fn c2(f: u64, a: u64, b: u64) -> u64
+    @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> u64
+    @indirect fn c4(f: u64, a: u64, b: u64, c: u64, d: u64) -> u64
+    @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64
+    @indirect fn c7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> u64
+    @indirect fn c8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> u64
+}
+
+/// What went wrong, in words for the owner, or ONNX Runtime's own.
+@derive(Eq, Show) pub struct Wrong { pub why: str }
+
+/// Places in the function table `OrtApi`, read from ONNX Runtime's headers of 1.24.4 and 1.32.0. The table only grows, so they hold for later versions.
+priv const API: u64 = 24
+priv const ERROR_MESSAGE: u64 = 2
+priv const CREATE_ENV: u64 = 3
+priv const CREATE_SESSION: u64 = 8
+priv const RUN: u64 = 9
+priv const CREATE_OPTIONS: u64 = 10
+priv const SET_EXECUTION_MODE: u64 = 13
+priv const NO_MEM_PATTERN: u64 = 17
+priv const SET_THREADS: u64 = 24
+priv const TENSOR_OVER: u64 = 49
+priv const TENSOR_DATA: u64 = 51
+priv const CPU_MEMORY: u64 = 69
+priv const RELEASE_STATUS: u64 = 93
+priv const RELEASE_SESSION: u64 = 95
+priv const RELEASE_VALUE: u64 = 96
+priv const RELEASE_OPTIONS: u64 = 100
+priv const FIX_SIZE: u64 = 124
+priv const SET_ENTRY: u64 = 130
+priv const PROVIDER_API: u64 = 195
+/// In DirectML's own table.
+priv const APPEND_DML: u64 = 5
+
+@derive(Eq, Copy, Show) pub enum Backend { Card, Processor { threads: u64 } }
+/// The numbers are ONNX's.
+@derive(Copy) enum Kind { F32, F16, Bool }
+
+/// ONNX Runtime, loaded. `room` is memory that stays where it is, for names and lists handed over. `weights` is the folder with Meta's file.
+struct Ort { api: u64, env: u64, memory: u64, room: u64, used: u64 = 0, weights: str }
+struct Graph { at: u64, ins: Vec<str>, outs: Vec<str> }
+/// Numbers for a graph, in memory of our own.
+@derive(Copy) struct Tensor { value: u64, at: u64, bytes: u64 }
+
+priv const ROOM: u64 = 65536
+
+priv fn read(at: u64) -> u64 needs { Sys } {
+    let b: Vec<u8> = Vec.filled(8, 0u8)
+    let _ = Sys.get(mut b, at, 8)
+    std.bytes.load_u64_le(b, 0)
+}
+
+/// Copies text out, up to its closing zero.
+priv fn text(at: u64) -> str needs { Sys } {
+    let out: Vec<u8> = []
+    let b: Vec<u8> = Vec.filled(1, 0u8)
+    while out.len() < 4000 {
+        let _ = Sys.get(mut b, at + out.len(), 1)
+        if b[0] == 0u8 { break }
+        out.push(b[0])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn wide(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for ch in s.chars() {
+        let c: u32 = ch
+        if c < 0x10000 { out.push_u16_le(c.to_u16()) } else {
+            out.push_u16_le((0xD800u32 + ((c - 0x10000) >> 10)).to_u16())
+            out.push_u16_le((0xDC00u32 + ((c - 0x10000) & 0x3FF)).to_u16())
+        }
+    }
+    out.push_u16_le(0u16)
+    out
+}
+
+/// Puts `b` in the room and says where. Forgotten when `used` goes back to 0.
+priv fn Ort.keep(mut o: Ort, b: [u8]) -> u64 needs { Sys } fails { Wrong } {
+    if o.used + b.len > ROOM { fail Wrong { why: "Too much handed to ONNX Runtime at once." } }
+    let at = o.room + o.used
+    let _ = Sys.put(at, b)
+    o.used += (b.len + 15) / 16 * 16
+    at
+}
+priv fn Ort.name(mut o: Ort, s: str) -> u64 needs { Sys } fails { Wrong } {
+    let b = std.bytes.Bytes.from_vec(std.bytes.of_str(s))
+    b.push_byte(0u8)
+    o.keep(b.view_of())?
+}
+priv fn Ort.list(mut o: Ort, v: [u64]) -> u64 needs { Sys } fails { Wrong } {
+    let b = std.bytes.Bytes.new()
+    for x in v { b.push_u64_le(x) }
+    o.keep(b.view_of())?
+}
+priv fn Ort.f(o: Ort, i: u64) -> u64 needs { Sys } { read(o.api + i * 8) }
+
+/// Every call answers 0, or a status that says what went wrong.
+priv fn Ort.ok(o: Ort, status: u64) needs { Sys, Call } fails { Wrong } {
+    if status == 0 { return }
+    let why = text(Call.c1(o.f(ERROR_MESSAGE), status))
+    let _ = Call.c1(o.f(RELEASE_STATUS), status)
+    fail Wrong { why }
+}
+
+/// Loads a DLL by its full path. What it needs is looked for beside it and in Windows, nowhere else.
+priv fn Ort.dll(mut o: Ort, path: str) -> u64 needs { Sys } fails { Wrong } {
+    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+    Sys.load(o.keep(wide(path.replace("/", "\\")).view_of())?, 0, 0x1100)
+}
+
+/// Loads ONNX Runtime from the folder `dir`.
+fn open(dir: str, weights: str) -> Ort needs { Sys, Call } fails { Wrong } {
+    let room = Sys.alloc(0, ROOM, 0x3000, 4)
+    if room == 0 { fail Wrong { why: "This computer has no memory left." } }
+    let o = Ort { api: 0, env: 0, memory: 0, room, weights: weights.clone() }
+    // Windows has a DirectML.dll of its own, often an older one. The first one loaded is the one used.
+    if o.dll("$dir/DirectML.dll")? == 0 { fail Wrong { why: "Windows can't load DirectML.dll. It needs Windows 10 or later with DirectX 12." } }
+    let dll = o.dll("$dir/onnxruntime.dll")?
+    if dll == 0 { fail Wrong { why: "Windows can't load onnxruntime.dll. Install Microsoft's Visual C++ runtime from aka.ms/vc14/vc_redist.x64.exe and try again." } }
+    let get = Sys.find(dll, o.name("OrtGetApiBase")?)
+    if get != 0 { o.api = Call.c1(read(Call.c0(get)), API) }
+    if o.api == 0 { fail Wrong { why: "This onnxruntime.dll is too old." } }
+    let out = o.list([0])?
+    // 4: only what is fatal is logged. Errors come back from the calls.
+    o.ok(Call.c3(o.f(CREATE_ENV), 4, o.name("trackertools")?, out))?
+    o.env = read(out)
+    o.ok(Call.c3(o.f(CPU_MEMORY), 0, 0, out))?
+    o.memory = read(out)
+    o
+}
+
+/// Opens a graph. `sizes` fixes its changing sizes by name: DirectML can then make one piece of the whole graph, which is twice as fast for few dots.
+fn Ort.graph(mut o: Ort, model: [u8], on: Backend, sizes: Vec<(str, u64)>, ins: Vec<str>, outs: Vec<str>) -> Graph needs { Sys, Call } fails { Wrong } {
+    o.used = 0
+    let out = o.list([0])?
+    o.ok(Call.c1(o.f(CREATE_OPTIONS), out))?
+    let how = read(out)
+    let made = try { o.opened(how, model, on, sizes, ins, outs)? } catch { Wrong { why } => { let _ = Call.c1(o.f(RELEASE_OPTIONS), how); fail Wrong { why } } }
+    let _ = Call.c1(o.f(RELEASE_OPTIONS), how)
+    made
+}
+
+priv fn Ort.opened(mut o: Ort, how: u64, model: [u8], on: Backend, sizes: Vec<(str, u64)>, ins: Vec<str>, outs: Vec<str>) -> Graph needs { Sys, Call } fails { Wrong } {
+    let out = o.list([0])?
+    for (name, n) in sizes { o.ok(Call.c3(o.f(FIX_SIZE), how, o.name(name)?, n))? }
+    // The graphs hold no weights, only where each lies in Meta's file.
+    o.ok(Call.c3(o.f(SET_ENTRY), how, o.name("session.model_external_initializers_file_folder_path")?, o.name(o.weights)?))?
+    match on {
+        .Processor { threads } => o.ok(Call.c2(o.f(SET_THREADS), how, threads))?
+        .Card => {
+            // What DirectML asks for: one thing at a time. The processor's threads would only wait.
+            o.ok(Call.c1(o.f(NO_MEM_PATTERN), how))?
+            o.ok(Call.c2(o.f(SET_EXECUTION_MODE), how, 0))?
+            o.ok(Call.c2(o.f(SET_THREADS), how, 1))?
+            o.ok(Call.c3(o.f(PROVIDER_API), o.name("DML")?, 0, out))?
+            // The fastest graphics card (1), and only graphics cards (1).
+            o.ok(Call.c2(read(read(out) + APPEND_DML * 8), how, o.list([1u64 | (1u64 << 32)])?))?
+        }
+    }
+    let at = Sys.alloc(0, model.len, 0x3000, 4)
+    if at == 0 { fail Wrong { why: "This computer has no memory left." } }
+    defer { let _ = Sys.release(at, 0, 0x8000) }
+    let _ = Sys.put(at, model)
+    o.ok(Call.c5(o.f(CREATE_SESSION), o.env, at, model.len, how, out))?
+    Graph { at: read(out), ins: ins.clone(), outs: outs.clone() }
+}
+
+fn Ort.close(o: Ort, g: Graph) needs { Sys, Call } { let _ = Call.c1(o.f(RELEASE_SESSION), g.at) }
+
+/// Room for a tensor of this shape, all zeros.
+fn Ort.tensor(mut o: Ort, kind: Kind, shape: [u64]) -> Tensor needs { Sys, Call } fails { Wrong } {
+    o.used = 0
+    let (number, bytes) = match kind { .F32 => (1u64, 4u64), .F16 => (10u64, 2u64), .Bool => (9u64, 1u64) }
+    for n in shape { bytes = bytes * n }
+    let at = Sys.alloc(0, bytes, 0x3000, 4)
+    if at == 0 { fail Wrong { why: "This computer has no memory left." } }
+    let out = o.list([0])?
+    o.ok(Call.c7(o.f(TENSOR_OVER), o.memory, at, bytes, o.list(shape)?, shape.len, number, out))?
+    Tensor { value: read(out), at, bytes }
+}
+
+/// The answers are ONNX Runtime's memory until `drop`ped.
+fn Ort.run(mut o: Ort, g: Graph, ins: [Tensor]) -> Vec<Tensor> needs { Sys, Call } fails { Wrong } {
+    o.used = 0
+    let a: Vec<u64> = []
+    for n in g.ins { a.push(o.name(n)?) }
+    let b: Vec<u64> = []
+    for n in g.outs { b.push(o.name(n)?) }
+    let v: Vec<u64> = []
+    for t in ins { v.push(t.value) }
+    let none: Vec<u64> = Vec.filled(g.outs.len(), 0)
+    let out = o.list(none)?
+    o.ok(Call.c8(o.f(RUN), g.at, 0, o.list(a)?, o.list(v)?, v.len(), o.list(b)?, b.len(), out))?
+    let made: Vec<Tensor> = []
+    for i in 0..g.outs.len() {
+        let value = read(out + i * 8)
+        let place = o.list([0])?
+        o.ok(Call.c2(o.f(TENSOR_DATA), value, place))?
+        made.push(Tensor { value, at: read(place), bytes: 0 })
+    }
+    made
+}
+
+/// Gives back an answer.
+fn Ort.drop(o: Ort, t: Tensor) needs { Sys, Call } { let _ = Call.c1(o.f(RELEASE_VALUE), t.value) }
+/// Gives back a tensor of our own.
+fn Ort.free(o: Ort, t: Tensor) needs { Sys, Call } { o.drop(t); let _ = Sys.release(t.at, 0, 0x8000) }
+
+/// The graphics card DirectML will use: its name and how many bytes are free on it for us. None without a card that DirectX 12 can use.
+@derive(Eq, Show) struct Card { name: str, free: u64 }
+
+/// Asks Windows. Calls DXGI's objects through their tables, by the places in Microsoft's dxgi1_6.h.
+fn Ort.card(mut o: Ort) -> Option<Card> needs { Sys, Call } fails { Wrong } {
+    o.used = 0
+    let dll = Sys.load(o.keep(wide("dxgi.dll").view_of())?, 0, 0x800)
+    let make = if dll == 0 { 0 } else { Sys.find(dll, o.name("CreateDXGIFactory1")?) }
+    let twelve = Sys.load(o.keep(wide("d3d12.dll").view_of())?, 0, 0x800)
+    let device = if twelve == 0 { 0 } else { Sys.find(twelve, o.name("D3D12CreateDevice")?) }
+    if make == 0 || device == 0 { return .None }
+    let out = o.list([0])?
+    let failed: fn(u64) -> bool = { v => v & 0x8000_0000 != 0 }
+    // IDXGIFactory6
+    if failed(Call.c2(make, o.guid(0x44a9ff09c1b6694f, 0x171d0a0a90773cb0)?, out)) { return .None }
+    let factory = read(out)
+    defer release(factory)
+    // The fastest first, as DirectML counts them. IDXGIAdapter3
+    if failed(Call.c5(method(factory, 29), factory, 0, 2, o.guid(0x43101392645967a4, 0xfd933ece538098a7)?, out)) { return .None }
+    let card = read(out)
+    defer release(card)
+    let told = o.keep(Vec.filled<u8>(320, 0u8))?
+    if failed(Call.c2(method(card, 10), card, told)) { return .None }
+    let b: Vec<u8> = Vec.filled(320, 0u8)
+    let _ = Sys.get(mut b, told, 320)
+    // A card made of software only. And DirectX 12 itself has the last word: a test without making anything.
+    if std.bytes.load_u32_le(b, 304) & 2u32 != 0 || failed(Call.c4(device, card, 0xb000, o.guid(0x4b571db6189819f1, 0xf7859b33211854be)?, 0)) { return .None }
+    let name = std.bytes.Bytes.new()
+    for i in 0..128u64 { let c = std.bytes.load_u16_le(b, i * 2); if c == 0u16 { break }; if c < 128u16 { name.push_byte(c.to_u8()) } }
+    if failed(Call.c4(method(card, 14), card, 0, 0, told)) { return .None }
+    let most = read(told)
+    let used = read(told + 8)
+    .Some(Card { name: std.text.from_utf8_lossy(name.view_of().to_vec()), free: if most > used { most - used } else { 0 } })
+}
+priv fn method(thing: u64, i: u64) -> u64 needs { Sys } { read(read(thing) + i * 8) }
+priv fn release(thing: u64) needs { Sys, Call } { let _ = Call.c1(method(thing, 2), thing) }
+priv fn Ort.guid(mut o: Ort, a: u64, b: u64) -> u64 needs { Sys } fails { Wrong } { o.list([a, b])? }

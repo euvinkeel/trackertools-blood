@@ -1,0 +1,238 @@
+/// One thing being followed: where it was, where it should be next, and what its dots look like. Pure.
+namespace brain
+
+/// The network's maps are this much smaller than its pictures.
+const STRIDE: f64 = 4.0
+/// Helper dots all over the close-up show the network how the rest moves.
+const HELPERS: u64 = 25
+/// Fewer of its dots seen than this, and a thing counts as lost.
+const FEW: f64 = 0.25
+/// How hard things speed up, in frame heights a second a second: how much room a close-up leaves.
+priv const HARD: f64 = 3.7037
+
+/// What dots look like at four sizes: per dot 128 rows of 7 x 7 places. `zoom`: how close they were looked at.
+struct Look { zoom: f64, n: u64, at: Vec<Vec<f16>> }
+/// The guesses so far, for each dot on 16 frames. `at`: x, y in the network's maps.
+struct Guess { at: Vec<f32>, seen: Vec<f32>, sure: Vec<f32> }
+struct Helpers { look: Look, guess: Guess }
+
+/// How a thing looked in one window: its close-ups, their maps, and what was made of them. `shown`: how each close-up lies in the frame. `expected`: where the thing was thought to be.
+struct Sight { maps: Vec<Tensor> = [], shown: Vec<core.Shift> = [], expected: Vec<core.Shift> = [], guess: Option<Guess> = .None, helpers: Option<Helpers> = .None, age: u64 = 0 }
+
+/// Where a thing was last well seen, and how it went there, per frame: growth and turn (logarithms), x and y.
+@derive(Copy) struct Pace { frame: u64, at: core.Shift, grow: f64 = 0.0, turn: f64 = 0.0, x: f64 = 0.0, y: f64 = 0.0 }
+
+struct Thing {
+    /// Its number, its first dot's number in the run, and the frames it is followed on.
+    group: u32, from: u64, first: u64, last: u64
+    /// Its dots on its first frame, their middle, and the dots from there.
+    start: Vec<f64>, middle: (f64, f64), home: Vec<f64>, all: Vec<u64>
+    /// How far it can get in a step beyond where it is expected, in pixels.
+    room: f64
+    /// Frame pixels per close-up pixel: near, and for a first look or a search.
+    close: f64, wide: f64
+    sight: Sight = Sight {}
+    looks: Vec<Look> = []
+    /// To search with: nine pictures of its dots' looks, a little turned and resized, `2 r + 1` wide.
+    stamps: Vec<f32> = [], r: u64 = 0
+    /// Where it was on the frames from `since` on.
+    since: u64 = 0, fits: Vec<core.Shift> = []
+    good: Option<Pace> = .None
+    /// Roughly where it goes, x and y for every frame of the run.
+    guide: Vec<f64> = []
+    ok: Vec<bool> = []
+    /// The answer for this window: x, y, score for every dot on 16 frames.
+    found: Vec<f32> = []
+}
+
+fn Thing.new(group: u32, from: u64, first: u64, last: u64, start: Vec<f64>, high: f64, fps: f64) -> Thing {
+    let (l, t, r, b) = (start[0], start[1], start[0], start[1])
+    let n = start.len() / 2
+    for k in 0..n { l = std.num.min(l, start[k * 2]); r = std.num.max(r, start[k * 2]); t = std.num.min(t, start[k * 2 + 1]); b = std.num.max(b, start[k * 2 + 1]) }
+    let middle = ((l + r) / 2.0, (t + b) / 2.0)
+    let home: Vec<f64> = []
+    let all: Vec<u64> = []
+    for k in 0..n { home.push(start[k * 2] - middle.0); home.push(start[k * 2 + 1] - middle.1); all.push(k) }
+    let w = (r - l) / 2.0 + 4.0
+    let h = (b - t) / 2.0 + 4.0
+    let step = STEP.to_f64() / fps
+    let room = 0.5 * HARD * high * step * step
+    // Room round the thing: some to recognise it by, and for how far it can get.
+    let close = std.num.min(std.num.max(std.num.max(std.num.max(w * 1.35, w + room) / 256.0, std.num.max(h * 1.35, h + room) / 192.0), 0.2), high / 384.0)
+    // Before anything is known of how it moves, a wide look.
+    let wide = std.num.min(close * 3.5, high / 384.0)
+    Thing { group, from, first, last, start: start.clone(), middle, home, all, room, close, wide }
+}
+
+/// `v`, a place of the thing, as a close-up of it.
+fn seen_from(v: core.Shift, zoom: f64) -> core.Shift { core.Shift { a: v.a * zoom, b: v.b * zoom, x: v.x, y: v.y } }
+
+/// Where the thing should be on frame `f`, not looked at yet: by its guide, or else it goes on as it went.
+fn Thing.expect(t: Thing, f: u64) -> core.Shift {
+    let p = t.good ?? Pace { frame: t.first, at: core.Shift { x: t.middle.0, y: t.middle.1 } }
+    let n = if f > p.frame { f - p.frame } else { 0 }
+    // Out of sight it slowly comes to rest. Turning and growing are guesses that go wrong sooner.
+    let far = (1.0 - std.f64.exp(n.to_f64() * -0.020202707317519466)) / 0.02
+    let near = std.num.min(n, 8).to_f64()
+    let k = std.f64.exp(p.grow * near)
+    let c = std.f64.cos(p.turn * near) * k
+    let s = std.f64.sin(p.turn * near) * k
+    let out = core.Shift { a: p.at.a * c - p.at.b * s, b: p.at.a * s + p.at.b * c, x: p.at.x + p.x * far, y: p.at.y + p.y * far }
+    if !t.guide.is_empty() && n > 0 {
+        let end = t.guide.len() / 2 - 1
+        let i = std.num.min(f, end)
+        let j = std.num.min(p.frame, end)
+        out.x = p.at.x + t.guide[i * 2] - t.guide[j * 2]
+        out.y = p.at.y + t.guide[i * 2 + 1] - t.guide[j * 2 + 1]
+    }
+    out
+}
+
+/// Remembers the last frame it was well seen on, and how it moved there. `share[i]`: how many of its dots are seen.
+priv fn Thing.learn_pace(mut t: Thing, at0: u64, fits: [core.Shift], share: [f64]) {
+    let solid = [i for i in 0..share.len if share[i] >= 0.5]
+    if solid.is_empty() { return }
+    let i = solid[solid.len() - 1]
+    let run = [j for j in solid if j + 6 >= i]
+    let p = t.good ?? Pace { frame: 0, at: core.Shift {} }
+    if run.len() > 2 {
+        let a = fits[run[0]]
+        let z = fits[i]
+        let n = (i - run[0]).to_f64()
+        p = Pace { grow: std.f64.ln(z.scale() / a.scale()) / n, turn: bend(z, a) / n, x: (z.x - a.x) / n, y: (z.y - a.y) / n, ..p }
+    }
+    t.good = .Some(Pace { frame: at0 + i, at: fits[i], ..p })
+}
+
+/// How far `z` is turned from `a`.
+fn bend(z: core.Shift, a: core.Shift) -> f64 { std.f64.atan2(z.b * a.a - z.a * a.b, z.a * a.a + z.b * a.b) }
+
+/// The thing's place on every frame of the window that starts at `at0`, from its dots, and what share of them is seen. The last `WINDOW - have` frames aren't real.
+fn Thing.settle(mut t: Thing, at0: u64, have: u64, slack: f64, final: bool) -> (Vec<core.Shift>, f64) {
+    let .Some(g) = t.sight.guess else { return ([], 0.0) }
+    let n = t.all.len()
+    let begin = if t.first > at0 { t.first - at0 } else { 0 }
+    let was = core.Shift { x: t.middle.0, y: t.middle.1 }
+    if !t.fits.is_empty() { was = if at0 > 0 && at0 - 1 >= t.since && at0 - 1 < t.since + t.fits.len() { t.fits[at0 - 1 - t.since] } else { t.fits[0] } }
+    let fits: Vec<core.Shift> = Vec.filled(WINDOW, was)
+    let ok: Vec<bool> = Vec.filled(WINDOW, false)
+    let share: Vec<f64> = []
+    let found: Vec<f32> = if final { Vec.filled(n * WINDOW * 3, 0.0f32) } else { [] }
+    let at: Vec<f64> = Vec.filled(n * 2, 0.0)
+    let seen: u64 = 0
+    for i in 0..WINDOW {
+        let on: Vec<u64> = []
+        for k in 0..n {
+            let (x, y) = spot(t.sight.shown[i], g.at[(k * WINDOW + i) * 2].to_f64() * STRIDE + 0.5, g.at[(k * WINDOW + i) * 2 + 1].to_f64() * STRIDE + 0.5)
+            let score = 1.0 / ((1.0 + std.f64.exp(0.0 - g.seen[k * WINDOW + i].to_f64())) * (1.0 + std.f64.exp(0.0 - g.sure[k * WINDOW + i].to_f64())))
+            at[k * 2] = x
+            at[k * 2 + 1] = y
+            if score >= core.SURE { on.push(k) }
+            if final { let q = (k * WINDOW + i) * 3; found[q] = x.to_f32(); found[q + 1] = y.to_f32(); found[q + 2] = score.to_f32() }
+        }
+        if i < have { share.push(if i < begin { 0.0 } else { on.len().to_f64() / n.to_f64() }) }
+        if i < begin { continue }
+        if i < have {
+            seen += on.len()
+            // Nothing seen: it is where it was expected.
+            was = t.sight.expected[i]
+            if on.len().to_f64() >= std.num.max(n.to_f64() * 0.1, 1.0) {
+                let before = if i > begin { fits[i - 1] } else { fits[begin] }
+                if core.agreed(t.home, at, on, before, slack) is .Some(q) { was = q.0; ok[i] = true }
+            }
+        }
+        fits[i] = was
+    }
+    for i in 0..std.num.min(begin, WINDOW - 1) { fits[i] = fits[begin] }
+    // Between two frames it was seen on, it is between the two places.
+    let last: Option<u64> = .None
+    for j in 0..WINDOW {
+        if !ok[j] { continue }
+        if last is .Some(i) { for k in i + 1..j { fits[k] = mixed(fits[i], fits[j], (k - i).to_f64() / (j - i).to_f64()) } }
+        last = .Some(j)
+    }
+    // What comes next is expected from the frames that are final now.
+    if final { t.found = found; t.learn_pace(at0, fits, share) }
+    t.ok = ok
+    (fits, if have > begin { seen.to_f64() / (n * (have - begin)).to_f64() } else { 1.0 })
+}
+
+priv fn mixed(a: core.Shift, b: core.Shift, k: f64) -> core.Shift { core.Shift { a: a.a + (b.a - a.a) * k, b: a.b + (b.b - a.b) * k, x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k } }
+
+/// Guesses that every dot sits where it did at the start.
+fn still(home: [f64], zoom: f64) -> Guess {
+    let n = home.len / 2
+    let at: Vec<f32> = Vec.with_capacity<f32>(n * WINDOW * 2)
+    for k in 0..n { let (x, y) = rest(home, zoom, k); for _ in 0..WINDOW { at.push(x); at.push(y) } }
+    let none: Vec<f32> = Vec.filled(n * WINDOW, 0.0f32)
+    Guess { at, seen: none.clone(), sure: none }
+}
+priv fn rest(home: [f64], zoom: f64, k: u64) -> (f32, f32) { (((home[k * 2] / zoom + 255.5) / STRIDE).to_f32(), ((home[k * 2 + 1] / zoom + 191.5) / STRIDE).to_f32()) }
+
+/// The guesses so far, as seen in new close-ups. On frames where the thing wasn't seen they are worth nothing.
+fn Thing.reframe(mut t: Thing, views: [core.Shift], zoom: f64) {
+    let .Some(q) = std.mem.replace(mut t.sight.guess, .None) else { return }
+    let g = q
+    for k in 0..t.all.len() {
+        let (hx, hy) = rest(t.home, zoom, k)
+        for i in 0..WINDOW {
+            let p = k * WINDOW + i
+            if t.ok[i] {
+                let (x, y) = spot(t.sight.shown[i], g.at[p * 2].to_f64() * STRIDE + 0.5, g.at[p * 2 + 1].to_f64() * STRIDE + 0.5)
+                let (u, v) = unspot(views[i], x, y)
+                g.at[p * 2] = ((u - 0.5) / STRIDE).to_f32()
+                g.at[p * 2 + 1] = ((v - 0.5) / STRIDE).to_f32()
+            } else { g.at[p * 2] = hx; g.at[p * 2 + 1] = hy; g.seen[p] = 0.0f32; g.sure[p] = 0.0f32 }
+        }
+    }
+    t.sight.guess = .Some(move g)
+}
+
+/// The second half of the window becomes the first of the next, and its last frame is the guess for the new half.
+fn Guess.go_on(mut g: Guess) {
+    let n = g.seen.len() / WINDOW
+    for k in 0..n { for i in 0..WINDOW {
+        let to = k * WINDOW + i
+        let from = k * WINDOW + std.num.min(i + STEP, WINDOW - 1)
+        g.at[to * 2] = g.at[from * 2]
+        g.at[to * 2 + 1] = g.at[from * 2 + 1]
+        g.seen[to] = g.seen[from]
+        g.sure[to] = g.sure[from]
+    } }
+}
+
+/// The thing's look from far away, to search with: its dots' looks laid out as they are, a little turned and resized.
+fn Thing.make_stamps(mut t: Thing) {
+    let look: Option<u64> = .None
+    for i in 0..t.looks.len() { if t.looks[i].zoom == t.wide { look = .Some(i) } }
+    let .Some(which) = look else { return }
+    let far = 0.0
+    for v in t.home { far = std.num.max(far, std.f64.abs(v)) }
+    let scale = t.wide * STRIDE
+    let r = std.num.min((far / scale * 1.3).to_u64() + 2, 47)
+    let k = 2 * r + 1
+    let n = t.all.len()
+    let out: Vec<f32> = Vec.filled(9 * 128 * k * k, 0.0f32)
+    for s in 0..9u64 {
+        let grow = [0.8f64, 1.0, 1.25][s / 3]
+        let turn = [-0.35f64, 0.0, 0.35][s % 3]
+        let c = grow * std.f64.cos(turn)
+        let d = grow * std.f64.sin(turn)
+        let cell: Vec<u64> = []
+        let count: Vec<u64> = Vec.filled(k * k, 0)
+        for i in 0..n {
+            let x = t.home[i * 2] / scale
+            let y = t.home[i * 2 + 1] / scale
+            let place: fn(f64, u64) -> u64 = { v, r => std.f64.round(std.num.clamp(v + r.to_f64(), 0.0, 2.0 * r.to_f64())).to_u64() }
+            let at = place(d * x + c * y, r) * k + place(c * x - d * y, r)
+            cell.push(at)
+            count[at] += 1
+        }
+        let used: u64 = 0
+        for v in count { if v > 0 { used += 1 } }
+        // The middle one of the 7 x 7 places.
+        for i in 0..n { for q in 0..128u64 { out[((s * 128 + q) * k * k) + cell[i]] += t.looks[which].at[0][(i * 128 + q) * 49 + 24].to_f32() / (count[cell[i]] * used).to_f32() } }
+    }
+    t.stamps = out
+    t.r = r
+}

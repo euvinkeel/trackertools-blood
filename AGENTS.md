@@ -19,6 +19,7 @@ Track things in videos. Read `docs/SPEC.md` first: it holds the owner's decision
 - Loop: `tools/blood test core`, `test video`, `test win`, `test app`; then `tools/blood check` once at the end.
 - `bench CLIP CACHE [auto|720|1080|original] [first number|gaps]` runs the video workers on a real clip without a window. Clips made by `tools/clips` have each frame's number painted in, so it checks every picture.
 - `bench CLIP CACHE dots …` and `bench CLIP CACHE pattern …` run the trackers without a window. `TT_PYTHON` and `TT_WEIGHTS` point them, and the app, at a CoTracker that is already installed.
+- There are two CoTrackers that do the same: `track/worker.py`, and `track/brain` in Blood, a program of its own (`tools/blood build brain.main -o build/tt-brain.exe`, beside the app). Blood's is used when it and its files are there. `TT_BRAIN=python` or `blood` forces one, and `TT_RUNTIME` is the folder with `onnxruntime.dll` and `DirectML.dll`. A change to one belongs in the other too.
 - The text for Blender is agreed with the euvinvse add-on. Tell it before changing `core.for_blender`.
 - The app's data is in `%LOCALAPPDATA%\trackertools-blood`. It belongs to the owner: never delete or change it. Set `TT_DATA_DIR` for development runs.
 - `%LOCALAPPDATA%\trackertools` belongs to the Rust app. Never touch it.

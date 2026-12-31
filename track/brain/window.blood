@@ -1,0 +1,233 @@
+/// Follows one thing through one window of 16 frames.
+namespace brain
+
+/// How much more like the thing the best place must be than the second best, to look there when searching.
+priv const LIKE: f64 = 1.25
+
+/// The window starts at `at0`, and its first `have` frames are real.
+fn Net.follow(mut n: Net, mut film: Film, mut t: Thing, at0: u64, have: u64, slack: f64) needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
+    let real: Vec<u64> = []
+    for i in 0..WINDOW { real.push(film.place(at0 + i)) }
+    let zoom = t.close
+    if t.fits.is_empty() {
+        // It has just begun: looked at from further away first, to learn where it goes.
+        let still: Vec<core.Shift> = Vec.filled(WINDOW, core.Shift { x: t.middle.0, y: t.middle.1 })
+        n.fresh(mut film, mut t, t.wide, still, real, at0)?
+        let (fits, _) = t.settle(at0, have, slack, false)
+        t.make_stamps()
+        n.fresh(mut film, mut t, zoom, fits, real, at0)?
+    } else {
+        t.sight.go_on()
+        let next: Vec<core.Shift> = []
+        for i in STEP..WINDOW { next.push(t.expect(at0 + i)) }
+        n.sees(mut film, mut t, zoom, next, real, STEP)?
+        n.guess(mut t, zoom, at0)?
+    }
+    // It went further than expected: look again, now knowing where to.
+    for go in 0..2u64 {
+        let (fits, _) = t.settle(at0, have, slack, false)
+        let off = 0.0
+        let bent = 0.0
+        for i in 0..have {
+            let e = t.sight.expected[i]
+            off = std.num.max(off, std.f64.sqrt((fits[i].x - e.x) * (fits[i].x - e.x) + (fits[i].y - e.y) * (fits[i].y - e.y)))
+            bent = std.num.max(bent, std.f64.abs(bend(fits[i], e)))
+        }
+        if !(off > t.room * 0.5 + zoom * 24.0 || bent > 0.35 || go == 0 && gap_in(t.ok)) { break }
+        let views = [seen_from(v, zoom) for v in fits]
+        t.reframe(views, zoom)
+        n.sees(mut film, mut t, zoom, fits, real, 0)?
+        n.guess(mut t, zoom, at0)?
+    }
+    let (fits, share) = t.settle(at0, have, slack, false)
+    if share < FEW {
+        // Lost, or lost before: look where it should be, then search the whole picture for it.
+        let there: Option<Vec<core.Shift>> = .Some(if t.good is .Some(_) { [t.expect(at0 + i) for i in 0..WINDOW] } else { fits })
+        let kept = std.mem.replace(mut t.sight, Sight { maps: n.maps()? })
+        for go in 0..2u64 {
+            if go == 1 && there is .Some(v) { there = n.search(mut film, t, v, real, at0, have)? }
+            let .Some(v) = there else { break }
+            n.fresh(mut film, mut t, zoom, v, real, at0)?
+            share = t.settle(at0, have, slack, false).1
+            if share >= FEW { break }
+        }
+        if share < FEW { std.mem.swap(mut t.sight, mut kept) }
+        n.spare.push(std.mem.replace(mut kept.maps, []))
+    }
+    let (last, _) = t.settle(at0, have, slack, true)
+    t.fits = last[0..have].to_vec()
+    t.since = at0
+}
+
+/// Seen, then not, then seen again.
+fn gap_in(ok: [bool]) -> bool {
+    let changes: u64 = 0
+    let was = false
+    for v in ok { if v && !was { changes += 1 }; was = v }
+    changes > 1
+}
+
+/// The second half of the window becomes the first of the next.
+fn Sight.go_on(mut s: Sight) needs { Sys } {
+    for l in 0..4u64 { let _ = Sys.copy(s.maps[l].at, s.maps[l].at + STEP * map(l), STEP * map(l)) }
+    s.shown = s.shown[STEP..WINDOW].to_vec()
+    s.expected = s.expected[STEP..WINDOW].to_vec()
+    if move std.mem.replace(mut s.guess, .None) is .Some(g) { g.go_on(); s.guess = .Some(move g) }
+    if move std.mem.replace(mut s.helpers, .None) is .Some(h) { h.guess.go_on(); s.helpers = .Some(move h) }
+    s.age += 1
+}
+
+/// Looks at the window from its place `at` on, where the thing is expected.
+priv fn Net.sees(mut n: Net, mut film: Film, mut t: Thing, zoom: f64, fits: [core.Shift], real: [u64], at: u64) needs { Sys, Call, std.tasks.Tasks } fails { Wrong } {
+    let views = [seen_from(v, zoom) for v in fits]
+    n.look(mut film, real[at..WINDOW], views, Vec.filled(WINDOW - at, size_for(views)), t.sight.maps, at)?
+    t.sight.shown.truncate(at)
+    t.sight.expected.truncate(at)
+    t.sight.shown.append_copy(views)
+    t.sight.expected.append_copy(fits.to_vec())
+}
+
+/// Looks at the whole window anew, and guesses that every dot sits where it did at the start.
+priv fn Net.fresh(mut n: Net, mut film: Film, mut t: Thing, zoom: f64, fits: [core.Shift], real: [u64], at0: u64) needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
+    t.sight.guess = .None
+    t.sight.helpers = .None
+    n.sees(mut film, mut t, zoom, fits, real, 0)?
+    n.guess(mut t, zoom, at0)?
+}
+
+/// Learns what isn't known yet, and solves.
+priv fn Net.guess(mut n: Net, mut t: Thing, zoom: f64, at0: u64) needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
+    let which = t.looks.len()
+    for i in 0..t.looks.len() { if t.looks[i].zoom == zoom { which = i } }
+    if which == t.looks.len() {
+        // The close-up on the first frame isn't centred on the thing if the wide look was a little off.
+        let i = if t.first > at0 { t.first - at0 } else { 0 }
+        let at: Vec<f64> = []
+        for k in 0..t.all.len() { let (x, y) = unspot(t.sight.shown[i], t.start[k * 2], t.start[k * 2 + 1]); at.push((x - 0.5) / STRIDE); at.push((y - 0.5) / STRIDE) }
+        t.looks.push(learn(t.sight.maps, i, at, zoom))
+    }
+    if t.sight.guess is .None { t.sight.guess = .Some(still(t.home, zoom)) }
+    // The helpers are renewed every 12 windows: the background has moved on by then.
+    if t.sight.helpers is .None || t.sight.age >= 12 {
+        let at: Vec<f64> = []
+        for y in 0..5u64 { for x in 0..5u64 { at.push((24.0 + 116.0 * x.to_f64()) / STRIDE); at.push((24.0 + 84.0 * y.to_f64()) / STRIDE) } }
+        let look = learn(t.sight.maps, if t.sight.helpers is .None { 0 } else { WINDOW - STEP }, at, zoom)
+        let places: Vec<f32> = []
+        for k in 0..HELPERS { for _ in 0..WINDOW { places.push(at[k * 2].to_f32()); places.push(at[k * 2 + 1].to_f32()) } }
+        let none: Vec<f32> = Vec.filled(HELPERS * WINDOW, 0.0f32)
+        t.sight.helpers = .Some(Helpers { look: move look, guess: Guess { at: places, seen: none.clone(), sure: none } })
+        t.sight.age = 0
+    }
+    n.solve(mut t, which)?
+}
+
+/// Finds the thing anywhere in the picture by its look: where it is on every frame of the window, or None.
+priv fn Net.search(mut n: Net, mut film: Film, t: Thing, there: [core.Shift], real: [u64], at0: u64, have: u64) -> Option<Vec<core.Shift>> needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
+    if t.stamps.is_empty() || have == 0 { return .None }
+    let begin = if t.first > at0 { t.first - at0 } else { 0 }
+    // As big and as turned as it was last, as it was at the start, and between.
+    let last = there[have - 1]
+    let (grown, turned) = (last.scale(), last.turn())
+    let ways: Vec<core.Shift> = [last]
+    if !(grown > 0.75 && grown < 1.35 && std.f64.abs(turned) < 0.4) { let k = std.f64.sqrt(grown); ways.push(core.Shift { a: k * std.f64.cos(turned / 2.0), b: k * std.f64.sin(turned / 2.0) }); ways.push(core.Shift {}) }
+    // The newest frame says whether it is back. The two before it are only searched if it is.
+    let best: (f64, u64, f64, f64) = (0.0, have - 1, 0.0, 0.0)
+    let way = last
+    let seen = n.hunt(mut film, t, [(w, real[have - 1]) for w in ways])?
+    for i in 0..ways.len() { if seen[i].0 > best.0 { best = (seen[i].0, have - 1, seen[i].1, seen[i].2); way = ways[i] } }
+    if best.0 < LIKE { return .None }
+    let found: Vec<(f64, u64, f64, f64)> = [best]
+    let before: Vec<u64> = []
+    for back in [5u64, 10] { if have - 1 >= begin + back { before.push(have - 1 - back) } }
+    let more = n.hunt(mut film, t, [(way, real[i]) for i in before])?
+    for i in 0..before.len() { found.push((more[i].0, before[i], more[i].1, more[i].2)) }
+    .Some(on_way(found, way, film.wide.to_f64()))
+}
+
+/// Places found on up to three frames, newest first, as (how sure, frame, x, y), to where the thing is on all 16. One it can't have come from is left out.
+fn on_way(found: [(f64, u64, f64, f64)], way: core.Shift, wide: f64) -> Vec<core.Shift> {
+    let top = found[0]
+    for f in found { if f.0 > top.0 { top = f } }
+    let good: Vec<(f64, u64, f64, f64)> = []
+    for i in 0..found.len {
+        let f = found[found.len - 1 - i]
+        let far = std.f64.sqrt((f.2 - top.2) * (f.2 - top.2) + (f.3 - top.3) * (f.3 - top.3))
+        if f.0 >= LIKE && far <= (if f.1 > top.1 { f.1 - top.1 } else { top.1 - f.1 }).to_f64() * wide / 60.0 { good.push(f) }
+    }
+    if good.is_empty() { good.push(top) }
+    let out: Vec<core.Shift> = []
+    for i in 0..WINDOW {
+        let a = good[0]
+        let b = good[0]
+        for g in good { if g.1 <= i { a = g; b = g } else { b = g; break } }
+        if a.1 > i { b = a }
+        let k = if b.1 > a.1 { (i - a.1).to_f64() / (b.1 - a.1).to_f64() } else { 0.0 }
+        out.push(core.Shift { a: way.a, b: way.b, x: a.2 + (b.2 - a.2) * k, y: a.3 + (b.3 - a.3) * k })
+    }
+    out
+}
+
+/// Close-ups side by side, turned and grown as the thing was, that cover the whole picture. `view` takes a place in them, from the middle one, to the frame. `places` says which of the `rows` x `cols` are there, from the one `left` and `up` of the middle on: the others would show nothing.
+struct Wall { view: core.Shift, left: u64, up: u64, rows: u64, cols: u64, places: Vec<u64>, views: Vec<core.Shift> }
+
+fn wall(way: core.Shift, zoom: f64, w: f64, h: f64) -> Wall {
+    let view = core.Shift { a: way.a * zoom, b: way.b * zoom, x: w / 2.0, y: h / 2.0 }
+    let size = view.scale()
+    let half = std.f64.sqrt(w * w + h * h) / 2.0 / size
+    let each: fn(f64, f64) -> u64 = { half, one => std.num.max(std.f64.ceil(half / one - 0.5), 0.0).to_u64() }
+    let nx = each(half, 512.0)
+    let ny = each(half, 384.0)
+    let out = 320.0 * size * 0.8
+    let there: Vec<(u64, u64)> = []
+    let views: Vec<core.Shift> = []
+    for j in 0..2 * ny + 1 { for i in 0..2 * nx + 1 {
+        let (x, y) = view.of((i.to_f64() - nx.to_f64()) * 512.0, (j.to_f64() - ny.to_f64()) * 384.0)
+        if x > 0.0 - out && x < w + out && y > 0.0 - out && y < h + out { there.push((i, j)); views.push(core.Shift { a: view.a, b: view.b, x, y }) }
+    } }
+    // The middle one is always there, so this is never empty. Rows and columns where nothing is are left out.
+    let (l, t, r, b) = (nx, ny, nx, ny)
+    for (i, j) in there { l = std.num.min(l, i); r = std.num.max(r, i); t = std.num.min(t, j); b = std.num.max(b, j) }
+    let cols = r - l + 1
+    Wall { view, left: nx - l, up: ny - t, rows: b - t + 1, cols, places: [(p.1 - t) * cols + p.0 - l for p in there], views }
+}
+
+/// For each way to look at a frame of the film: how much more like the thing the best place is than the second best, and where it is.
+priv fn Net.hunt(mut n: Net, mut film: Film, t: Thing, jobs: [(core.Shift, u64)]) -> Vec<(f64, f64, f64)> needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
+    let walls = [wall(j.0, t.wide, film.wide.to_f64(), film.high.to_f64()) for j in jobs]
+    let frames: Vec<u64> = []
+    let views: Vec<core.Shift> = []
+    let sizes: Vec<u64> = []
+    for i in 0..jobs.len { for v in walls[i].views { frames.push(jobs[i].1); views.push(v); sizes.push(size_for([v])) } }
+    if jobs.len == 0 { return [] }
+    let tiles = n.ort.tensor(.F16, [views.len(), 96, 128, 128])?
+    let out: Vec<(f64, f64, f64)> = []
+    let trouble: Option<str> = .None
+    try {
+        n.look(mut film, frames, views, sizes, [tiles], 0)?
+        let first: u64 = 0
+        for w in walls {
+            let like = n.compare(tiles, first, w.places, w.rows, w.cols, t.stamps, 2 * t.r + 1)?
+            first += w.places.len()
+            let row = w.cols * 128
+            let (at, top, next) = best_two(like, row, t.r + 2)
+            let (x, y) = w.view.of(((at % row).to_f64() + 0.5) * STRIDE - (w.left.to_f64() + 0.5) * 512.0, ((at / row).to_f64() + 0.5) * STRIDE - (w.up.to_f64() + 0.5) * 384.0)
+            out.push((top / std.num.max(next, 0.001), x, y))
+        }
+    } catch { Wrong { why } => { trouble = .Some(why) } }
+    n.ort.free(tiles)
+    if trouble is .Some(why) { fail Wrong { why } }
+    out
+}
+
+/// Where the highest of `like` is, how high, and the highest that is more than `far` places away from it.
+fn best_two(like: [f32], row: u64, far: u64) -> (u64, f64, f64) {
+    let at: u64 = 0
+    for i in 0..like.len { if like[i] > like[at] { at = i } }
+    let next = 0.0f32
+    for i in 0..like.len {
+        let dx = std.num.max(i % row, at % row) - std.num.min(i % row, at % row)
+        let dy = std.num.max(i / row, at / row) - std.num.min(i / row, at / row)
+        if (dx > far || dy > far) && like[i] > next { next = like[i] }
+    }
+    (at, like[at].to_f64(), next.to_f64())
+}

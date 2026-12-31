@@ -71,7 +71,7 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
     let end = std.sys.Clock.now() + (std.num.clamp(a.wait_seconds, 0.0, LONGEST) * 1_000_000_000.0).to_u64()
     let state = board.with { mut b => b.state.clone() }
     // Paint that can't be followed isn't worth waiting for, but patterns are.
-    while !d.settled(board, !(state is .Missing || state is .Broken { .. })) && std.sys.Clock.now() < end {
+    while !d.settled(board, !(state is .Missing { .. } || state is .Broken { .. })) && std.sys.Clock.now() < end {
         let began = std.sys.Clock.now()
         d.work(board)
         // For an hour of video that takes a while, and the trackers have to wait for it.
@@ -82,7 +82,7 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
     let how = if d.settled(board, true) { "Nothing is left to follow." } else {
         let (done, total, rate, sought, to_seek, seek_rate) = board.with { mut b => (b.done, b.total, b.rate, b.sought, b.to_seek, b.seek_rate) }
         match state {
-            .Missing => "Paint can't be followed yet: CoTracker isn't installed. The owner can install it in the trackertools window: paint something there and press \"Set it up\" (a 2.8 GB download). Patterns, points and images work without it."
+            .Missing { size } => "Paint can't be followed yet: CoTracker isn't installed. The owner can install it in the trackertools window: paint something there and press \"Set it up\" (a $size download). Patterns, points and images work without it."
             .Broken { why } => "Following paint went wrong: $why Ask for status again to retry."
             .Elsewhere => "The trackertools window is tracking at the moment. What it finds is used here too."
             .Installing { what } => "Installing CoTracker: $what."

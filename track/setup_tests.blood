@@ -1,0 +1,38 @@
+namespace track
+
+priv fn leave(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == 47u8 { cut = i } }
+    std.sys.Fs.make_dir_all(path[0..cut])?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+test "Blood's CoTracker is used once all of it is there, else Python's" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path().replace("\\", "/")
+        leave("$dir/app/track/worker.py", "")?
+        leave("$dir/data/cotracker/env/Scripts/python.exe", "")?
+        let h = Home { force: .None, size: 4, python: "$dir/data/cotracker/env/Scripts/python.exe", weights: "$dir/data/cotracker/scaled_online.pth", runtime: "$dir/data/cotracker/runtime", ..home("$dir/data", "$dir/app/trackertools.exe") }
+        assert h.worker == "$dir/app/track/worker.py" && !h.there()
+        // Not all of the weights came down.
+        leave(h.weights, "abc")?
+        assert !h.there()
+        leave(h.weights, "abcd")?
+        assert h.brain() == .Some(.Python) && h.wanted() == .Python
+        for f in ["look", "solve", "seek"] { leave("$dir/app/track/brain/$f.onnx", "")? }
+        assert h.wanted() == .Python
+        leave("$dir/app/tt-brain.exe", "")?
+        // What is installed goes on working. A new install gets Blood's.
+        assert h.brain() == .Some(.Python) && h.wanted() == .Blood && h.download() == "25 MB"
+        leave("$dir/data/cotracker/runtime/onnxruntime.dll", "")?
+        assert h.brain() == .Some(.Python)
+        leave("$dir/data/cotracker/runtime/DirectML.dll", "")?
+        assert h.download() == "0 MB"
+        assert h.brain() == .Some(.Blood) && h.command(.Blood)[0] == "$dir/app/tt-brain.exe"
+        assert (Home { force: .Some(.Python), ..h.clone() }).brain() == .Some(.Python)
+        std.sys.Fs.remove("$dir/data/cotracker/env/Scripts/python.exe")?
+        assert (Home { force: .Some(.Python), ..h.clone() }).brain() is .None
+    }
+}

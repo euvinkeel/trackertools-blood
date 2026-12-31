@@ -19,12 +19,14 @@ pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools
         if !cleaned && (board.with { mut b => b.told }) { cleaned = true; tidy(board) }
         load(board, reel)
         if (board.with { mut b => let rest = b.next().is_empty(); if rest && b.state is .Elsewhere { b.state = .Resting }; rest }) { video.nap(15); continue }
-        if !h.there() { board.with { mut b => b.state = .Missing }; video.nap(100); continue }
+        let .Some(brain) = h.brain() else { let size = h.download(); board.with { mut b => b.state = .Missing { size } }; video.nap(100); continue }
         if busy(h.dir) { elsewhere(board); continue }
-        match serve(board, reel, tools, h) {
+        let began = std.sys.Clock.now()
+        match serve(board, reel, tools, h, brain) {
             .None => { failed = 0 }
             .Some(why) => {
-                failed += 1
+                // After a minute without trouble it is something new.
+                failed = if std.sys.Clock.now() - began > 60_000_000_000 { 1 } else { failed + 1 }
                 // Once more by itself: a graphics driver that restarted is fine a moment later.
                 if failed > 1 { failed = 0; board.with { mut b => b.state = .Broken { why } } } else { video.nap(1500) }
             }
@@ -75,9 +77,9 @@ priv fn tidy(board: std.sync.Mutex<Board>) needs { std.sys.Fs } {
 }
 
 /// Starts CoTracker and keeps it for as long as there is no trouble. Returns what went wrong, or None when told to stop.
-priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home, brain: Brain) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     board.with { mut b => b.state = .Starting }
-    let child = std.sys.spawn_io(std.sys.argv_command([h.python.clone(), "-E", "-s", "-B", h.worker.clone(), h.weights.clone()]), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .Some("CoTracker didn't start.") }
+    let child = std.sys.spawn_io(std.sys.argv_command(h.command(brain)), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .Some("CoTracker didn't start.") }
     defer std.sys.IoChild.abort(move child)
     let inbox = std.bytes.Bytes.new()
     let number: u32 = 0
@@ -90,7 +92,7 @@ priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, to
             if (board.with { mut b => b.stop || b.install }) { return .None }
             match video.pull(mut child, mut inbox) { .End => return .Some(last_words(mut child)), _ => {} }
             if std.sys.Clock.now() - began > 120_000_000_000 { return .Some("CoTracker didn't start within two minutes.") }
-            match take(mut inbox) { .Some(.Ready) => { ready = true }, .Some(.Wrong { why }) => return .Some(why), _ => {} }
+            match take(mut inbox) { .Some(.Ready { slow }) => { ready = true; board.with { mut b => b.slow = slow } }, .Some(.Wrong { why }) => return .Some(why), _ => {} }
         }
     }
     while !(board.with { mut b => b.stop || b.install }) {
@@ -111,14 +113,15 @@ priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, to
     .None
 }
 
-priv enum Word { Ready, Window { run: u32, first: u64, frames: u64, dots: u64, from: u64 }, Done { run: u32 }, Wrong { why: str } }
+priv enum Word { Ready { slow: bool }, Window { run: u32, first: u64, frames: u64, dots: u64, from: u64 }, Done { run: u32 }, Wrong { why: str } }
 
 /// The next whole message. A window's numbers stay in `inbox` from `from` on, until `used`.
 priv fn take(mut inbox: std.bytes.Bytes) -> Option<Word> {
     let b = inbox.view_of()
     if b.len == 0 { return .None }
     match b[0] {
-        65u8 => { inbox.consume(1); .Some(.Ready) }
+        65u8 => { inbox.consume(1); .Some(.Ready { slow: false }) }
+        80u8 => { inbox.consume(1); .Some(.Ready { slow: true }) }
         68u8 => { if b.len < 5 { return .None }; let run = std.bytes.load_u32_le(b, 1); inbox.consume(5); .Some(.Done { run }) }
         87u8 => {
             if b.len < 17 { return .None }
@@ -229,7 +232,7 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
             if inbox.len() == size { continue }
             while !over && take(mut inbox) is .Some(w) {
                 match w {
-                    .Ready => {}
+                    .Ready { .. } => {}
                     .Wrong { why } => { wrong = .Some(why); over = true }
                     .Done { run } => { if run == number { over = true } }
                     .Window { run, first, frames, dots, from } => {

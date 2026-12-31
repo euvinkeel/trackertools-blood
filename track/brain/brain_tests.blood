@@ -1,0 +1,165 @@
+namespace brain
+
+priv fn near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+/// 16 dots in a square of 60 pixels round 200, 150, followed from frame `first`.
+priv fn square(first: u64) -> Thing {
+    let start: Vec<f64> = []
+    for y in 0..4u64 { for x in 0..4u64 { start.push(170.0 + 20.0 * x.to_f64()); start.push(120.0 + 20.0 * y.to_f64()) } }
+    Thing.new(0, 0, first, 1000, start, 1080.0, 60.0)
+}
+
+/// What the network would say of a thing that is at `at(i)` on the window's frames, looked at where it began. `seen(i)`: how sure it is.
+priv fn says(mut t: Thing, at: fn(u64) -> core.Shift, seen: fn(u64) -> f32) {
+    let lies = seen_from(core.Shift { x: t.middle.0, y: t.middle.1 }, t.close)
+    t.sight.shown = Vec.filled(WINDOW, lies)
+    t.sight.expected = Vec.filled(WINDOW, core.Shift { x: t.middle.0, y: t.middle.1 })
+    let g = still(t.home, t.close)
+    for k in 0..t.all.len() { for i in 0..WINDOW {
+        let (x, y) = at(i).of(t.home[k * 2], t.home[k * 2 + 1])
+        let (u, v) = unspot(lies, x, y)
+        g.at[(k * WINDOW + i) * 2] = ((u - 0.5) / STRIDE).to_f32()
+        g.at[(k * WINDOW + i) * 2 + 1] = ((v - 0.5) / STRIDE).to_f32()
+        g.seen[k * WINDOW + i] = seen(i)
+        g.sure[k * WINDOW + i] = 9.0f32
+    } }
+    t.sight.guess = .Some(move g)
+}
+
+test "a place in a close-up and back" {
+    let v = core.Shift { a: 1.2, b: 0.7, x: 640.0, y: 300.0 }
+    let (x, y) = spot(v, 10.0, 380.0)
+    let (u, w) = unspot(v, x, y)
+    assert near(u, 10.0, 0.000001) && near(w, 380.0, 0.000001)
+    assert spot(v, 256.0, 192.0) == (640.0, 300.0)
+}
+
+test "a close-up shows the frame as it is, at every size it is made of" {
+    // Grey that gets brighter to the right, and no colour.
+    let (w, h) = (1024u64, 768u64)
+    let px: Vec<u8> = Vec.filled(w * h * 3 / 2, 128u8)
+    for y in 0..h { for x in 0..w { px[y * w + x] = (16 + x / 8).to_u8() } }
+    provide { std.tasks.PoolTasks } {
+        for zoom in [0.5f64, 1.0, 2.0] {
+            let f = Film { wide: w, high: h, hd: true }
+            f.add(px.clone())
+            let out: Vec<f32> = Vec.filled(PICTURE, 0.0f32)
+            f.close_ups([0], [core.Shift { a: zoom, x: 512.0, y: 384.0 }], [size_for([core.Shift { a: zoom }])], mut out)
+            for (i, j) in [(56u64, 60u64), (256, 192), (460, 300)] {
+                let x = 512.0 + zoom * (i.to_f64() + 0.5 - 256.0)
+                let bright = 2.0 * ((x - 4.0) / 8.0) / 219.0 - 1.0
+                for c in 0..3u64 { assert near(out[(c * HIGH + j) * WIDE + i].to_f64(), bright, 0.007) }
+            }
+        }
+    }
+}
+
+test "the smaller a frame is shown, the smaller the copy it is made from" {
+    for (zoom, size) in [(0.3f64, 0u64), (1.5, 0), (1.6, 1), (3.0, 1), (3.2, 2), (6.4, 3), (50.0, 3)] { assert size_for([core.Shift { a: zoom }, core.Shift { a: 0.1 }]) == size }
+}
+
+test "only the last frames are kept, and the last one stands in for those after it" {
+    let f = Film { wide: 2, high: 2, hd: false }
+    for i in 0..30u64 { f.add([i.to_u8()]) }
+    assert f.frames.len() == 24 && f.at == 30
+    assert f.frames[f.place(16)].px[0] == 16u8 && f.frames[f.place(29)].px[0] == 29u8 && f.frames[f.place(31)].px[0] == 29u8
+}
+
+test "a thing is where its dots say, and between two such places while it is hidden" {
+    let t = square(0)
+    says(mut t, { i => core.Shift { x: 200.0 + 2.0 * i.to_f64(), y: 150.0 } }, { i => if i > 4 && i < 9 { -9.0f32 } else { 9.0f32 } })
+    let (fits, share) = t.settle(0, 16, 1.5, true)
+    for i in 0..16u64 { assert near(fits[i].x, 200.0 + 2.0 * i.to_f64(), 0.01) && near(fits[i].y, 150.0, 0.01) }
+    assert near(share, 0.75, 0.0001) && gap_in(t.ok)
+    // From then on it is expected to go on as it went, and to come to rest.
+    let next = t.expect(20)
+    assert next.x > 238.0 && next.x < 240.5 && t.expect(500).x < 330.0
+    // Roughly where it goes, if that is known.
+    for f in 0..40u64 { t.guide.push(if f < 16 { 0.0 } else { 100.0 }); t.guide.push(5.0) }
+    assert near(t.expect(20).x, 330.0, 0.01)
+}
+
+test "dots nobody sees leave a thing where it was expected" {
+    let t = square(0)
+    says(mut t, { i => core.Shift { x: 900.0, y: 150.0 } }, { i => -9.0f32 })
+    let (fits, share) = t.settle(0, 16, 1.5, false)
+    assert share == 0.0 && fits[15].x == 200.0 && !gap_in(t.ok)
+}
+
+test "guesses move into new close-ups, and those of hidden frames are dropped" {
+    let t = square(0)
+    says(mut t, { i => core.Shift { x: 200.0, y: 150.0 } }, { i => if i == 3 { -9.0f32 } else { 9.0f32 } })
+    let _ = t.settle(0, 16, 1.5, false)
+    let views = Vec.filled<core.Shift>(WINDOW, core.Shift { a: t.close * 2.0, x: 210.0, y: 150.0 })
+    t.reframe(views, t.close * 2.0)
+    let .Some(g) = t.sight.guess else { assert false; return }
+    let (x, y) = spot(views[0], g.at[0].to_f64() * STRIDE + 0.5, g.at[1].to_f64() * STRIDE + 0.5)
+    assert near(x, 170.0, 0.01) && near(y, 120.0, 0.01) && g.seen[0] == 9.0f32 && g.seen[3] == 0.0f32
+}
+
+test "the next window begins with the second half of this one" {
+    let g = Guess { at: [], seen: [], sure: [] }
+    for i in 0..WINDOW { g.at.push(i.to_f32()); g.at.push(0.0f32); g.seen.push(i.to_f32()); g.sure.push(1.0f32) }
+    g.go_on()
+    assert g.seen[0] == 8.0f32 && g.seen[7] == 15.0f32 && g.seen[15] == 15.0f32 && g.at[2] == 9.0f32 && g.at[30] == 15.0f32
+}
+
+test "many dots are dealt out, few are not" {
+    assert shares(87, 528) == (1, 112) && shares(200, 528) == (1, 228) && shares(503, 528) == (1, 528)
+    assert shares(2000, 528) == (4, 528) && shares(2000, 160) == (15, 160) && shares(1, 112) == (1, 64)
+}
+
+test "a thing found again on some frames is on its way between them, and a place too far off is left out" {
+    let way = core.Shift { a: 0.9 }
+    let v = on_way([(3.0, 15, 300.0, 100.0), (2.0, 10, 200.0, 100.0), (2.0, 5, 1900.0, 900.0)], way, 1920.0)
+    assert v.len() == 16 && v[15].x == 300.0 && near(v[12].x, 240.0, 0.001) && v[2].x == 200.0 && v[2].a == 0.9
+    let one = on_way([(1.3, 6, 50.0, 60.0)], way, 1920.0)
+    assert one[0].x == 50.0 && one[15].y == 60.0
+    let like: Vec<f32> = [0.0f32, 1.0, 0.0, 8.0, 9.0, 5.0, 0.0, 0.0, 0.0, 7.0]
+    assert best_two(like, 5, 1) == (4, 9.0, 5.0)
+}
+
+test "the picture is searched in close-ups side by side that leave nothing out" {
+    let w = wall(core.Shift {}, 1.0, 1920.0, 1080.0)
+    assert w.rows == 5 && w.cols == 5 && w.places.len() == 25 && w.views[12].x == 960.0 && w.views[12].y == 540.0 && w.left == 2 && w.up == 2
+    assert w.views[0].x == 960.0 - 1024.0 && w.views[24].y == 540.0 + 768.0
+    // Of five rows, the first and the last have nothing to show.
+    let far = wall(core.Shift { a: 1.9 }, 1.0, 1920.0, 1080.0)
+    assert far.rows == 3 && far.cols == 3 && far.up == 1 && far.places[8] == 8 && far.views[4].y == 540.0
+}
+
+test "messages are read when all of them is there, one after another" {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(82u8)
+    for v in [7u32, 32, 32, 1] { b.push_u32_le(v) }
+    b.push_u32_le((60.0f32).to_bits())
+    b.push_u32_le(1u32)
+    for v in [0u32, 2, 9] { b.push_u32_le(v) }
+    b.push_u32_le((1.5f32).to_bits())
+    b.push_u32_le((2.5f32).to_bits())
+    let all = b.view_of().to_vec()
+    b.push_byte(70u8)
+    for _ in 0..1536u64 { b.push_byte(3u8) }
+    b.push_byte(69u8)
+    let ear = Ear { inbox: std.bytes.Bytes.from_vec(all[0..all.len() - 1].to_vec()) }
+    assert ear.next()? is .None
+    ear.inbox = std.bytes.Bytes.from_vec(b.view_of().to_vec())
+    assert ear.next()? == .Some(Told.Run { run: 7u32, wide: 32, high: 32, hd: true, fps: 60.0, dots: [Dot { group: 0u32, first: 2u32, last: 9u32, x: 1.5f32, y: 2.5f32 }] })
+    assert ear.next()? == .Some(Told.Frame { run: 7u32, px: Vec.filled(1536, 3u8) })
+    assert ear.next()? == .Some(Told.End { run: 7u32 }) && ear.next()? is .None && ear.inbox.is_empty()
+}
+
+test "the first answer has the dots where they were put" {
+    let t = square(2)
+    t.found = Vec.filled(16 * WINDOW * 3, 0.25f32)
+    let b = answer(5u32, 0, 8, [t]).view_of().to_vec()
+    assert b[0] == 87u8 && b.len() == 17 + 16 * 4 + 16 * 8 * 12
+    let at: fn([u8], u64) -> f32 = { b, i => std.f32.from_bits(std.bytes.load_u32_le(b, 17 + 64 + i * 4)) }
+    assert at(b, 0) == 0.25f32 && at(b, 16 * 3 * 2) == 170.0f32 && at(b, 16 * 3 * 2 + 2) == 1.0f32
+}
+
+test "what the graphics driver says is understood" {
+    assert gone("DmlCommandRecorder.cpp(371) 887A0005 The GPU device instance has been suspended.") && !gone("8007000E Not enough memory")
+    assert full("8007000E Not enough memory resources are available to complete this operation.") && !full("887A0005")
+    assert most_for(24_000_000_000) == 528 && most_for(3_500_000_000) == 360 && most_for(1_000_000_000) == 112
+}

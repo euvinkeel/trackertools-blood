@@ -6,7 +6,8 @@ fn dots(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.C
     let at = std.num.parse_u64(args[4]) ?? 0
     let reel = std.sync.Mutex.new(video.Reel { path: clip.clone(), dir: "" })
     let board = std.sync.Mutex.new(track.Board { dir: "$root/traces" })
-    let h = track.home(root, "track/worker.py")
+    let own = (std.sys.Process.self_path() catch { std.sys.IoError { .. } => "" }).replace("\\", "/")
+    let h = track.home(root, own)
     scope {
         let t1 = fork { video.build(reel, tools, root, .P720) { _ => .None } }
         let t2 = fork { video.sharpen(reel, tools) }
@@ -28,7 +29,7 @@ fn dots(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.C
             // From the disk there is no first answer.
             if done { last = std.sys.Clock.now(); if first == 0 { first = last }; break }
             if state is .Broken { why } { std.sys.Stdio.eprintln("broken: $why"); break }
-            if state is .Missing { std.sys.Stdio.eprintln("CoTracker isn't there. Set TT_PYTHON and TT_WEIGHTS."); break }
+            if state is .Missing { .. } { std.sys.Stdio.eprintln("CoTracker isn't there. Set TT_WEIGHTS, and TT_RUNTIME or TT_PYTHON."); break }
             video.nap(5)
         }
         if last > 0 {

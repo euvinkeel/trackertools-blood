@@ -1,0 +1,139 @@
+/// The last frames, and close-ups of them for the network.
+namespace brain
+
+/// What the network looks at: pictures of this size, this many at once, half of them new each time.
+const WIDE: u64 = 512
+const HIGH: u64 = 384
+const WINDOW: u64 = 16
+const STEP: u64 = 8
+/// One picture in numbers: red, green and blue planes.
+const PICTURE: u64 = 589_824
+
+/// Two times, four times or eight times smaller, for close-ups that show much at once. Each number is the sum of the pixels it stands for, so nothing is rounded.
+struct Small { w: u64, h: u64, cw: u64, ch: u64, y: Vec<u16>, uv: Vec<u16> }
+struct Frame { px: Vec<u8>, small: Vec<Small> = [] }
+
+/// `at`: frames seen so far. The last of them are in `frames`, as yuv420p.
+struct Film { wide: u64, high: u64, hd: bool, at: u64 = 0, frames: Vec<Frame> = [] }
+
+fn Film.add(mut f: Film, move px: Vec<u8>) {
+    if f.frames.len() == WINDOW + STEP { let _ = f.frames.remove(0) catch { std.NotFound { .. } => return } }
+    f.frames.push(Frame { px })
+    f.at += 1
+}
+
+/// Where frame `i` of the video stands in `frames`. After the last frame, the last one stands in.
+fn Film.place(f: Film, i: u64) -> u64 { let first = f.at - f.frames.len(); std.num.min(if i > first { i - first } else { 0 }, f.frames.len() - 1) }
+
+trait Pixel { fn number(x: Self) -> f32 }
+impl Pixel for u8 { fn number(x: Self) -> f32 { x.to_f32() } }
+impl Pixel for u16 { fn number(x: Self) -> f32 { x.to_f32() } }
+
+/// Sums 2 x 2 pixels. An odd row or column at the end is left out, as PyTorch does.
+priv fn halved<T: Pixel>(p: [T], w: u64, h: u64, mut out: Vec<u16>) {
+    for j in 0..h / 2 {
+        let a = p[j * 2 * w..(j * 2 + 1) * w]
+        let b = p[(j * 2 + 1) * w..(j * 2 + 2) * w]
+        for i in 0..w / 2 { out.push((a[i * 2].number() + a[i * 2 + 1].number() + b[i * 2].number() + b[i * 2 + 1].number()).to_u16()) }
+    }
+}
+
+/// The next smaller size. The first keeps the colours as they are: they are stored at half size already.
+priv fn smaller(px: [u8], small: [Small], w: u64, h: u64) -> Small {
+    let cw = w / 2
+    let ch = h / 2
+    let y: Vec<u16> = Vec.with_capacity<u16>(w * h / 4)
+    let uv: Vec<u16> = Vec.with_capacity<u16>(cw * ch * 2)
+    if small.len == 0 {
+        halved(px[0..w * h], w, h, mut y)
+        for v in px[w * h..w * h + cw * ch * 2] { uv.push(v.to_u16()) }
+        return Small { w: w / 2, h: h / 2, cw, ch, y, uv }
+    }
+    let s = small[small.len - 1]
+    halved(s.y, s.w, s.h, mut y)
+    halved(s.uv[0..s.cw * s.ch], s.cw, s.ch, mut uv)
+    halved(s.uv[s.cw * s.ch..s.cw * s.ch * 2], s.cw, s.ch, mut uv)
+    Small { w: s.w / 2, h: s.h / 2, cw: s.cw / 2, ch: s.ch / 2, y, uv }
+}
+
+/// Between the four nearest pixels of a plane, held at its edges.
+@inline priv fn between<T: Pixel>(p: [T], w: u64, h: u64, x: f32, y: f32) -> f32 {
+    let fx = std.num.clamp(x, 0.0f32, (w - 1).to_f32())
+    let fy = std.num.clamp(y, 0.0f32, (h - 1).to_f32())
+    let ix = std.num.min(fx.to_u64(), w - 2)
+    let iy = std.num.min(fy.to_u64(), h - 2)
+    let u = fx - ix.to_f32()
+    let v = fy - iy.to_f32()
+    let i = iy * w + ix
+    let a = p[i].number() + (p[i + 1].number() - p[i].number()) * u
+    let b = p[i + w].number() + (p[i + w + 1].number() - p[i + w].number()) * u
+    a + (b - a) * v
+}
+
+/// Fills one picture. `v` takes a place in the close-up, from its middle, to the frame. `ys` and `cs`: how many pixels one number of the planes stands for.
+priv fn draw<T: Pixel>(f: Film, y: [T], uv: [T], w: u64, h: u64, cw: u64, ch: u64, ys: f32, cs: f32, v: core.Shift, mut out: [f32]) {
+    let (kr, kb) = if f.hd { (0.2126f32, 0.0722f32) } else { (0.299f32, 0.114f32) }
+    let kg = 1.0f32 - kr - kb
+    let light = 2.0f32 / 219.0f32 / ys
+    let red = 4.0f32 / 224.0f32 * (1.0f32 - kr)
+    let blue = 4.0f32 / 224.0f32 * (1.0f32 - kb)
+    let (a, b) = (v.a.to_f32(), v.b.to_f32())
+    let (cx, cy) = (v.x.to_f32(), v.y.to_f32())
+    let (wx, wy) = (w.to_f32() / f.wide.to_f32(), h.to_f32() / f.high.to_f32())
+    let (ux, uy) = (cw.to_f32() / f.wide.to_f32(), ch.to_f32() / f.high.to_f32())
+    let n = WIDE * HIGH
+    let us = uv[0..cw * ch]
+    let vs = uv[cw * ch..cw * ch * 2]
+    for j in 0..HIGH {
+        let q = j.to_f32() + 0.5f32 - 192.0f32
+        for i in 0..WIDE {
+            let p = i.to_f32() + 0.5f32 - 256.0f32
+            let x = a * p - b * q + cx
+            let z = b * p + a * q + cy
+            let l = between(y, w, h, x * wx - 0.5f32, z * wy - 0.5f32) * light - 32.0f32 / 219.0f32 - 1.0f32
+            let s = between(us, cw, ch, x * ux - 0.5f32, z * uy - 0.5f32) / cs - 128.0f32
+            let t = between(vs, cw, ch, x * ux - 0.5f32, z * uy - 0.5f32) / cs - 128.0f32
+            let k = j * WIDE + i
+            out[k] = l + t * red
+            out[k + n] = l - (s * blue * kb + t * red * kr) / kg
+            out[k + n * 2] = l + s * blue
+        }
+    }
+}
+
+/// Which of the frame's sizes close-ups are made of: 0 is the frame itself, and each further one is half as big. The one whose pixels are nearest to the close-ups' own.
+fn size_for(views: [core.Shift]) -> u64 {
+    let zoom = 0.000001
+    for v in views { zoom = std.num.max(zoom, v.scale()) }
+    let size: u64 = 0
+    while size < 3 && zoom * 1.2745606 >= (2u64 << size).to_f64() { size += 1 }
+    size
+}
+
+/// Close-ups of `frames`, places in `frames`, through `views`, one after another in `out`, each made of the size in `sizes`.
+fn Film.close_ups(mut f: Film, frames: [u64], views: [core.Shift], sizes: [u64], mut out: [f32]) needs { std.tasks.Tasks } {
+    while true {
+        let lack: Vec<u64> = []
+        for k in 0..frames.len { if f.frames[frames[k]].small.len() < sizes[k] && !lack.contains(frames[k]) { lack.push(frames[k]) } }
+        if lack.is_empty() { break }
+        let film = f
+        let made = std.tasks.par_map(lack, { i => smaller(film.frames[i].px, film.frames[i].small, film.wide, film.high) })
+        for s in move made { let i = lack.remove(0) catch { std.NotFound { .. } => break }; f.frames[i].small.push(move s) }
+    }
+    let film = f
+    std.tasks.par_for_chunks_mut(mut out[0..frames.len * PICTURE], PICTURE, { k, mut one =>
+        let g = film.frames[frames[k]]
+        let size = sizes[k]
+        if size == 0 { draw(film, g.px[0..film.wide * film.high], g.px[film.wide * film.high..g.px.len()], film.wide, film.high, film.wide / 2, film.high / 2, 1.0f32, 1.0f32, views[k], mut one) }
+        else { let s = g.small[size - 1]; let ys = (1u64 << (size * 2)).to_f32(); draw(film, s.y, s.uv, s.w, s.h, s.cw, s.ch, ys, ys / 4.0f32, views[k], mut one) }
+    })
+}
+
+/// From a place in a close-up, in its pixels, to the frame, and back. `v` is how the close-up lies in the frame.
+fn spot(v: core.Shift, x: f64, y: f64) -> (f64, f64) { v.of(x - 256.0, y - 192.0) }
+fn unspot(v: core.Shift, x: f64, y: f64) -> (f64, f64) {
+    let p = x - v.x
+    let q = y - v.y
+    let d = v.a * v.a + v.b * v.b
+    ((v.a * p + v.b * q) / d + 256.0, (v.a * q - v.b * p) / d + 192.0)
+}

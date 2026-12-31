@@ -1,0 +1,109 @@
+/// CoTracker3 on ONNX Runtime and DirectML. Speaks to the tracker as worker.py does.
+namespace brain
+
+/// `tt-brain RUNTIME GRAPHS WEIGHTS [processor|DOTS]`: the folder with ONNX Runtime, the folder with the graphs, and Meta's file. For tests, the last one says to do without a graphics card, or how many dots to solve at once.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Unsafe, Sys, Call } {
+        let a = std.os.args()
+        if a.len() < 3 { std.sys.Stdio.eprintln("tt-brain RUNTIME GRAPHS WEIGHTS [processor|DOTS]"); return 2u8 }
+        let inbox = std.sync.Channel.new<Told>(64)
+        let newest = std.sync.Atomic.new(0u32)
+        scope {
+            let ear = fork { hear(inbox, newest) }
+            try { work(a[0], a[1], a[2], if a.len() > 3 { a[3].clone() } else { "" }, inbox, newest)? } catch { Wrong { why } => {
+                // Whatever it is, the tracker has to hear of it.
+                say(wrong(if gone(why) { "The graphics driver restarted." } else if full(why) { NO_ROOM } else { why }))
+            } }
+            // The ear waits for a pipe that may stay open, and the graphics driver has threads of its own: end them all.
+            std.sys.Process.exit(1u8)
+            ear.join_ok()
+        }
+        std.sync.Channel.release(move inbox)
+        1u8
+    }
+}
+
+priv fn say(b: std.bytes.Bytes) needs { std.sys.Stdio } { std.sys.Stdio.write_out(b.view_of()) catch { std.sys.IoError { .. } => {} } }
+
+/// Reads ahead, so frames arrive while the graphics card works. Once the tracker has closed the pipe, or is gone, this program ends at once.
+priv fn hear(inbox: std.sync.Channel<Told>, newest: std.sync.Atomic<u32>) needs { std.sys.Stdio, std.sys.Process } {
+    let ear = Ear { inbox: std.bytes.Bytes.new() }
+    while true {
+        let n = std.sys.Stdio.read_in(mut ear.inbox) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { std.sys.Process.exit(0u8) }
+        while true {
+            let next = ear.next() catch { Wrong { why } => { say(wrong(why)); std.sys.Process.exit(1u8); .None } }
+            let .Some(m) = move next else { break }
+            if m is .Run { run, .. } { newest.store(run, .Release) }
+            let _ = inbox.send(move m)
+        }
+    }
+}
+
+/// The dots solved at once, by the free memory of the card. Measured on an RTX 4090 with 2,000 dots: 528 at once take 3.1 GB, 360 2.1 GB, 228 1.6 GB, 160 1.5 GB and 112 1.3 GB. The result changes by less than 0.01 pixel.
+fn most_for(free: u64) -> u64 { let gb = free.to_f64() / 1_000_000_000.0; if gb > 4.0 { 528 } else if gb > 3.0 { 360 } else if gb > 2.3 { 228 } else if gb > 2.0 { 160 } else { 112 } }
+
+priv fn work(runtime: str, graphs: str, weights: str, how: str, inbox: std.sync.Channel<Told>, newest: std.sync.Atomic<u32>) needs { Sys, Call, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Wrong } {
+    let cut: u64 = 0
+    for i in 0..weights.len() { if weights.byte(i) == 47u8 || weights.byte(i) == 92u8 { cut = i } }
+    if weights[cut + 1..weights.len()] != "scaled_online.pth" || (std.sys.Fs.stat(weights) catch { std.sys.IoError { .. } => fail Wrong { why: "Can't read $weights." } }).len != SIZE { fail Wrong { why: "CoTracker's file isn't whole. Install it again." } }
+    let ort = open(runtime, weights[0..cut].clone())?
+    let card = if how == "processor" { Option<Card>.None } else { ort.card()? }
+    let (on, most): (Backend, u64) = match card { .Some(c) => (.Card, most_for(c.free)), .None => (.Processor { threads: std.num.max(std.tasks.Tasks.width() / 2, 2) }, 228) }
+    most = std.num.parse_u64(how) ?? most
+    let net = Net.new(move ort, graphs, on, most)?
+    // A: ready. P: ready, but without a graphics card.
+    say(std.bytes.Bytes.from_vec([if on is .Card { 65u8 } else { 80u8 }]))
+    let next: Option<Told> = .None
+    while true {
+        let told = if std.mem.replace(mut next, .None) is .Some(m) { m } else { std.sync.Channel.recv(inbox) catch { std.sync.ChannelClosed { .. } => return } }
+        if told is .Run { run, wide, high, hd, fps, dots } { if newest.load(.Acquire) == run { next = net.run(run, Film { wide, high, hd }, fps, dots, inbox, newest)? } }
+    }
+}
+/// Of Meta's file, whose weights the graphs find by their places in it.
+const SIZE: u64 = 101_695_610
+
+/// One run. Returns the message that ended it early.
+priv fn Net.run(mut n: Net, run: u32, move film: Film, fps: f64, dots: [Dot], inbox: std.sync.Channel<Told>, newest: std.sync.Atomic<u32>) -> Option<Told> needs { Sys, Call, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Wrong } {
+    let slack = std.num.max(film.wide.to_f64() / 1280.0, 1.0)
+    let waiting: Vec<Thing> = []
+    let k: u64 = 0
+    while k < dots.len {
+        let from = k
+        let start: Vec<f64> = []
+        while k < dots.len && dots[k].group == dots[from].group { start.push(dots[k].x.to_f64()); start.push(dots[k].y.to_f64()); k += 1 }
+        waiting.push(Thing.new(dots[from].group, from, dots[from].first.to_u64(), dots[from].last.to_u64(), start, film.high.to_f64(), fps))
+    }
+    let things: Vec<Thing> = []
+    let at0: u64 = 0
+    let over = false
+    while !over {
+        let need = if film.at == 0 { WINDOW } else { film.at + STEP }
+        while film.at < need && !over {
+            let m = std.sync.Channel.recv(inbox) catch { std.sync.ChannelClosed { .. } => return .None }
+            match move m {
+                .Run { run, wide, high, hd, fps, dots } => { for t in things { n.spare.push(t.sight.maps.clone()) }; return .Some(Told.Run { run, wide, high, hd, fps, dots }) }
+                .Guide { group, at, .. } => { for i in 0..waiting.len() { if waiting[i].group == group { waiting[i].guide = at.clone() } } }
+                .Frame { px, .. } => film.add(move px)
+                .End { .. } => { over = true }
+            }
+        }
+        if film.at <= at0 { break }
+        let have = film.at - at0
+        let i: u64 = 0
+        while i < things.len() { if things[i].last < at0 { let t = things.remove(i) catch { std.NotFound { .. } => break }; n.spare.push(t.sight.maps.clone()) } else { i += 1 } }
+        i = 0
+        while i < waiting.len() { if waiting[i].first < at0 + have { let t = waiting.remove(i) catch { std.NotFound { .. } => break }; t.sight.maps = n.maps()?; things.push(move t) } else { i += 1 } }
+        for j in 0..things.len() { if newest.load(.Acquire) == run { n.follow(mut film, mut things[j], at0, have, slack)? } }
+        if newest.load(.Acquire) != run { over = false; continue }
+        // The first half is final. The rest is looked at again with the frames after it.
+        say(answer(run, at0, if over { have } else { STEP }, things))
+        at0 += STEP
+    }
+    for t in things { n.spare.push(t.sight.maps.clone()) }
+    let b = std.bytes.Bytes.new()
+    b.push_byte(68u8)
+    b.push_u32_le(run)
+    say(b)
+    .None
+}
