@@ -84,7 +84,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
     v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
         v.stack("area", ui.Box { style: clip, ..area }) { mut v =>
             if a.h_.now.objects.is_empty() {
-                v.stack("empty", ui.Box { pad: at_pad(10.0, 6.0) }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(100u8)), font })) }
+                v.stack("empty", ui.Box { pad: at_pad(10.0, 6.0) }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(100u8)), font })) }
             }
             for i in 0..a.h_.now.objects.len() {
                 let y = rows.y(i) - HEAD
@@ -107,13 +107,13 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                     v.text("name", name, v.style(ui.Style { color: .Some(grey(if on { 255u8 } else { 215u8 })), font }))
                 }
             }
-            // Under a tracked bar: white where it was found, amber where it wasn't seen, nothing where it hasn't been looked for.
+            // Under a tracked bar: white where it was found, black where it wasn't seen, nothing where it hasn't been looked for.
             for i in 0..a.h_.now.objects.len() {
                 let y = rows.y(i) - HEAD + rows.each - 3.5
                 if !a.h_.now.objects[i].tracked() || y < 0.0 || y > tall { continue }
                 v.stack_ix(1_000_000 + a.h_.now.objects[i].id, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                     v.canvas("found", ui.Size { w: a.vw.to_f32(), h: tall.to_f32() }) { mut c, _ =>
-                        for r in a.found(i) { c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(240u8).with_alpha(0.75) } else { ui.Color.from_rgb(AMBER, 1.0) } }) }
+                        for r in a.found(i) { c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(245u8).with_alpha(0.85) } else { grey(8u8) } }) }
                     }
                 }
             }

@@ -91,6 +91,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         let t7 = fork { video.decode(reel, wake) }
         let t8 = fork { video.decode(reel, wake) }
         let t9 = fork { track.run(board, reel, tools, brain) }
+        let t10 = fork { track.seek(board, reel, tools) }
         let s = Stage { keep }
         let films: Vec<Film> = []
         if again { a.shelf = [] }
@@ -98,7 +99,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             let busy = s.turn(mut r, mut a, mut check, reel, desk, board, wake)
             r.invalidate(ui.app.MAIN)
             if busy { r.wake_now() }
-            r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working { 60 } else { 500 })
+            r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.paint.to_seek > 0 { 60 } else { 500 })
             let open = r.next(mut a, { a, mut sh => sh.window(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, 1280.0, 800.0) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _ => a.on(move m) })
             if !store.keep(a.h_.now, std.sys.Clock.now(), false) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
             show_films(mut r, mut a, mut films)
@@ -136,7 +137,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         board.with { mut b => b.stop = true }
         std.sync.Channel.close(wake)
         if !store.keep(a.h_.now, std.sys.Clock.now(), true) { a.trouble = .Some("Can't save the project to ${store.dir}.") }
-        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok(); t9.join_ok()
+        t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok(); t9.join_ok(); t10.join_ok()
     }
     std.sync.Channel.release(move wake)
     let _ = std.sync.Mutex.into_inner(move reel)

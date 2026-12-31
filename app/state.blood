@@ -36,6 +36,8 @@ pub enum Msg {
     /// Something is followed by hand.
     Follow
     Brush
+    /// A box is being drawn round a look, from here.
+    Box { x: f64, y: f64 }
 }
 
 pub struct App {
@@ -201,7 +203,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Look { x, y, by, mods } => if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else { let (l, t, w, h) = a.place(); a.look = a.look.zoom(x - l, y - t, by).settle(w, h) }
         .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
         .Move { x, y, mods } => a.move_to(x, y, mods)
-        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else { let _ = a.h_.let_go() } }
+        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else if was is .Box { x, y } { a.box_end(x, y) } else { let _ = a.h_.let_go() } }
         .Hold { x, y, button } => if ready { a.hold(x, y, button) }
         .Drag { x, y } => a.drag(x, y)
         .Drop => a.drop()
@@ -263,6 +265,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
         }
         .Sketch => a.follow_start(x, y, mods)
         .Paint => a.brush_start(px, py, mods)
+        .Pattern => { if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }; a.paint.fresh = mods.shift; a.grab = .Box { x: px, y: py } }
         _ => {
             if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
             match a.h_.now.under(a.paths, a.seen(), px, py, 9.0 / a.zoom()) {

@@ -1,0 +1,54 @@
+namespace core
+
+/// A noisy picture with a small arrow whose tip is at `x`, `y`.
+priv fn scene(x: f64, y: f64, seed: u64) -> Plane {
+    let w: u64 = 320
+    let h: u64 = 200
+    let v: Vec<f32> = Vec.with_capacity<f32>(w * h)
+    for j in 0..h { for i in 0..w {
+        let back = 90.0 + 30.0 * std.f64.sin(i.to_f64() * 0.11 + seed.to_f64()) + 25.0 * std.f64.cos(j.to_f64() * 0.13) + ((i * 7919 + j * 104729 + seed * 31) % 17).to_f64()
+        // How much of the pixel the arrow covers.
+        let a = i.to_f64() + 0.5 - x
+        let b = j.to_f64() + 0.5 - y
+        let in_ = std.num.clamp(a + 0.5, 0.0, 1.0) * std.num.clamp(b - a + 0.5, 0.0, 1.0) * std.num.clamp(12.5 - b, 0.0, 1.0)
+        v.push((back * (1.0 - in_) + 245.0 * in_).to_f32())
+    } }
+    Plane { w, h, px: move v }
+}
+
+test "a small arrow is found anywhere, to within a pixel" {
+    let assert .Some(l) = Icon.cut(sizes(scene(100.0, 80.0, 1)), Example { frame: 0, x: 94.0, y: 76.0, w: 24.0, h: 20.0 })
+    for i in 0..12u64 {
+        let x = 20.3 + i.to_f64() * 22.7
+        let y = 25.1 + i.to_f64() * 11.3
+        let hits = l.find(sizes(scene(x, y, i + 2)))
+        assert !hits.is_empty() && hits[0].like > 0.6
+        assert std.f64.abs(hits[0].x - x - 6.0) < 0.8 && std.f64.abs(hits[0].y - y - 6.0) < 0.8
+    }
+}
+
+test "nothing to see is no look, and a frame without the thing has no good place" {
+    assert Icon.cut(sizes(Plane { w: 320, h: 200, px: Vec.filled<f32>(64000, 99.0f32) }), Example { frame: 0, x: 90.0, y: 70.0, w: 24.0, h: 24.0 }) is .None
+    let assert .Some(l) = Icon.cut(sizes(scene(100.0, 80.0, 1)), Example { frame: 0, x: 94.0, y: 76.0, w: 24.0, h: 20.0 })
+    for h in l.find(sizes(scene(-90.0, -90.0, 5))) { assert h.like < 0.6 }
+}
+
+test "the path stays on the thing past look-alikes, and says when it is gone" {
+    let e = Example { frame: 0, x: 90.0, y: 90.0, w: 20.0, h: 20.0 }
+    let q = Found.new(e.key(), 60)
+    for f in 0..60u64 {
+        let hits: Vec<Hit> = []
+        // Something nearly as alike that never moves, and is better on some frames.
+        hits.push(Hit { x: 300.0, y: 300.0, like: if f % 7 == 3 { 0.95 } else { 0.8 } })
+        if f < 30 || f > 39 { hits.push(Hit { x: 100.0 + f.to_f64() * 5.0, y: 100.0, like: 0.9 }) }
+        q.put(f, hits)
+    }
+    let near: Vec<Option<Seen>> = []
+    for f in 0..60u64 { near.push(.Some(Seen { at: Pose { x: 110.0 + f.to_f64() * 5.0, y: 95.0 }, l: 40.0, t: 40.0, r: 40.0, b: 40.0 })) }
+    let p = chosen(1, [e], [q], near, 0, 59, 60.0)
+    for f in 0..60u64 {
+        let assert .Some(s) = p.at(f)
+        assert std.f64.abs(s.at.x - 100.0 - f.to_f64() * 5.0) < 0.1
+        assert s.sure == (f < 30 || f > 39)
+    }
+}

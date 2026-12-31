@@ -22,6 +22,7 @@ priv fn bar(a: App, mut v: ui.View<Msg>) {
         v.space()
         v.button_box("sketch", "Sketch", .Fixed { pt: 62.0 }, tall, if a.tool is .Sketch { lit } else { press }, .Use { tool: .Sketch })
         v.button_box("paint", "Paint", .Fixed { pt: 58.0 }, tall, if a.tool is .Paint { lit } else { press }, .Use { tool: .Paint })
+        v.button_box("pattern", "Pattern", .Fixed { pt: 66.0 }, tall, if a.tool is .Pattern { lit } else { press }, .Use { tool: .Pattern })
         v.button_box("point", "Point", .Fixed { pt: 58.0 }, tall, if a.tool is .Point { lit } else { press }, .Use { tool: .Point })
         v.button_box("media", "Media", .Fixed { pt: 58.0 }, tall, press, .Media)
         v.space()
@@ -65,6 +66,13 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
             for p in a.h_.now.objects[i].pins { if p.frame == a.seen() { here = true } }
             if here && (a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1) { v.button_box("unpin", "Remove pin", .Fixed { pt: 84.0 }, tall, press, .Unpin) }
             if a.sketch() is .Some(s) { knobs(a, s.2, mut v) }
+            if a.pattern() is .Some(p) {
+                v.text("looks", if p.1.len() == 1 { "1 look" } else { "${p.1.len()} looks" }, dim)
+                let on = false
+                for e in p.1 { if e.frame == a.seen() { on = true } }
+                if on && p.1.len() > 1 { v.button_box("rub", "Remove this look", .Fixed { pt: 114.0 }, tall, press, .Rub) }
+                if a.tool is .Pattern { v.text("more", "Where it looks different, box it again.", dim) }
+            }
             if a.painted() is .Some(p) {
                 knob(mut v, "dots", "Dots ${p.dots}", .Dots)
                 if core.on_frame(p.strokes, a.seen()).len() > 0 && core.paints(p.strokes).len() > 1 { v.button_box("rub", "Remove this paint", .Fixed { pt: 118.0 }, tall, press, .Rub) }
@@ -73,6 +81,7 @@ priv fn strip(a: App, mut v: ui.View<Msg>) {
             v.button_box("delete", "Delete", .Fixed { pt: 58.0 }, tall, press, .Delete)
         } else if a.tool is .Sketch { v.text("how", "Hold the mouse on something and follow it. Space plays. Hold while paused to set one frame.", dim) }
         else if a.tool is .Paint { v.text("how", "Paint over something to track it. Paint again on another frame to correct it.", dim); knob(mut v, "brush", "Brush ${std.f64.round(a.settings.brush * a.high).to_i64()} px", .Brush); knob(mut v, "dots", "Dots ${a.settings.dots}", .Dots) }
+        else if a.tool is .Pattern { v.text("how", "Drag a box round something that looks the same each time, like a cursor or a logo.", dim) }
         else if a.tool is .Point { v.text("how", "Click the picture to place a point.", dim) }
         v.space()
         if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font })) }

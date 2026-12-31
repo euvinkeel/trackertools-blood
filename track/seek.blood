@@ -1,0 +1,137 @@
+/// Searches the video for the looks on the board. Every frame is searched on its own, many at once.
+namespace track
+
+/// Frames searched before the board is read again.
+priv const CHUNK: u64 = 480
+
+@derive(Eq) priv struct Job { from: u64, to: u64, hunts: Vec<Hunt> }
+
+/// The next frames to search: from the first look's own frame on, then what lies before it. Every look that lacks some of them comes along.
+priv fn Board.job(b: Board) -> Option<Job> {
+    for h in b.hunts {
+        let has: fn(Board, str, u64) -> bool = { b, key, f => for q in b.found { if q.key == key { return f >= q.have.len() || q.have[f] } }; false }
+        let start: Option<u64> = .None
+        for f in std.num.clamp(h.look.frame, h.lo, h.hi)..h.hi + 1 { if !has(b, h.key, f) { start = .Some(f); break } }
+        if start is .None { for f in h.lo..h.hi + 1 { if !has(b, h.key, f) { start = .Some(f); break } } }
+        let .Some(from) = start else { continue }
+        let to = from
+        while to < h.hi && to - from + 1 < CHUNK && !has(b, h.key, to + 1) { to += 1 }
+        let with_: Vec<Hunt> = []
+        for k in b.hunts { if k.lo <= to && k.hi >= from && !(has(b, k.key, std.num.max(from, k.lo)) && has(b, k.key, std.num.min(to, k.hi))) { with_.push(k.clone()) } }
+        return .Some(Job { from, to, hunts: move with_ })
+    }
+    .None
+}
+
+/// Frames the board still wants, for every look together.
+priv fn Board.lacks(b: Board) -> u64 {
+    let n: u64 = 0
+    for h in b.hunts {
+        let known = false
+        for q in b.found { if q.key == h.key { known = true; for f in h.lo..h.hi + 1 { if f < q.have.len() && !q.have[f] { n += 1 } } } }
+        if !known { n += h.hi - h.lo + 1 }
+    }
+    n
+}
+
+/// Works until the board says stop.
+pub fn seek(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let icons: Vec<(str, Option<core.Icon>)> = []
+    let began: u64 = 0
+    let done: u64 = 0
+    while !(board.with { mut b => b.stop }) {
+        if !(reel.with { mut r => r.frames.len() > 0 }) { video.nap(30); continue }
+        recall(board, reel.with { mut r => r.frames.len() })
+        let left = board.with { mut b => b.lacks() }
+        let next: Option<Job> = if left > 0 { board.with { mut b => b.job() } } else { .None }
+        let .Some(job) = next else { began = 0; done = 0; board.with { mut b => b.to_seek = 0; b.sought = 0 }; video.nap(20); continue }
+        if began == 0 { began = std.sys.Clock.now(); done = 0 }
+        board.with { mut b => b.sought = done; b.to_seek = done + left }
+        let (wide, high) = reel.with { mut r => (r.info.width, r.info.height) }
+        let half: u64 = 1
+        while high / half > 1440 { half = half * 2 }
+        let w = wide / half / 2 * 2
+        let h = high / half / 2 * 2
+        let k = wide.to_f64() / w.to_f64()
+        // Cut the looks out of the frames they were shown on.
+        for q in job.hunts {
+            let known = false
+            for i in icons { if i.0 == q.key { known = true } }
+            if known { continue }
+            let line = std.sync.Channel.new<Raw>(2)
+            let e = core.Example { frame: q.look.frame, x: q.look.x / k, y: q.look.y / k, w: q.look.w / k, h: q.look.h / k }
+            let icon: Option<core.Icon> = .None
+            source(reel, tools, e.frame, e.frame, w, h, line)
+            if line.try_recv() is .Ok(s) { icon = core.Icon.cut(core.sizes(core.Plane.of(s.px, w, h)), e) }
+            std.sync.Channel.release(move line)
+            icons.push((q.key.clone(), move icon))
+        }
+        let looks: Vec<(str, Option<core.Icon>)> = []
+        for q in job.hunts { for i in icons { if i.0 == q.key { looks.push((i.0.clone(), i.1.clone())) } } }
+        let line = std.sync.Channel.new<Raw>(16)
+        let team = std.num.clamp(std.tasks.Tasks.width() / 3, 2, 12)
+        scope {
+            let feed = fork { source(reel, tools, job.from, job.to, w, h, line) }
+            std.tasks.par_for(Vec.filled<u8>(team, 0u8)) { _ => search(board, line, looks, w, h, k) }
+            feed.join_ok()
+        }
+        std.sync.Channel.release(move line)
+        done += job.to - job.from + 1
+        let ns = std.num.max(std.sys.Clock.now() - began, 1)
+        board.with { mut b => b.seek_rate = done.to_f64() * 1_000_000_000.0 / ns.to_f64() }
+        remember(board, job.hunts)
+    }
+}
+
+/// One of the team: takes frames until there are no more.
+priv fn search(board: std.sync.Mutex<Board>, line: std.sync.Channel<Raw>, looks: [(str, Option<core.Icon>)], w: u64, h: u64, k: f64) needs { std.sys.Process, std.tasks.Tasks } {
+    while true {
+        let s = line.recv() catch { std.sync.ChannelClosed { .. } => return }
+        // The rest is thrown away once the window closes.
+        if (board.with { mut b => b.stop }) { continue }
+        let all = core.sizes(core.Plane.of(s.px, w, h))
+        for l in looks {
+            let hits: Vec<core.Hit> = []
+            if l.1 is .Some(icon) { for q in icon.find(all) { hits.push(core.Hit { x: q.x * k, y: q.y * k, like: q.like }) } }
+            board.with { mut b => for i in 0..b.found.len() { if b.found[i].key == l.0 { b.found[i].put(s.frame, hits) } }; b.finds += 1 }
+        }
+    }
+}
+
+/// Reads what an earlier visit found, and makes room for looks that are new.
+priv fn recall(board: std.sync.Mutex<Board>, frames: u64) needs { std.sys.Fs } {
+    let (dir, new) = board.with { mut b =>
+        let v: Vec<str> = []
+        for h in b.hunts { let known = false; for q in b.found { if q.key == h.key { known = true } }; if !known { v.push(h.key.clone()) } }
+        (b.dir.clone(), move v)
+    }
+    for key in new {
+        let q = core.Found.new(key, frames)
+        let bytes = std.sys.Fs.read("$dir/$key.hits") catch { std.sys.IoError { .. } => [] }
+        if bytes.len() > 8 && std.bytes.load_u64_le(bytes, 0) == frames {
+            let at = 8 + frames
+            for f in 0..frames { if at + core.HITS * 12 <= bytes.len() && bytes[8 + f] == 1u8 {
+                for i in 0..core.HITS * 3 { q.at[f * core.HITS * 3 + i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + i * 4)) }
+                q.have[f] = true
+                at += core.HITS * 12
+            } }
+        }
+        board.with { mut b => b.found.push(q.clone()); b.finds += 1 }
+    }
+}
+
+priv fn remember(board: std.sync.Mutex<Board>, hunts: [Hunt]) needs { std.sys.Fs } {
+    for h in hunts {
+        let b = std.bytes.Bytes.new()
+        let dir = board.with { mut q =>
+            for v in q.found {
+                if v.key != h.key { continue }
+                b.push_u64_le(v.have.len())
+                for one in v.have { b.push_byte(if one { 1u8 } else { 0u8 }) }
+                for f in 0..v.have.len() { if v.have[f] { for i in 0..core.HITS * 3 { b.push_u32_le(v.at[f * core.HITS * 3 + i].to_bits()) } } }
+            }
+            q.dir.clone()
+        }
+        try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/${h.key}.hits", b.view_of())? } catch { std.sys.IoError { .. } => {} }
+    }
+}

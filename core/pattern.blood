@@ -1,0 +1,181 @@
+/// Pattern tracking: something that looks the same each time is looked for in every frame on its own, and then the likeliest way through all the places is chosen.
+///
+/// Frames don't depend on each other, so nothing drifts, any frame can be searched first, and another look only adds places. A guide changes the choice, never the search.
+namespace core
+
+/// A grey picture.
+pub struct Plane { pub w: u64, pub h: u64, pub px: Vec<f32> }
+
+/// The brightness of a frame, from the first `w` x `h` bytes of its yuv420p picture.
+pub fn Plane.of(px: [u8], w: u64, h: u64) -> Plane { let v: Vec<f32> = Vec.with_capacity<f32>(w * h); for b in px[0..w * h] { v.push(b.to_f32()) }; Plane { w, h, px: move v } }
+
+/// Half the size. Each pixel is the mean of four.
+pub fn Plane.half(p: Plane) -> Plane {
+    let w = p.w / 2
+    let h = p.h / 2
+    let v: Vec<f32> = Vec.with_capacity<f32>(w * h)
+    for y in 0..h {
+        let a = p.px[y * 2 * p.w..(y * 2 + 1) * p.w]
+        let b = p.px[(y * 2 + 1) * p.w..(y * 2 + 2) * p.w]
+        for x in 0..w { v.push((a[x * 2] + a[x * 2 + 1] + b[x * 2] + b[x * 2 + 1]) * 0.25f32) }
+    }
+    Plane { w, h, px: move v }
+}
+
+/// The pixel at column `x`, row `y`. Past the edge, the nearest one.
+priv fn Plane.at(p: Plane, x: f64, y: f64) -> f64 { p.px[std.num.clamp(y, 0.0, (p.h - 1).to_f64()).to_u64() * p.w + std.num.clamp(x, 0.0, (p.w - 1).to_f64()).to_u64()].to_f64() }
+
+/// A look at one size: which pixels round its middle matter, how much, and how they differ from their mean. It is cut at whole pixels, because between them it would blur. `fx`, `fy`: how far that is from the middle asked for.
+priv struct Cut { rx: u64, ry: u64, dx: Vec<u64>, dy: Vec<u64>, weight: Vec<f32>, kernel: Vec<f32>, sd: f32, fx: f64, fy: f64 }
+
+/// The box `rx`, `ry` pixels either way of `x`, `y`. Its middle counts most, because the edges of a box are background. None if there is nothing to see in it.
+priv fn Plane.cut(p: Plane, x: f64, y: f64, rx: u64, ry: u64) -> Option<Cut> {
+    let c = Cut { rx, ry, dx: [], dy: [], weight: [], kernel: [], sd: 0.0, fx: x - std.f64.floor(x) - 0.5, fy: y - std.f64.floor(y) - 0.5 }
+    let v: Vec<f64> = []
+    let w: Vec<f64> = []
+    let sum = 0.0
+    let mean = 0.0
+    let gx = std.num.max(rx, 1).to_f64() * 0.45
+    let gy = std.num.max(ry, 1).to_f64() * 0.45
+    for j in 0..ry * 2 + 1 { for i in 0..rx * 2 + 1 {
+        let a = i.to_f64() - rx.to_f64()
+        let b = j.to_f64() - ry.to_f64()
+        let k = std.f64.exp(-(a * a / gx / gx + b * b / gy / gy) / 2.0)
+        if k < 0.03 { continue }
+        c.dx.push(i); c.dy.push(j)
+        let q = p.at(std.f64.floor(x) + a, std.f64.floor(y) + b)
+        v.push(q); w.push(k)
+        sum += k
+        mean += k * q
+    } }
+    mean = mean / sum
+    let sq = 0.0
+    for i in 0..v.len() { sq += w[i] / sum * (v[i] - mean) * (v[i] - mean) }
+    let sd = std.f64.sqrt(sq)
+    if sd < 1.0 { return .None }
+    for i in 0..v.len() { c.weight.push((w[i] / sum).to_f32()); c.kernel.push((w[i] / sum * (v[i] - mean) / sd).to_f32()) }
+    c.sd = sd.to_f32()
+    .Some(move c)
+}
+
+/// How well `c` fits with its corner on each of 8 pixels from `x`, `y` on: 1 is the same, 0 or less isn't. Brightness doesn't count, and contrast up to twice as strong or weak.
+@inline(always) priv fn Plane.fit(p: Plane, c: Cut, x: u64, y: u64) -> simd<f32, 8> {
+    let mean = std.simd.f32x8.splat(0.0)
+    let sq = std.simd.f32x8.splat(0.0)
+    let cov = std.simd.f32x8.splat(0.0)
+    let grey = std.simd.f32x8.splat(128.0)
+    for k in 0..c.dx.len() {
+        let v = std.simd.f32x8.sub(std.simd.f32x8.load_slice(p.px, (y + c.dy[k]) * p.w + x + c.dx[k]), grey)
+        let wv = std.simd.f32x8.mul(v, std.simd.f32x8.splat(c.weight[k]))
+        mean = std.simd.f32x8.add(mean, wv)
+        sq = std.simd.f32x8.fma(wv, v, sq)
+        cov = std.simd.f32x8.fma(v, std.simd.f32x8.splat(c.kernel[k]), cov)
+    }
+    let sd = std.simd.f32x8.sqrt(std.simd.f32x8.max(std.simd.f32x8.sub(sq, std.simd.f32x8.mul(mean, mean)), std.simd.f32x8.splat(0.01)))
+    let own = std.simd.f32x8.splat(c.sd)
+    let like = std.simd.f32x8.div(std.simd.f32x8.min(sd, own), std.simd.f32x8.max(sd, own))
+    std.simd.f32x8.mul(std.simd.f32x8.div(cov, sd), std.simd.f32x8.min(std.simd.f32x8.add(like, like), std.simd.f32x8.splat(1.0)))
+}
+
+/// A look, ready to be searched for: cut out small, for looking everywhere, and at close to its own size, for looking closely.
+pub struct Icon { far: Cut, near: Cut, far_step: u64, near_step: u64, pub w: f64, pub h: f64 }
+
+/// A place that looks like a look: its middle, and how alike, 1 at most.
+@derive(Copy, Eq, Show) pub struct Hit { pub x: f64, pub y: f64, pub like: f64 }
+
+/// Places kept for each look on each frame.
+pub const HITS: u64 = 5
+
+/// The same picture at 1, 1/2, 1/4 and 1/8 of its size.
+pub fn sizes(move p: Plane) -> Vec<Plane> { let b = p.half(); let c = b.half(); let d = c.half(); [move p, move b, move c, move d] }
+
+/// Cuts a look out of the frame it was shown on. `e` is in this picture's pixels. None if it is flat, or too near the edge.
+pub fn Icon.cut(all: [Plane], e: Example) -> Option<Icon> {
+    let r = std.num.max(e.w, e.h) / 2.0
+    let step: fn(f64, f64) -> u64 = { r, most => let s: u64 = 0; let q = r; while q > most && s < 3 { q = q / 2.0; s += 1 }; s }
+    let far_step = step(r, 7.0)
+    let near_step = step(r, 18.0)
+    let one: fn([Plane], Example, u64) -> Option<Cut> = { all, e, s =>
+        let k = size_of(s).to_f64()
+        let rx = std.num.max(std.f64.round(e.w / 2.0 / k - 0.25), 1.0).to_u64()
+        let ry = std.num.max(std.f64.round(e.h / 2.0 / k - 0.25), 1.0).to_u64()
+        if all[s].w < rx * 2 + 9 || all[s].h < ry * 2 + 2 { return .None }
+        all[s].cut((e.x + e.w / 2.0) / k, (e.y + e.h / 2.0) / k, rx, ry)
+    }
+    let .Some(far) = one(all, e, far_step) else { return .None }
+    let .Some(near) = one(all, e, near_step) else { return .None }
+    .Some(Icon { far: far.clone(), near: near.clone(), far_step, near_step, w: e.w, h: e.h })
+}
+
+/// The places on a frame most like the look, best first.
+pub fn Icon.find(l: Icon, all: [Plane]) -> Vec<Hit> {
+    let p = all[l.far_step]
+    let wide = p.w - l.far.rx * 2
+    let high = p.h - l.far.ry * 2
+    let score: Vec<f32> = Vec.filled<f32>(wide * high, 0.0f32)
+    for y in 0..high {
+        let x: u64 = 0
+        while x < wide {
+            // The last eight overlap the ones before.
+            let at = std.num.min(x, wide - 8)
+            std.simd.f32x8.store_slice(p.fit(l.far, at, y), mut score, y * wide + at)
+            x += 8
+        }
+    }
+    // The best few tops.
+    let tops: Vec<(f32, u64)> = []
+    let least = 0.35f32
+    for y in 1..high - 1 { for x in 1..wide - 1 {
+        let s = score[y * wide + x]
+        if s <= least || s < score[y * wide + x - 1] || s <= score[y * wide + x + 1] || s < score[(y - 1) * wide + x] || s <= score[(y + 1) * wide + x] { continue }
+        let i = tops.len()
+        tops.push((s, y * wide + x))
+        while i > 0 && tops[i - 1].0 < s { let t = tops[i - 1]; tops[i - 1] = tops[i]; tops[i] = t; i -= 1 }
+        if tops.len() > 32 { tops.truncate(32); least = tops[31].0 }
+    } }
+    let out: Vec<Hit> = []
+    let k = size_of(l.far_step).to_f64()
+    for t in tops {
+        let x = ((t.1 % wide + l.far.rx).to_f64() + 0.5) * k
+        let y = ((t.1 / wide + l.far.ry).to_f64() + 0.5) * k
+        let .Some(h) = l.closer(all, x, y) else { continue }
+        if h.like < 0.3 { continue }
+        let i = out.len()
+        let same = false
+        for q in out { if std.f64.abs(q.x - h.x) < 2.0 && std.f64.abs(q.y - h.y) < 2.0 { same = true } }
+        if same { continue }
+        out.push(h)
+        while i > 0 && out[i - 1].like < h.like { let q = out[i - 1]; out[i - 1] = h; out[i] = q; i -= 1 }
+    }
+    out.truncate(HITS)
+    out
+}
+
+/// The best place within a few pixels of `x`, `y`, to a fraction of a pixel.
+priv fn Icon.closer(l: Icon, all: [Plane], x: f64, y: f64) -> Option<Hit> {
+    let p = all[l.near_step]
+    let k = size_of(l.near_step).to_f64()
+    let reach: i64 = if l.far_step > l.near_step { size_of(l.far_step - l.near_step).to_i64() + 1 } else { 1 }
+    let cx = std.f64.floor(x / k).to_i64() - l.near.rx.to_i64()
+    let cy = std.f64.floor(y / k).to_i64() - l.near.ry.to_i64()
+    // One more all round, for the fraction.
+    let n = (reach * 2 + 3).to_u64()
+    if cx - reach - 1 < 0 || cy - reach - 1 < 0 { return .None }
+    let x0 = (cx - reach - 1).to_u64()
+    let y0 = (cy - reach - 1).to_u64()
+    if x0 + n + 8 + l.near.rx * 2 > p.w || y0 + n + l.near.ry * 2 > p.h { return .None }
+    let s: Vec<f32> = Vec.filled<f32>(n * 16, -1.0f32)
+    for j in 0..n { let i: u64 = 0; while i < n { std.simd.f32x8.store_slice(p.fit(l.near, x0 + std.num.min(i, 8), y0 + j), mut s, j * 16 + std.num.min(i, 8)); i += 8 } }
+    let (bi, bj): (u64, u64) = (1, 1)
+    for j in 1..n - 1 { for i in 1..n - 1 { if s[j * 16 + i] > s[bj * 16 + bi] { bi = i; bj = j } } }
+    let m = s[bj * 16 + bi].to_f64()
+    let fx = top(s[bj * 16 + bi - 1].to_f64(), m, s[bj * 16 + bi + 1].to_f64())
+    let fy = top(s[(bj - 1) * 16 + bi].to_f64(), m, s[(bj + 1) * 16 + bi].to_f64())
+    .Some(Hit { x: ((x0 + bi + l.near.rx).to_f64() + 0.5 + fx + l.near.fx) * k, y: ((y0 + bj + l.near.ry).to_f64() + 0.5 + fy + l.near.fy) * k, like: std.num.min(m, 1.0) })
+}
+
+/// Where the top of a curve through three values lies, from the middle one.
+priv fn top(a: f64, b: f64, c: f64) -> f64 { let d = a - b * 2.0 + c; if d >= -0.000001 { 0.0 } else { std.num.clamp((a - c) / d / 2.0, -0.5, 0.5) } }
+
+/// Pixels to one pixel of the picture `step` halvings down.
+priv fn size_of(step: u64) -> u64 { let one: u64 = 1; one << step }

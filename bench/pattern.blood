@@ -1,0 +1,40 @@
+/// Searches a clip for looks, without a window: `bench CLIP CACHE pattern LO HI GUIDE-FILE FRAME X Y W H [FRAME X Y W H ...]`. The guide file has a line `x y left top right bottom` for every frame from LO on.
+namespace bench
+
+fn pattern(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    let lo = std.num.parse_u64(args[3]) ?? 0
+    let hi = std.num.parse_u64(args[4]) ?? 0
+    let number: fn(str) -> f64 = { s => std.num.parse_f64(s) ?? 0.0 }
+    let looks: Vec<core.Example> = []
+    let i: u64 = 6
+    while i + 4 < args.len { looks.push(core.Example { frame: std.num.parse_u64(args[i]) ?? 0, x: number(args[i + 1]), y: number(args[i + 2]), w: number(args[i + 3]), h: number(args[i + 4]) }); i += 5 }
+    let guide: Vec<Option<core.Seen>> = []
+    for l in (std.sys.Fs.read_text(args[5]) ?? "").lines() {
+        let v: Vec<f64> = []
+        for p in l.split(" ") { v.push(number(p)) }
+        if v.len() == 6 { guide.push(.Some(core.Seen { at: core.Pose { x: v[0], y: v[1] }, l: v[0] - v[2], t: v[1] - v[3], r: v[4] - v[0], b: v[5] - v[1] })) }
+    }
+    let reel = std.sync.Mutex.new(video.Reel { path: clip.clone(), dir: "" })
+    let board = std.sync.Mutex.new(track.Board { dir: "$root/traces" })
+    scope {
+        let t1 = fork { video.build(reel, tools, root, .P720) { _ => .None } }
+        while (reel.with { mut r => r.frames.len() == 0 && r.trouble is .None }) { video.nap(5) }
+        let began = std.sys.Clock.now()
+        board.with { mut b => for e in looks { b.hunts.push(track.Hunt { key: e.key(), look: e, lo, hi }) } }
+        let t2 = fork { track.seek(board, reel, tools) }
+        while (board.with { mut b => let missing = b.found.len() < looks.len(); for q in b.found { for f in lo..hi + 1 { if !q.have[f] { missing = true } } }; missing }) { video.nap(20) }
+        let took = std.sys.Clock.now() - began
+        let slack = (reel.with { mut r => r.info.width.to_f64() }) / 24.0
+        let then = std.sys.Clock.now()
+        let path = board.with { mut b => core.chosen(1, looks, b.found, guide, lo, hi, slack) }
+        std.sys.Stdio.eprintln("${looks.len()} looks, ${hi - lo + 1} frames: ${((hi - lo + 1) * 1_000_000_000) / std.num.max(took, 1)} frames a second; the path took ${ms(std.sys.Clock.now() - then)}")
+        let text = ""
+        for f in lo..hi + 1 { if path.at(f) is .Some(s) { text.push("$f ${s.at.x} ${s.at.y} ${s.sure}\n") } else { text.push("$f none\n") } }
+        try { std.sys.Stdio.write_out(text)? } catch { std.sys.IoError { .. } => {} }
+        reel.with { mut r => r.stop = true }
+        board.with { mut b => b.stop = true }
+        t1.join_ok(); t2.join_ok()
+    }
+    let _ = std.sync.Mutex.into_inner(move reel)
+    let _ = std.sync.Mutex.into_inner(move board)
+}

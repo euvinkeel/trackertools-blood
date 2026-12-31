@@ -10,6 +10,9 @@ namespace track
     Broken { why: str }
 }
 
+/// A look to search for on the frames `lo` to `hi`.
+@derive(Eq) pub struct Hunt { pub key: str, pub look: core.Example, pub lo: u64, pub hi: u64 }
+
 pub struct Board {
     /// Where this video's traces are kept.
     pub dir: str = ""
@@ -27,6 +30,14 @@ pub struct Board {
     pub done: u64 = 0
     pub total: u64 = 0
     pub rate: f64 = 0.0
+    /// The looks to search for, and on which frames.
+    pub hunts: Vec<Hunt> = []
+    pub found: Vec<core.Found> = []
+    /// Grows whenever `found` changes.
+    pub finds: u64 = 0
+    pub sought: u64 = 0
+    pub to_seek: u64 = 0
+    pub seek_rate: f64 = 0.0
     /// The owner asked for CoTracker to be installed.
     pub install: bool = false
     pub stop: bool = false

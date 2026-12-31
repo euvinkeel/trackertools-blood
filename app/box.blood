@@ -1,0 +1,74 @@
+/// Pattern in the window: a box round a look, and the path chosen from what the search found.
+namespace app
+
+/// The selected object, if it is a pattern: its number and looks.
+pub fn App.pattern(a: App) -> Option<(u64, Vec<core.Example>)> {
+    let .Some(id) = a.on else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    match a.h_.now.objects[i].kind { .Pattern { looks } => .Some((id, looks.clone())), _ => .None }
+}
+
+/// The box is drawn: a look for the selected pattern, or a new one with Shift. A click without a drag selects.
+pub fn App.box_end(mut a: App, x: f64, y: f64) {
+    let (mx, my) = a.mouse ?? a.outside(x, y)
+    let (px, py) = a.inside(mx, my)
+    let f = a.seen()
+    let l = std.num.clamp(std.num.min(x, px), 0.0, a.wide)
+    let t = std.num.clamp(std.num.min(y, py), 0.0, a.high)
+    let e = core.Example { frame: f, x: l, y: t, w: std.num.clamp(std.num.max(x, px), 0.0, a.wide) - l, h: std.num.clamp(std.num.max(y, py), 0.0, a.high) - t }
+    if e.w < 4.0 || e.h < 4.0 { a.on = a.h_.now.under(a.paths, f, x, y, 9.0 / a.zoom()); return }
+    if !a.paint.fresh && a.pattern() is .Some(p) && a.h_.now.index(p.0) is .Some(i) {
+        // One look a frame: a new box takes the place of the old one.
+        let looks: Vec<core.Example> = []
+        for q in p.1 { if q.frame != f { looks.push(q) } }
+        looks.push(e)
+        a.look_again(p.0, looks, std.num.min(a.h_.now.objects[i].first, f), std.num.max(a.h_.now.objects[i].last, f))
+    } else {
+        let (first, last) = a.reach(f)
+        let _ = a.add(core.Object { id: 0, name: a.named("Pattern"), first, last, kind: .Pattern { looks: [e] } })
+        a.work()
+    }
+}
+
+priv fn App.look_again(mut a: App, id: u64, looks: Vec<core.Example>, first: u64, last: u64) {
+    let .Some(i) = a.h_.now.index(id) else { return }
+    let pins: Vec<core.Pin> = []
+    for p in a.h_.now.objects[i].pins { if p.frame != a.seen() { pins.push(p) } }
+    let _ = a.do(.Remake { id, kind: .Pattern { looks: looks.clone() }, first, last, pins: move pins })
+    a.work()
+}
+
+/// Takes away the look shown on the frame on screen, unless it is the only one.
+pub fn App.rub_look(mut a: App) {
+    let .Some(p) = a.pattern() else { return }
+    let .Some(i) = a.h_.now.index(p.0) else { return }
+    let left: Vec<core.Example> = []
+    for e in p.1 { if e.frame != a.seen() { left.push(e) } }
+    if !left.is_empty() { a.look_again(p.0, left, a.h_.now.objects[i].first, a.h_.now.objects[i].last) }
+}
+
+/// Chooses every pattern's path again from what has been found.
+pub fn App.choose(mut a: App, found: [core.Found]) {
+    for i in 0..a.h_.now.objects.len() {
+        let .Pattern { looks } = a.h_.now.objects[i].kind else { continue }
+        let o = a.h_.now.objects[i].clone()
+        let near: Vec<Option<core.Seen>> = []
+        if o.guide is .Some(g) { for f in o.first..o.last + 1 { near.push(a.h_.now.path(a.paths, g, f)) } }
+        a.paths.put(core.chosen(o.id, looks, found, near, o.first, o.last, a.wide / 24.0))
+    }
+}
+
+/// The box being drawn.
+priv fn frame_look(a: App, mut v: ui.View<Msg>, room: f64) {
+    let .Box { x, y } = a.grab else { return }
+    let .Some(m) = a.mouse else { return }
+    v.canvas("box", ui.Size { w: a.vw.to_f32(), h: room.to_f32() }) { mut c, _ =>
+        let p = a.outside(x, y)
+        for st in [ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.5) }, ui.canvas.StrokeStyle { width: 1.5, ink: grey(250u8) }] {
+            c.line(pt(p.0, p.1), pt(m.0, p.1), st)
+            c.line(pt(m.0, p.1), pt(m.0, m.1), st)
+            c.line(pt(m.0, m.1), pt(p.0, m.1), st)
+            c.line(pt(p.0, m.1), pt(p.0, p.1), st)
+        }
+    }
+}

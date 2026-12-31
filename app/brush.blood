@@ -34,7 +34,15 @@ pub struct Painting {
     pub rate: f64 = 0.0
     version: u64 = 0
     fitted: u64 = 0
+    chosen: u64 = 0
     pub spots: Vec<Spot> = []
+    /// The next box starts a new pattern.
+    pub fresh: bool = false
+    pub hunts: Vec<track.Hunt> = []
+    finds: u64 = 0
+    pub sought: u64 = 0
+    pub to_seek: u64 = 0
+    pub seek_rate: f64 = 0.0
 }
 
 @derive(Eq) pub struct Painted { pub id: u64, pub strokes: Vec<core.Brush>, pub dots: u64 }
@@ -84,7 +92,7 @@ pub fn App.brush_end(mut a: App) {
 }
 
 /// The frames something new is followed on: from In to Out, or else half a minute both ways. Pull the bar for more.
-priv fn App.reach(a: App, f: u64) -> (u64, u64) {
+pub fn App.reach(a: App, f: u64) -> (u64, u64) {
     let far = (30_000_000.0 / a.frames.step()).to_u64()
     let first = a.h_.now.in_ ?? (if f > far { f - far } else { 0 })
     let last = a.h_.now.out ?? std.num.min(f + far, a.frames.len() - 1)
@@ -93,6 +101,7 @@ priv fn App.reach(a: App, f: u64) -> (u64, u64) {
 
 /// Takes the paint off the frame on screen.
 pub fn App.rub(mut a: App) {
+    a.rub_look()
     let .Some(p) = a.painted() else { return }
     let .Some(i) = a.h_.now.index(p.id) else { return }
     let f = a.seen()
@@ -121,7 +130,9 @@ pub fn App.plan(mut a: App) {
     if !(a.grab is .Nothing) || a.paint.of == a.h_.now { return }
     a.paint.of = a.h_.now.clone()
     let plans: Vec<Plan> = []
+    a.paint.hunts = []
     for o in a.h_.now.objects {
+        if o.kind is .Pattern { looks } { for e in looks { a.paint.hunts.push(track.Hunt { key: e.key(), look: e, lo: o.first, hi: o.last }) } }
         let .Paint { strokes, dots } = o.kind else { continue }
         let at = core.paints(strokes)
         if at.is_empty() { continue }
@@ -157,6 +168,7 @@ pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, now: u64) {
             b.want = []
             for p in a.paint.plans { for s in p.all { b.want.push(s.clone()) } }
             b.told = true
+            b.hunts = a.paint.hunts.clone()
         }
         if a.paint.state != b.state { a.paint.state = b.state.clone() }
         a.paint.done = b.done
@@ -169,6 +181,14 @@ pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, now: u64) {
                 let .Some(i) = a.h_.now.index(p.id) else { continue }
                 if a.h_.now.objects[i].kind is .Paint { strokes, .. } { a.paths.put(core.traced(p.id, strokes, p.all, b.traces, far)) }
             }
+        }
+        a.paint.sought = b.sought
+        a.paint.to_seek = b.to_seek
+        a.paint.seek_rate = b.seek_rate
+        if a.paint.news || (b.finds != a.paint.finds && now - a.paint.chosen > 250_000_000 + a.frames.len() * 50_000) {
+            a.paint.finds = b.finds
+            a.paint.chosen = now
+            a.choose(b.found)
         }
         a.paint.news = false
         a.paint.spots = a.spotted(b.traces)
@@ -204,6 +224,7 @@ pub fn App.spotted(a: App, traces: [core.Trace]) -> Vec<Spot> {
 
 /// What the tracker is doing, in a few words.
 pub fn App.tracking(a: App) -> str {
+    if a.paint.to_seek > 0 { return "Searching ${a.paint.sought * 100 / a.paint.to_seek}%, ${a.paint.seek_rate.to_u64()} frames a second" }
     match a.paint.state {
         .Installing { what } => "$what…"
         .Starting => "Starting CoTracker…"

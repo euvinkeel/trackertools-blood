@@ -246,3 +246,26 @@ test "Escape while painting leaves nothing behind" {
     a.on(.Let)
     assert a.h_.now.objects.is_empty() && a.paint.stroke is .None
 }
+
+test "a box makes a pattern, another box on another frame adds a look, and a click makes nothing" {
+    let a = opened()
+    a.on(.Use { tool: .Pattern })
+    down(mut a, 300.0, 200.0)
+    a.on(.Let)
+    assert a.h_.now.objects.is_empty()
+    down(mut a, 300.0, 200.0)
+    go(mut a, 330.0, 240.0)
+    a.on(.Let)
+    let assert .Some(p) = a.pattern()
+    let (x, y) = a.inside(300.0, 200.0)
+    assert p.1.len() == 1 && std.f64.abs(p.1[0].x - x) < 0.001 && std.f64.abs(p.1[0].y - y) < 0.001 && p.1[0].w > 0.0
+    a.on(.Step { by: 20 })
+    down(mut a, 400.0, 260.0)
+    go(mut a, 370.0, 230.0)
+    a.on(.Let)
+    let assert .Some(q) = a.pattern()
+    assert q.1.len() == 2 && q.1[1].frame == 20 && a.paint.hunts.len() == 2
+    a.on(.Rub)
+    let assert .Some(r) = a.pattern()
+    assert r.1.len() == 1
+}
