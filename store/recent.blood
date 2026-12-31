@@ -5,8 +5,8 @@ namespace store
 pub const LOOK_W: u64 = 256
 pub const LOOK_H: u64 = 144
 
-/// `at`: when it was last changed, in nanoseconds. `there`: the video is still where it was.
-@derive(Eq) pub struct Recent { pub dir: str, pub video: str, pub things: u64, pub at: i64, pub there: bool }
+/// `at`: when it was last changed, in nanoseconds. `there`: the video is still where it was. `file`: the project file it belongs to, or "", and `gone`: that isn't there any more.
+@derive(Eq) pub struct Recent { pub dir: str, pub video: str, pub things: u64, pub at: i64, pub there: bool, pub file: str = "", pub gone: bool = false }
 
 /// The newest `most` projects in `root` with something in them, the newest first.
 pub fn recent(root: str, most: u64) -> Vec<Recent> needs { std.sys.Fs } {
@@ -22,8 +22,8 @@ pub fn recent(root: str, most: u64) -> Vec<Recent> needs { std.sys.Fs } {
         if out.len() == most { break }
         let .Some(p) = core.Project.read(std.sys.Fs.read_text("$dir/project.json") catch { _ => "" }) else { continue }
         if p.objects.is_empty() || p.video.is_empty() { continue }
-        let there = try { let _ = std.sys.Fs.stat(p.video)?; true } catch { std.sys.IoError { .. } => false }
-        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), at, there })
+        let file = file_of(dir)
+        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), at, there: find_video(file, p.video) is .Some(_), gone: !file.is_empty() && !there(file), file })
     }
     out
 }

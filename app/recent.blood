@@ -27,10 +27,11 @@ fn App.look_back(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, root: str) 
 pub fn App.go_on(mut a: App, i: u64) {
     if i >= a.lately.len() { return }
     let to = a.lately[i].what.clone()
-    if !to.there { a.trouble = .Some("${to.video} isn't there any more. Open it from its new place, and your work comes back."); return }
-    if to.video == a.h_.now.video && !a.name.is_empty() { a.home = false; return }
+    if to.file.is_empty() && !to.there { a.trouble = .Some("${to.video} isn't there any more. Open it from its new place, and your work comes back."); return }
+    if to.video == a.h_.now.video && store.same_file(to.file, a.doc.file) && !a.name.is_empty() { a.home = false; return }
     a.trouble = .None
-    a.to = .Some(to.video)
+    // A project file is opened even if it is gone, or its video is: the folder has the work, and the video can be asked for.
+    a.to = .Some(if to.file.is_empty() { to.video } else { to.file })
     a.asks.push(.Go)
 }
 
@@ -50,8 +51,8 @@ priv fn start_screen(a: App, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
             v.text("recent", if a.lately.is_empty() { "Open a video to start" } else { "Recent" }, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(18.0, 2u8) }))
             v.space()
-            if !a.name.is_empty() { button(mut v, "back", "  Back to ${shorter(mut v, a.name, 160.0)}  ", 0.0, false, .Home) }
-            button(mut v, "open", "  Open a video…  ", 0.0, true, .Open)
+            if !a.name.is_empty() { button(mut v, "back", "  Back to ${shorter(mut v, a.called(), 160.0)}  ", 0.0, false, .Home) }
+            button(mut v, "open", "  Open…  ", 0.0, true, .Open)
         }
         if a.trouble is .Some(why) { v.text_box("trouble", why, .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
         for row in 0..(a.lately.len() + across - 1) / across {
@@ -64,17 +65,18 @@ priv fn start_screen(a: App, mut v: ui.View<Msg>) {
 
 priv fn card(a: App, mut v: ui.View<Msg>, i: u64) {
     let of = a.lately[i].what.clone()
-    let name = of.video[(last(of.video, 47u8) ?? 0)..of.video.len()].clone()
+    let name = store.name_of(if of.file.is_empty() { of.video } else { of.file })
+    let whole = of.there && !of.gone
     let st = v.style(ui.Style { bg: .Some(grey(27u8)), hover_bg: .Some(grey(40u8)), radius: 8.0, clip_children: true })
     v.col_ix(i, ui.Box { style: st, w: .Fixed { pt: CARD.to_f32() }, h: .Fixed { pt: TALL.to_f32() } }) { mut v =>
-        if a.lately[i].seen { v.image_styled("face", ui.Size { w: CARD.to_f32(), h: FACE.to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: FACES + i.to_u32() }), v.style(ui.Style { opacity: if of.there { 1.0 } else { 0.35 } })) }
+        if a.lately[i].seen { v.image_styled("face", ui.Size { w: CARD.to_f32(), h: FACE.to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: FACES + i.to_u32() }), v.style(ui.Style { opacity: if whole { 1.0 } else { 0.35 } })) }
         else {
             v.stack("none", ui.Box { style: v.style(ui.Style { bg: .Some(grey(21u8)), pad: at_pad(CARD / 2.0 - 8.0, FACE / 2.0 - 8.0) }), w: .Fixed { pt: CARD.to_f32() }, h: .Fixed { pt: FACE.to_f32() } }) { mut v => icon(mut v, "icon", .Media, grey(74u8)) }
         }
         v.col("words", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0) }), w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            v.text("name", shorter(mut v, name, CARD - 20.0), words(mut v, if of.there { BRIGHT } else { FAINT }))
+            v.text("name", shorter(mut v, name, CARD - 20.0), words(mut v, if whole { BRIGHT } else { FAINT }))
             let when = ago(a.wall - of.at)
-            v.text("when", if !of.there { "The video isn't there any more" } else if of.things == 1 { "1 object, $when" } else { "${of.things} objects, $when" }, words(mut v, FAINT))
+            v.text("when", if !of.there { "The video isn't there any more" } else if of.gone { "The file is gone, your work is here" } else if of.things == 1 { "1 object, $when" } else { "${of.things} objects, $when" }, words(mut v, FAINT))
         }
     }
     v.on_click(.GoOn { i })

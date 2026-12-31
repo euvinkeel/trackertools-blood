@@ -41,7 +41,7 @@ pub fn home(root: str, own: str) -> Home needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// The program and its graphs come with the app, or don't.
-priv fn Home.comes(h: Home) -> bool needs { std.sys.Fs } { video.there(h.own) && video.there("${h.graphs}/look.onnx") && video.there("${h.graphs}/solve.onnx") && video.there("${h.graphs}/seek.onnx") }
+priv fn Home.comes(h: Home) -> bool needs { std.sys.Fs } { video.there(h.own) && video.there("${h.graphs}/look.onnx") && video.there("${h.graphs}/solve.onnx") && video.there("${h.graphs}/match.onnx") }
 
 /// Meta's file, all of it.
 priv fn Home.taught(h: Home) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(h.weights)?.len == h.size } catch { std.sys.IoError { .. } => false } }

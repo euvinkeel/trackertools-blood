@@ -12,6 +12,9 @@ pub struct Store {
     since: u64 = 0
     looked: u64 = 0
     pub broken: bool = false
+    /// The project file this folder belongs to, if it isn't a video's own. `held`: that file isn't written before the owner asks for it, because what is there now isn't what this folder wrote.
+    pub file: str = ""
+    pub held: bool = false
 }
 
 /// What saving came to.
@@ -37,14 +40,19 @@ pub fn stamp(dir: str) -> Mark needs { std.sys.Fs } { try { let t = std.sys.Fs.s
 pub fn Store.open(root: str, path: str, now: u64, who: str) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {
     let name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
     let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    go_on("$root/projects/${core.fingerprint("$name|$size")}", path, now, who, true)
+}
+
+/// Opens the project in a folder. `copy`: keep one from before this visit.
+fn go_on(dir: str, path: str, now: u64, who: str, copy: bool) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {
     let fresh = core.Project { video: path.clone() }
-    let s = Store { dir: "$root/projects/${core.fingerprint("$name|$size")}", was: fresh.clone() }
+    let s = Store { dir: dir.clone(), was: fresh.clone() }
     s.mark = s.seen()
     if s.mark == (Mark {}) { return (move s, move fresh, .None) }
     let text = try { std.sys.Fs.read_text(s.file())? } catch { _ => "" }
     if core.Project.read(text) is .Some(p) {
         // In case this visit goes wrong.
-        try { std.sys.Fs.write_atomic("${s.dir}/project.before$who.json", text)? } catch { std.sys.IoError { .. } => {} }
+        if copy { try { std.sys.Fs.write_atomic("${s.dir}/project.before$who.json", text)? } catch { std.sys.IoError { .. } => {} } }
         let q = p.clone()
         q.video = path.clone()
         s.was = q.clone()
@@ -114,6 +122,13 @@ pub fn Store.write(mut s: Store, p: core.Project) -> bool needs { std.sys.Fs } {
     true
 }
 
+/// Writes the project even if it is what the file says already, so that the file says all of it. False: not now, someone else is at it.
+pub fn Store.put(mut s: Store, p: core.Project) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let lock = s.lock(1000)
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    lock is .Some(_) && s.seen() == s.mark && s.write(p)
+}
+
 priv const SOON: u64 = 500_000_000
 
 /// Saves the project half a second after its last change, or at once, and looks twice a second whether someone else changed it.
@@ -153,6 +168,9 @@ pub fn free_file(video: str, name: str, ending: str) -> Option<str> needs { std.
     }
     .None
 }
+
+/// A file's name, without the folders before it.
+pub fn name_of(path: str) -> str { path[(last(path, 47u8) ?? 0)..path.len()].clone() }
 
 fn last(s: str, b: u8) -> Option<u64> {
     let at: Option<u64> = .None

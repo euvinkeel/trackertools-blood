@@ -6,7 +6,10 @@ namespace app
 pub enum Msg {
     /// The start screen, or back from it; and going on with one of what is on it.
     Home, GoOn { i: u64 }
-    Open, Size { to: core.Size }, Pace { to: core.Pace }, Slices
+    Open
+    /// Saves the project's file, or asks for a new one.
+    Keep, KeepAs
+    Size { to: core.Size }, Pace { to: core.Pace }, Slices
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     // The mouse on the picture and on the timeline, in points from that area's corner.
     Press { x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods }, Move { x: f64, y: f64, mods: ui.Mods }, Let, Look { x: f64, y: f64, by: f64, mods: ui.Mods }
@@ -21,6 +24,8 @@ pub enum Msg {
     /// Takes the paint off this frame.
     Rub
     Install, Retry
+    /// Tracks the selected paint back, on from it, or both; and stops all tracking.
+    Along { back: bool, on: bool }, Halt
     /// Shows or hides the sidebars. Drags the edge of one of the window's parts to `to`, in points from the window's corner.
     Tree, Panel, Part { edge: Edge, to: f64 }
     /// The mouse on an edge that can be dragged, or off it again; and a double click on one.
@@ -47,7 +52,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Home, Go, Media, Reopen, Settings, Install, Retry, Copy, Save }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Install, Retry, Copy, Save }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -95,6 +100,10 @@ pub struct App {
     pub left: core.View = core.View {}
     pub gone: f64 = 1.0
     pub eye: (f64, f64) = SPAN
+    /// How the picture's place was laid out when it was last looked at.
+    laid: Laid = Laid {}
+    /// The last click placed something, so a second one right after it doesn't go inside that.
+    placed: bool = false
     /// The size of the picture on screen, or 0 before there is one, and the video's own.
     pub w: u64 = 0
     pub h: u64 = 0
@@ -112,6 +121,7 @@ pub struct App {
     told: Option<str> = .None
     /// Why the project isn't saved. Shown before anything else.
     pub unsaved: Option<str> = .None
+    pub doc: Doc = Doc {}
     /// Takes that aren't in their files yet.
     pub owed: Vec<u64> = []
     pub tried: u64 = 0
@@ -177,7 +187,10 @@ pub const SPAN: (f64, f64) = (90.0, 90.0)
 pub const TOP: f64 = 44.0
 pub const PLAY: f64 = 38.0
 /// The width of the names in front of the tracks.
-pub const NAMES: f64 = 190.0
+pub const NAMES: f64 = 200.0
+/// Left free before the names and after the tracks, and under the last track.
+pub const SIDE: f64 = 14.0
+pub const FOOT: f64 = 16.0
 pub const CACHE: f64 = 4.0
 pub const RULER: f64 = 26.0
 /// The video's own track, and the sound's.
@@ -245,12 +258,13 @@ pub fn App.rows(a: App) -> core.Rows {
 pub fn App.rows_tall(a: App) -> f64 {
     if a.settings.low > 0.0 { return a.rows_most() }
     let n = a.h_.now.objects.len()
-    std.num.clamp((n - std.num.min(a.tracks.shut, n)).to_f64() * ROW, ROW, a.rows_most())
+    // Room for a few from the start, so the first ones don't make the picture smaller.
+    std.num.clamp((n - std.num.min(a.tracks.shut, n)).to_f64() * ROW, std.num.min(3.0 * ROW, a.rows_most()), a.rows_most())
 }
-priv fn App.rows_most(a: App) -> f64 { if a.settings.low > 0.0 { std.num.clamp(a.settings.low, ROW, std.num.max(a.vh - TOP - PLAY - HEAD - 80.0, ROW)) } else { std.num.max(std.f64.round(a.vh * 0.32), ROW) } }
+priv fn App.rows_most(a: App) -> f64 { if a.settings.low > 0.0 { std.num.clamp(a.settings.low, ROW, std.num.max(a.vh - TOP - PLAY - HEAD - FOOT - 80.0, ROW)) } else { std.num.max(std.f64.round(a.vh * 0.32), ROW) } }
 
 /// The timeline's height, and what is left for the picture.
-pub fn App.time_tall(a: App) -> f64 { HEAD + a.rows_tall() }
+pub fn App.time_tall(a: App) -> f64 { HEAD + a.rows_tall() + FOOT }
 pub fn App.room(a: App) -> f64 { std.num.max(a.vh - TOP - PLAY - a.time_tall(), 10.0) }
 
 /// The sidebars' widths. In a small window the picture comes first, then the settings.
@@ -261,7 +275,7 @@ priv const LEFT_OVER: f64 = 360.0
 priv fn fits(on: bool, want: f64, least: f64, most: f64) -> f64 { if on && most >= least { std.num.min(want, most) } else { 0.0 } }
 /// The picture's width, and the timeline's after the names.
 pub fn App.wide_at(a: App) -> f64 { std.num.max(a.vw - a.left_() - a.right(), 10.0) }
-pub fn App.lanes(a: App) -> f64 { std.num.max(a.vw - NAMES, 10.0) }
+pub fn App.lanes(a: App) -> f64 { std.num.max(a.vw - NAMES - SIDE, 10.0) }
 
 /// The place the picture fits in: left, top, width, height.
 pub fn App.place(a: App) -> (f64, f64, f64, f64) {
@@ -361,6 +375,8 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Home => if a.home { if !a.name.is_empty() { a.home = false } } else { a.player.rest(); a.asks.push(.Home) }
         .GoOn { i } => a.go_on(i)
         .Open => a.asks.push(.Open)
+        .Keep => if !a.name.is_empty() { a.asks.push(.Keep) }
+        .KeepAs => if !a.name.is_empty() { a.asks.push(.KeepAs) }
         .Media => if ready { a.asks.push(.Media) }
         .Size { to } => if to != a.settings.size { a.settings.size = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }
         .Pace { to } => { a.settings.pace = to; a.player.pace = to; a.asks.push(.Settings) }
@@ -417,6 +433,8 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Named => {}
         .Unpin => if a.on is .Some(id) { let _ = a.do(.DropPin { id, frame: a.seen() }) }
         .Rub => a.rub()
+        .Along { back, on } => a.track_it(back, on)
+        .Halt => a.halt()
         .Install => a.asks.push(.Install)
         .Retry => a.asks.push(.Retry)
         .Copy => if ready && a.on is .Some(_) { a.asks.push(.Copy) }
@@ -436,6 +454,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     }
     // What was just folded, or taken away from there, has no row from now on.
     if !a.folded.is_empty() || a.tracks.shut > 0 { a.fit() }
+    a.hold_view()
 }
 
 priv fn App.check_on(mut a: App) {
@@ -481,6 +500,9 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
     let (px, py) = a.inside(x, y)
     if button is .Middle { let l = if a.within is .Some(_) { a.lean } else { a.look }; a.grab = .Pan { x: x - l.x, y: y - l.y }; return }
     if !(button is .Left) { return }
+    let again = a.placed && clicks == 2
+    a.placed = false
+    if again { return }
     // A double click goes into what is there. With a tool that draws, only into what the first click selected.
     if clicks == 2 && (a.tool is .Select || a.tool is .Sketch) && a.under(px, py) is .Some(id) && a.within != .Some(id) { a.enter(.Some(id)); return }
     match a.tool {
@@ -488,6 +510,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
             let f = a.seen()
             let _ = a.add(core.Object { id: 0, name: a.named("Point"), first: 0, last: a.frames.len() - 1, pins: [core.Pin { frame: f, at: core.Pose { x: px, y: py } }], kind: .Point })
             a.tool = .Select
+            a.placed = true
         }
         .Sketch => a.follow_start(x, y, mods)
         .Paint => a.brush_start(px, py, mods)
@@ -639,7 +662,7 @@ priv fn App.part(mut a: App, edge: Edge, to: f64) {
     match edge {
         .Tree => { a.settings.left = std.num.clamp(to + EDGE, 140.0, std.num.clamp(a.vw - a.right() - LEFT_OVER, 140.0, 480.0)) }
         .Panel => { a.settings.right = std.num.clamp(a.vw - to, 200.0, std.num.clamp(a.vw - a.left_() - LEFT_OVER, 200.0, 480.0)) }
-        .Timeline => { a.settings.low = std.num.clamp(a.vh - to - EDGE - HEAD, ROW, std.num.max(a.vh - TOP - PLAY - HEAD - 80.0, ROW)) }
+        .Timeline => { a.settings.low = std.num.clamp(a.vh - to - EDGE - HEAD - FOOT, ROW, std.num.max(a.vh - TOP - PLAY - HEAD - FOOT - 80.0, ROW)) }
     }
 }
 

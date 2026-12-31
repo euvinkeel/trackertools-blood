@@ -8,6 +8,8 @@ priv const AHEAD: u64 = 48
 pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let failed: u64 = 0
     let cleaned = false
+    // Whether it has to be set up is said before it is needed.
+    if h.brain() is .None { let size = h.download(); board.with { mut b => b.state = .Missing { size } } }
     while !(board.with { mut b => b.stop }) {
         if (board.with { mut b => std.mem.replace(mut b.install, false) }) {
             match install(board, h) {
@@ -38,11 +40,13 @@ pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools
 priv fn elsewhere(board: std.sync.Mutex<Board>) needs { std.tasks.Tasks } { board.with { mut b => b.state = .Elsewhere; b.missed = [] }; video.nap(250) }
 
 /// Reads the traces kept from an earlier visit, or made by another program.
-priv fn load(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>) needs { std.sys.Fs } {
+priv fn load(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>) needs { std.sys.Fs, std.sys.Clock } {
     let far = slack(reel.with { mut r => r.info.width })
     forget(board)
     let (dir, left) = board.with { mut b =>
         b.far = far
+        let now = std.sys.Clock.now()
+        if now - b.looked > 2_000_000_000 { b.looked = now; b.missed = [] }
         let v: Vec<core.Stretch> = []
         for s in b.want { if b.find(s.key) is .None && !b.missed.contains(s.key) { v.push(s.clone()) } }
         (b.dir.clone(), move v)
@@ -95,11 +99,12 @@ priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, to
             match take(mut inbox) { .Some(.Ready { slow }) => { ready = true; board.with { mut b => b.slow = slow } }, .Some(.Wrong { why }) => return .Some(why), _ => {} }
         }
     }
+    let idle = std.sys.Clock.now()
     while !(board.with { mut b => b.stop || b.install }) {
         // The search has found that the video can't be read.
         if (board.with { mut b => b.state is .Broken { .. } }) { video.nap(30); continue }
         load(board, reel)
-        if (board.with { mut b => b.next().is_empty() }) { board.with { mut b => b.state = .Resting }; video.nap(10); continue }
+        if (board.with { mut b => b.next().is_empty() }) { board.with { mut b => b.state = .Resting }; if std.sys.Clock.now() - idle > PATIENCE { return .None }; video.nap(10); continue }
         let .Some(mine) = turn(h.dir) else { elsewhere(board); continue }
         defer std.sys.Fs.Lock.release(move mine)
         // Another program may have finished some of it a moment ago.
@@ -109,9 +114,13 @@ priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, to
         if work.is_empty() { continue }
         number += 1u32
         if follow(board, reel, tools, mut child, mut inbox, number, work) is .Some(why) { return .Some(why) }
+        idle = std.sys.Clock.now()
     }
     .None
 }
+
+/// It holds a gigabyte of the graphics card, so it is let go after two minutes without work.
+priv const PATIENCE: u64 = 120_000_000_000
 
 priv enum Word { Ready { slow: bool }, Window { run: u32, first: u64, frames: u64, dots: u64, from: u64 }, Done { run: u32 }, Wrong { why: str } }
 
@@ -212,7 +221,7 @@ priv fn follow(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, t
         let told = false
         while !over {
             // Dropped as soon as something in it isn't wanted any more.
-            if (board.with { mut b => let keep = !b.stop; for p in parts { if !b.wants(p.key) { keep = false } }; !keep }) { break }
+            if (board.with { mut b => let keep = !b.stop; for p in parts { if !b.may(p.key) { keep = false } }; !keep }) { break }
             let idle = true
             if out < total && out < got + AHEAD {
                 match line.try_recv() {

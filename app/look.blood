@@ -30,7 +30,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             whole = play(a, mut v)
             v.row("tracks", ui.Box { w: .Fill, h: .Fixed { pt: a.time_tall().to_f32() } }) { mut v =>
                 names(a, mut v)
-                v.stack("lanes", ui.Box { w: .Fixed { pt: a.lanes().to_f32() }, h: .Fill }) { mut v => timeline(a, mut v) }
+                v.stack("lanes", ui.Box { style: v.style(ui.Style { bg: .Some(grey(14u8)) }), w: .Fixed { pt: (a.lanes() + SIDE).to_f32() }, h: .Fill }) { mut v => ground(a, mut v, a.lanes() + SIDE, 22u8); timeline(a, mut v) }
             }
         }
         if whole is .Some(text) { all_of(a, mut v, text) }
@@ -68,6 +68,8 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(.Tab, none, .Into)
     v.key(.Tab, shift, .Up)
     v.key(.Char { ch: 111 }, ctrl, .Open)
+    v.key(.Char { ch: 115 }, ctrl, .Keep)
+    v.key(.Char { ch: 115 }, ui.Mods { cmd: true, shift: true }, .KeepAs)
     v.key(.Char { ch: 122 }, ctrl, .Undo)
     v.key(.Char { ch: 99 }, ctrl, .Copy)
     v.key(.Char { ch: 121 }, ctrl, .Redo)

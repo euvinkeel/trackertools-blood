@@ -30,7 +30,7 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
 /// What the tool in hand will make. False if it has no settings.
 priv fn in_hand(a: App, mut v: ui.View<Msg>, long: f64) -> bool {
     if a.tool is .Sketch { group(mut v, "new", "New sketch"); feel(a, mut v, long); rule(mut v, "r5", long); drive_settings(a, mut v, long); return true }
-    if a.tool is .Paint { group(mut v, "new", "New paint"); brush_size(a, mut v, long); dot_count(a, mut v, long); return true }
+    if a.tool is .Paint { group(mut v, "new", "New paint"); brush_size(a, mut v, long); dot_count(a, mut v, long); if a.painted() is .None { rule(mut v, "r6", long); engine(a, mut v, long) }; return true }
     false
 }
 
@@ -63,7 +63,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     if a.within != .Some(id) { action(mut v, "into", "Go inside", "Tab", long, .Into) } else { action(mut v, "leave", "Go out", "Shift+Tab", long, .Up) }
     rule(mut v, "r1", long)
 
-    group(mut v, "is", match kind { .Point => "Point", .Media { .. } => "Media", .Sketch { .. } => "Sketch", .Paint { .. } => "Paint", .Pattern { .. } => "Pattern" })
+    group(mut v, "is", match kind { .Point => "Point", .Media { .. } => "Media", .Sketch { .. } => "Sketch", .Paint { .. } => "Paint", .Pattern { .. } => "Pattern", .Jev { .. } => "Jev" })
     // These stay in place on every frame, so nothing jumps while scrubbing. Only the button's light changes.
     let f = a.seen()
     if kind is .Sketch { .. } { feel(a, mut v, long) }
@@ -72,6 +72,9 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
         dot_count(a, mut v, long)
         let n = core.paints(p.strokes).len()
         counted(mut v, "paints", "Painted on", if n == 1 { "1 frame" } else { "$n frames" }, grey(BRIGHT), "Remove", n > 1 && core.on_frame(p.strokes, f).len() > 0, long, .Rub)
+        rule(mut v, "r6", long)
+        engine(a, mut v, long)
+        rule(mut v, "r7", long)
     }
     if a.pattern() is .Some(p) {
         let on = false

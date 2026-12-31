@@ -14,6 +14,10 @@ pub shareable extern service Sys {
     fn get(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memcpy"
     fn get_f32(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
     fn get_f16(@ptr mut to: [f16], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn ticks(mut now: u64) -> i32 = "QueryPerformanceCounter"
+    fn ticks_a_second(mut n: u64) -> i32 = "QueryPerformanceFrequency"
+    fn sleep(ms: u32) = "Sleep"
+    fn priority(process: u64, class: u32) -> i32 = "SetPriorityClass"
 }
 
 /// Calls through an address. In Windows' x64 convention every argument here takes one 8-byte place, numbers and addresses alike.
@@ -58,8 +62,8 @@ priv const APPEND_DML: u64 = 5
 /// The numbers are ONNX's.
 @derive(Copy) enum Kind { F32, F16, Bool }
 
-/// ONNX Runtime, loaded. `room` is memory that stays where it is, for names and lists handed over. `weights` is the folder with Meta's file.
-struct Ort { api: u64, env: u64, memory: u64, room: u64, used: u64 = 0, weights: str }
+/// ONNX Runtime, loaded. `room` is memory that stays where it is, for names and lists handed over. `weights` is the folder with Meta's file. `pace`: the rests between the goes on the graphics card.
+struct Ort { api: u64, env: u64, memory: u64, room: u64, used: u64 = 0, weights: str, pace: Pause = Pause {} }
 struct Graph { at: u64, ins: Vec<str>, outs: Vec<str> }
 /// Numbers for a graph, in memory of our own.
 @derive(Copy) struct Tensor { value: u64, at: u64, bytes: u64 }
@@ -202,6 +206,42 @@ fn Ort.tensor(mut o: Ort, kind: Kind, shape: [u64]) -> Tensor needs { Sys, Call 
     Tensor { value: read(out), at, bytes }
 }
 
+/// The most of the graphics card this program takes, in percent. The rest is for the desktop and for the other programs.
+priv const SHARE: u64 = 60
+/// The rest still owed to the graphics card, and when its last go ended. In ticks, `second` of them in one second. 0: no rests.
+struct Pause { second: u64 = 0, owed: u64 = 0, ended: u64 = 0 }
+
+/// How many milliseconds to wait at `now`. The time spent on other things since the last go counts as rest.
+fn Pause.wait(p: Pause, now: u64) -> u32 { if p.second == 0 { return 0u32 }; let rested = now - p.ended; if p.owed > rested { ((p.owed - rested) * 1000 / p.second).to_u32() } else { 0u32 } }
+
+/// A go from `start` to `end`.
+fn Pause.went(mut p: Pause, start: u64, end: u64) {
+    let rested = start - p.ended
+    p.owed = (if p.owed > rested { p.owed - rested } else { 0 }) + (end - start) * (100 - SHARE) / SHARE
+    p.ended = end
+}
+
+priv fn ticks() -> u64 needs { Sys } { let now: u64 = 0; let _ = Sys.ticks(mut now); now }
+
+/// Lets everything else on this computer go first, and starts resting between goes. What Windows won't do is left. To be called once DirectX is loaded: before that, Windows knows no graphics priority for this program.
+fn Ort.calm(mut o: Ort) needs { Sys, Call } fails { Wrong } {
+    o.used = 0
+    // This program. BELOW_NORMAL_PRIORITY_CLASS
+    let me = std.u64.MAX
+    let _ = Sys.priority(me, 0x4000)
+    // D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL
+    let gdi = Sys.load(o.keep(wide("gdi32.dll").view_of())?, 0, 0x800)
+    let set = if gdi == 0 { 0 } else { Sys.find(gdi, o.name("D3DKMTSetProcessSchedulingPriorityClass")?) }
+    if set != 0 { let _ = Call.c2(set, me, 1) }
+    // Sleep is only this exact if asked for.
+    let mm = Sys.load(o.keep(wide("winmm.dll").view_of())?, 0, 0x800)
+    let fine = if mm == 0 { 0 } else { Sys.find(mm, o.name("timeBeginPeriod")?) }
+    if fine != 0 { let _ = Call.c1(fine, 1) }
+    let second: u64 = 0
+    let _ = Sys.ticks_a_second(mut second)
+    o.pace = Pause { second, ended: ticks() }
+}
+
 /// The answers are ONNX Runtime's memory until `drop`ped.
 fn Ort.run(mut o: Ort, g: Graph, ins: [Tensor]) -> Vec<Tensor> needs { Sys, Call } fails { Wrong } {
     o.used = 0
@@ -213,7 +253,13 @@ fn Ort.run(mut o: Ort, g: Graph, ins: [Tensor]) -> Vec<Tensor> needs { Sys, Call
     for t in ins { v.push(t.value) }
     let none: Vec<u64> = Vec.filled(g.outs.len(), 0)
     let out = o.list(none)?
-    o.ok(Call.c8(o.f(RUN), g.at, 0, o.list(a)?, o.list(v)?, v.len(), o.list(b)?, b.len(), out))?
+    let (names, values, wanted) = (o.list(a)?, o.list(v)?, o.list(b)?)
+    let ms = o.pace.wait(ticks())
+    if ms > 0u32 { Sys.sleep(ms) }
+    let start = ticks()
+    let status = Call.c8(o.f(RUN), g.at, 0, names, values, v.len(), wanted, b.len(), out)
+    o.pace.went(start, ticks())
+    o.ok(status)?
     let made: Vec<Tensor> = []
     for i in 0..g.outs.len() {
         let value = read(out + i * 8)

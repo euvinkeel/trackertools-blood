@@ -24,6 +24,9 @@ pub struct Painting {
     number: u64 = 0
     given: Vec<(u64, core.Kind)> = []
     pub plans: Vec<track.Plan> = []
+    /// Which paints are to be tracked, and which way. How much of the selected one is.
+    pub ways: Vec<Way> = []
+    pub got: Got = Got {}
     /// The project has changed, and `track.plot` doesn't know yet.
     pub news: bool = true
     /// What the tracker last said.
@@ -71,7 +74,7 @@ pub fn App.brush_on(mut a: App, x: f64, y: f64) {
     a.paint.stroke = .Some(move c)
 }
 
-/// The brush is lifted: what was painted is followed from now on.
+/// The brush is lifted. A paint that is being tracked takes what is new in it along.
 pub fn App.brush_end(mut a: App) {
     let .Some(b) = std.mem.replace(mut a.paint.stroke, .None) else { return }
     if a.paint.onto is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].kind is .Paint { strokes, dots } {
@@ -139,7 +142,7 @@ pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, sheet: std.sync
     if a.paint.news {
         a.paint.news = false
         a.paint.number += 1
-        let ask = track.Asked { number: a.paint.number, project: a.paint.of.clone(), sketches: a.guides(), wide: a.wide }
+        let ask = track.Asked { number: a.paint.number, project: a.paint.of.clone(), sketches: a.guides(), wide: a.wide, only: .Some(a.sides()) }
         sheet.with { mut s =>
             // One not read yet had sketches too.
             if move (std.mem.replace(mut s.ask, .None)) is .Some(q) { for p in ask.sketches { q.sketches.push(p.clone()) }; ask.sketches = move q.sketches }
@@ -165,6 +168,7 @@ pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, sheet: std.sync
         a.paint.to_seek = b.to_seek
         a.paint.seek_rate = b.seek_rate
         a.paint.spots = a.spotted(b.traces)
+        a.paint.got = a.measure(b)
     }
 }
 

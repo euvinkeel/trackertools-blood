@@ -137,7 +137,7 @@ Five parts, always in the same places:
 - **Playing** under the picture.
 - **Tracks**: one for the video, the sound and every object, with its name in front. A soft hill in a tracked bar shows how fast the thing moves. Under it, light is found and dark is lost. Folding in the list folds here too.
 
-The edges between the parts can be dragged, and both sidebars can be hidden. In a small window they give way to the picture.
+The edges between the parts can be dragged, and both sidebars can be hidden. In a small window they give way to the picture. When the picture gets more or less room, because a track is added or a sidebar opens, what you see stays exactly where it is. Only a picture that is shown whole is fitted again.
 
 The thin bright line at the top of the timeline is the cache: grey is not ready, blue is ready, white is in memory.
 
@@ -158,6 +158,7 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | I / O | In and out points |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C | Copy the selected object's motion for Blender |
+| Ctrl+S / Ctrl+Shift+S | Save the project file / save as another one |
 | Delete | Delete the selected object |
 
 ---
@@ -192,6 +193,8 @@ Kind    = Sketch { strokes } | Paint { strokes } | Pattern { looks } | Point | M
 One function answers "where is this object on this frame?" The viewport, timeline and export all use it.
 
 **Undo** keeps the earlier project values. **Saving** writes the project as one readable JSON file, automatically, in `%LOCALAPPDATA%\trackertools-blood\projects`, in a folder for each video. Opening the same video brings the work back, also after it was moved. The start screen (without a video, or with the Open button) shows the last 12, with a picture. Tracking results are large, so they live in separate files that can be recomputed.
+
+**A project file.** Save as puts everything in one file, `Name.trackertools`: the project, its takes and its tracks, but not the video or added images. From then on the app works on that file and keeps it up to date by itself. The video's own automatic project stays as it was. The file has a folder of its own in `projects`, where work is saved at once; the file follows a few seconds later, on Ctrl+S and on closing. If the file was changed elsewhere, the file wins and the work here is kept beside it. A file that was changed or removed while open is only written again after Ctrl+S. If the video isn't at its old place, it is looked for beside the file, then asked for once. A file from a newer version is refused and left alone.
 
 ---
 
@@ -239,7 +242,7 @@ The plain template tracker, including the cursor tracker, as one tool in pure Bl
 ## 8. Paint tracking
 
 1. Press P and brush over the thing. The brush lays down dots.
-2. Tracking starts from there in both directions. The bar fills in as results arrive.
+2. Choose which way to track it: Back, Both or Forward, in the paint's settings, as in Resolve. The bar fills in as results arrive. Stop keeps what there is, and asking again goes on from there. While a paint is asked to be tracked, paint added to it is tracked too. Nothing is tracked by itself, and never just because a video was opened. CoTracker's setup, its state and its errors are in the same place.
 3. If it drifts, go to that frame and paint again. Only the affected stretch is redone.
 
 **Many dots, one motion.** Hundreds of dots vote on how the object moved, turned and scaled. Dots that disagree with the rest are ignored. Between two paints, only dots that travel from the first to the second count. This logic works well in the Rust app and is worth carrying over.
@@ -248,7 +251,9 @@ The plain template tracker, including the cursor tracker, as one tool in pure Bl
 
 **Without Python.** `track/brain` is the same worker in Blood. Its graphs (`track/brain/*.onnx`, made by `make.py` from `track/model.py`) hold no weights: they say where each lies in Meta's own file, which is downloaded and left as it is. A graph is Meta's network in another form, so it carries CoTracker's licence, CC BY-NC 4.0: not for commercial use. Many dots are solved in groups, as big as the free memory of the card allows.
 
-**[measured]** On clips with known motion, 4K at 23.976 and 1080p at 30 and 60 frames a second, painted in the middle and tracked both ways: half of the frames within 0.12 pixels (counted at 1080p), the worst 0.31. After being hidden completely, it is found again within 2 to 5 frames. About 70 to 110 frames a second with 87 dots. **2,000 dots run at 39 frames a second, which misses the target of 60.**
+**[measured]** On clips with known motion, 4K at 23.976 and 1080p at 30 and 60 frames a second, painted in the middle and tracked both ways: half of the frames within 0.12 pixels (counted at 1080p), the worst 0.31. After being hidden completely, it is found again within 2 to 5 frames. About 73 frames a second with 200 dots and 17 with 1,000, because it holds back on purpose.
+
+**It leaves the graphics card to you.** It rests after every step, so it takes about 60% of the card, and everything else goes first. Before, searching for a lost thing could hold the card for 187 ms at a time, and the whole computer stuttered. Now nothing else waits longer than about 2 ms. After two minutes without work it closes and frees the card's memory.
 
 What follows is the research from before that decision.
 
@@ -264,7 +269,7 @@ What follows is the research from before that decision.
 
 **The risk** is small things, because the model shrinks the whole frame to 512 × 384. If that isn't accurate enough, a second pass follows the first result with a close-up crop. Decide by measuring on your own clips.
 
-**Target:** 2,000 dots across all objects, at 60 frames a second or better **[estimate, to be measured first]**.
+**Not reached:** 2,000 dots at 60 frames a second. A calm computer matters more.
 
 ---
 
@@ -311,7 +316,7 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 | `video` | Proxy, FFmpeg, decoding | Yes |
 | `win` | Calls Windows: sound, file picker, free disk space. Decides nothing | Yes |
 | `track` | Talks to the CoTracker program, searches for patterns, works out paths | Yes |
-| `store` | The project's file, shared by the window and AI agents | Yes |
+| `store` | The project's folder and the project file, shared by the window and AI agents | Yes |
 | `app` | The window and the timeline. Also runs without a window | Yes |
 | `agent` | The MCP server | Yes |
 | `bench` | Measures the workers on a real clip | Yes |

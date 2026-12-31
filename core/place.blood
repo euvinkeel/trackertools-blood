@@ -67,15 +67,15 @@ priv fn find(p: Project, paths: Paths, i: u64, f: u64, deep: u64) -> Option<Seen
     let at = match p.objects[i].follows {
         .None => own
         .Some(up) => {
-            let .Some(j) = p.index(up) else { return .Some(boxed(own, w, h)) }
+            let .Some(j) = p.index(up) else { return .Some(round_it(own, w, h)) }
             let .Some(on) = find(p, paths, j, f, deep + 1) else { return .None }
             on.at.carry(own)
         }
     }
-    .Some(boxed(at, w, h))
+    .Some(round_it(at, w, h))
 }
 
-priv fn boxed(at: Pose, w: f64, h: f64) -> Seen {
+priv fn round_it(at: Pose, w: f64, h: f64) -> Seen {
     let x = w / 2.0 * at.scale
     let y = h / 2.0 * at.scale
     Seen { at, l: x, t: y, r: x, b: y }

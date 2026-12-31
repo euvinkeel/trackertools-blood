@@ -33,6 +33,8 @@ namespace core
     Paint { strokes: Vec<Brush>, dots: u64 }
     /// Found by its looks.
     Pattern { looks: Vec<Example> }
+    /// Found by Jev, from up to five looks. Its `guide`, a sketch, says roughly where.
+    Jev { looks: Vec<Example>, ask: Asking }
 }
 
 @derive(Eq, Show, std.Json) pub struct Object {
@@ -98,7 +100,7 @@ pub fn Project.hint(p: Project, o: Object) -> Option<u64> {
     for _ in 0..32u64 {
         let .Some(g) = at else { return o.guide }
         let .Some(i) = p.index(g) else { return .None }
-        match p.objects[i].kind { .Paint { .. } => return .None, .Pattern { .. } => return .None, _ => {} }
+        match p.objects[i].kind { .Paint { .. } => return .None, .Pattern { .. } => return .None, .Jev { .. } => return .None, _ => {} }
         at = p.objects[i].follows
     }
     .None

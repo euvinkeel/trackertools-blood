@@ -161,5 +161,53 @@ test "the first answer has the dots where they were put" {
 test "what the graphics driver says is understood" {
     assert gone("DmlCommandRecorder.cpp(371) 887A0005 The GPU device instance has been suspended.") && !gone("8007000E Not enough memory")
     assert full("8007000E Not enough memory resources are available to complete this operation.") && !full("887A0005")
-    assert most_for(24_000_000_000) == 528 && most_for(3_500_000_000) == 360 && most_for(1_000_000_000) == 112
+    assert most_for(24_000_000_000) == 228 && most_for(2_200_000_000) == 160 && most_for(1_000_000_000) == 112
+}
+
+test "dots added one by one are the same as stamps laid over the wall" {
+    let t = square(0)
+    let looks: Vec<f16> = []
+    for i in 0..t.all.len() * 6272 { looks.push(((i * 7919 % 101).to_f32() / 50.0f32 - 1.0f32).to_f16()) }
+    t.looks = [Look { zoom: t.wide, n: t.all.len(), at: [looks] }]
+    t.make_stamps()
+    let (n, r, dots) = (9 * t.all.len(), t.r.to_i64(), t.all.len())
+    assert t.marks.len() == n && t.prints.len() == dots * 128
+    // Two maps side by side, and one below the first. The fourth isn't there.
+    let maps: Vec<f32> = []
+    for i in 0..3 * PLACES * 128 { maps.push((i * 31 % 97).to_f32() / 97.0f32 - 0.5f32) }
+    let wide: u64 = 256
+    for k in [0u64, 5, 8] {
+        let marks = t.marks[k * dots..(k + 1) * dots]
+        let sum: Vec<f32> = Vec.filled(192 * wide, 0.0f32)
+        for (i, x0, y0) in [(0u64, 0u64, 0u64), (1, 128, 0), (2, 0, 96)] {
+            let like: Vec<f32> = Vec.with_capacity<f32>(dots * PLACES)
+            for d in 0..dots { for p in 0..PLACES { let v = 0.0f32; for q in 0..128u64 { v += maps[(i * PLACES + p) * 128 + q] * t.prints[d * 128 + q] }; like.push(v) } }
+            lay(like, marks, x0, y0, wide, mut sum)
+        }
+        for (x, y) in [(0i64, 0i64), (3, 1), (127, 95), (128, 96), (130, 40), (255, 0), (20, 191), (255, 191), (77, 100)] {
+            let v = 0.0
+            for d in 0..dots {
+                let (u, w) = (x + marks[d].x, y + marks[d].y)
+                assert std.num.max(std.num.max(marks[d].x, 0 - marks[d].x), std.num.max(marks[d].y, 0 - marks[d].y)) <= r
+                if u < 0 || w < 0 || u > 255 || w > 191 || (u > 127 && w > 95) { continue }
+                let i: u64 = if w > 95 { 2 } else if u > 127 { 1 } else { 0 }
+                let p = (w % 96 * 128 + u % 128).to_u64()
+                for q in 0..128u64 { v += (maps[(i * PLACES + p) * 128 + q] * t.prints[d * 128 + q] * marks[d].part).to_f64() }
+            }
+            assert near(sum[y.to_u64() * wide + x.to_u64()].to_f64(), v, 0.0001)
+        }
+    }
+}
+
+test "the graphics card rests four ticks for every six it works, and other work counts as rest" {
+    let p = Pause { second: 1000, ended: 100 }
+    assert p.wait(100) == 0u32
+    p.went(100, 160)
+    assert p.owed == 40 && p.wait(160) == 40u32 && p.wait(190) == 10u32 && p.wait(300) == 0u32
+    // Half rested: what is left is owed on top.
+    p.went(180, 240)
+    assert p.owed == 60 && p.wait(240) == 60u32
+    p.went(900, 960)
+    assert p.owed == 40
+    assert (Pause {}).wait(5) == 0u32
 }

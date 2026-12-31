@@ -35,6 +35,7 @@ priv fn Desk.listed(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
             .Sketch { .. } => "sketch, followed by the owner's hand"
             .Paint { strokes, .. } => "paint, painted on ${frames_of(core.paints(strokes))}"
             .Pattern { looks } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "pattern, shown on ${frames_of(f)}" }
+            .Jev { looks, .. } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "followed by Jev, shown on ${frames_of(f)}" }
         }
         s.push("\n${"  ".repeat(d.now.above(o.id).len())}${called(o)}: $what; there on frames ${o.first} to ${o.last}")
         if o.pins.len() > 0 { let f: Vec<u64> = []; for p in o.pins { f.push(p.frame) }; s.push("; pinned on ${frames_of(f)}") }

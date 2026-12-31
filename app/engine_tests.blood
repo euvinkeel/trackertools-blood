@@ -1,0 +1,84 @@
+namespace app
+
+/// Where the video's corner is in the window, and how large a pixel is.
+priv fn view_of(a: App) -> [f64; 3] { let (x, y) = a.outside(0.0, 0.0); [x + a.left_(), y, a.zoom()] }
+priv fn close(a: [f64; 3], b: [f64; 3]) -> bool { std.f64.abs(a[0] - b[0]) + std.f64.abs(a[1] - b[1]) < 0.01 && std.f64.abs(a[2] - b[2]) < 0.0001 }
+
+test "what is on screen stays where it is when objects are added or a sidebar opens" {
+    let s = drawn()
+    let a = s.a
+    a.settings.tree = false
+    a.settings.panel = false
+    a.look_along(1.0)
+    for _ in 0..12u64 { a.on(.Look { x: 700.0, y: 200.0, by: 1.25, mods: ui.Mods {} }) }
+    let was = view_of(a)
+    let room = a.room()
+    for i in 0..5u64 {
+        a.on(.Use { tool: .Point })
+        a.on(.Press { x: 500.0 + 9.0 * i.to_f64(), y: 200.0, button: .Left, clicks: 1, mods: ui.Mods {} })
+        a.on(.Let)
+        assert close(view_of(a), was)
+    }
+    assert a.room() < room - 60.0
+    a.vw = 1500.0
+    a.look_along(0.01)
+    was = view_of(a)
+    a.on(.Tree)
+    a.on(.Panel)
+    assert a.left_() > 0.0 && a.right() > 0.0 && close(view_of(a), was)
+    // All of the picture is fitted again.
+    a.look = core.Look {}
+    a.on(.Tree)
+    assert std.f64.abs(a.zoom() - a.fitted()) < 0.0001
+}
+
+test "a double click that places a point doesn't go inside it" {
+    let a = painted_once()
+    a.on(.Use { tool: .Point })
+    for clicks in [1u32, 2u32] { a.on(.Press { x: 700.0, y: 300.0, button: .Left, clicks, mods: ui.Mods {} }); a.on(.Let) }
+    assert a.within is .None && a.h_.now.objects.len() == 2
+    a.on(.Press { x: 700.0, y: 300.0, button: .Left, clicks: 2, mods: ui.Mods {} })
+    assert a.within == .Some(2)
+}
+
+test "inside a sketch the view stays too" {
+    let s = drawn()
+    let a = s.a
+    a.enter(.Some(1))
+    a.look_along(1.0)
+    assert a.within == .Some(1)
+    a.lean_in(300.0, 200.0, 1.7)
+    a.look_along(1.0)
+    let was = view_of(a)
+    for _ in 0..5u64 {
+        a.on(.Use { tool: .Point })
+        a.on(.Press { x: 500.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods {} })
+        a.on(.Let)
+        a.look_along(0.01)
+        assert close(view_of(a), was)
+    }
+}
+
+test "paint is tracked only when asked, the way that was asked, until it is stopped" {
+    let a = painted_once()
+    assert a.sides().is_empty() && !a.under_way(1) && a.tracked_words() == "Not tracked yet"
+    let board = track.Board {}
+    for s in a.paint.plans[0].all { board.want.push(s.clone()) }
+    a.paint.got = a.measure(board)
+    assert a.paint.got == Got { back: 0, of_back: 41, on: 0, of_on: 60 }
+    a.paint.news = false
+    a.on(.Along { back: false, on: true })
+    assert a.under_way(1) && a.paint.news && a.sides().len() == 1 && !a.sides()[0].back
+    a.on(.Along { back: true, on: true })
+    assert a.sides().len() == 2
+    // Forward is done, back isn't.
+    let t = core.Trace.new(a.paint.plans[0].all[1])
+    t.done = true
+    t.to = 99
+    for _ in 0..60 * t.dots.len() / 2 * 3 { t.at.push(1.0) }
+    board.traces.push(move t)
+    a.paint.got = a.measure(board)
+    assert a.paint.got.on == 60 && a.paint.got.back == 0 && a.under_way(1)
+    a.on(.Halt)
+    assert !a.under_way(1) && a.sides().is_empty() && a.tracked_words() == "Tracked forward"
+}

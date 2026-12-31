@@ -1,0 +1,91 @@
+/// One file that holds a whole project, to keep, copy or give away: `Name.trackertools`.
+///
+///     trackertools project 1
+///     {"video":"C:/clips/a.mp4","size":123,"parts":[{"name":"project.json","size":812,"sum":"…"},…]}
+///     the project, then every take it uses, then its traces, each as in the project's folder and with a new line after it
+///
+/// All but the traces is text. The second line tells everything in the file apart by its sum, so two files with the same one hold the same.
+namespace store
+
+pub const ENDING: str = ".trackertools"
+priv const FIRST: str = "trackertools project "
+/// Grows when older versions can't read the file any more. Parts with other names may come at any time: older versions leave them out.
+priv const FORM: u64 = 1
+
+/// `size`: the video's own, in bytes.
+@derive(Eq, Show, std.Json) pub struct Head { pub video: str = "", pub size: u64 = 0, pub parts: Vec<Part> = [] }
+@derive(Eq, Show, std.Json) pub struct Part { pub name: str, pub size: u64, pub sum: str }
+
+pub enum Packed {
+    /// Not one of ours, or damaged where it matters.
+    Damaged
+    /// From a newer version of the app.
+    Newer
+    /// `line`: the head as it is in the file. `at`: where every sound part lies. A trace that isn't sound is left out: it can be made again.
+    Whole { line: str, head: Head, at: Vec<Place> }
+}
+@derive(Eq, Show) pub struct Place { pub name: str, pub from: u64, pub to: u64 }
+
+/// The file's bytes, and its head line. The project comes first.
+pub fn pack(video: str, size: u64, parts: [(str, Vec<u8>)]) -> (std.bytes.Bytes, str) {
+    let head = Head { video: video.clone(), size }
+    let long: u64 = 0
+    for p in parts { head.parts.push(Part { name: p.0.clone(), size: p.1.len(), sum: sum(p.1) }); long += p.1.len() + 1 }
+    let line = std.json.encode(head)
+    let out = std.bytes.Bytes.with_capacity(long + line.len() + 40)
+    out.push_str("$FIRST$FORM\n$line\n")
+    for p in parts { out.push_bytes(p.1); out.push_byte(10u8) }
+    (move out, move line)
+}
+
+pub fn unpack(b: [u8]) -> Packed {
+    let line = match top(b) { .Damaged => return .Damaged, .Newer => return .Newer, .Line { text } => text }
+    let head: Head = std.json.decode<Head>(line) catch { std.json.Bad { .. } => return .Damaged }
+    let from = "$FIRST$FORM\n".len() + line.len() + 1
+    let at: Vec<Place> = []
+    let whole = false
+    for p in head.parts {
+        let sound = p.size <= b.len() && from + p.size <= b.len() && sum(b[from..from + p.size]) == p.sum
+        if p.name == PROJECT { whole = sound }
+        if sound && known(p.name) { at.push(Place { name: p.name.clone(), from, to: from + p.size }) }
+        else if !p.name.starts_with(TRACES) && known(p.name) { return .Damaged }
+        // Past the end nothing is sound any more.
+        from = std.num.min(from, b.len()) + std.num.min(p.size, b.len()) + 1
+    }
+    if whole { .Whole { line, head: move head, at: move at } } else { .Damaged }
+}
+
+/// The start of a file, up to its second line.
+pub enum Top { Damaged, Newer, Line { text: str } }
+pub fn top(b: [u8]) -> Top {
+    let n = FIRST.len()
+    if b.len() < n || std.bytes.of_str(FIRST).view_of() != b[0..n] { return .Damaged }
+    let a = std.bytes.find_byte(b, n, b.len(), 10u8)
+    let form = (try { std.bytes.to_str(b[n..a])?.trim().parse_u64()? } catch { _ => 0 })
+    if form > FORM { return .Newer }
+    if form == 0 || a >= b.len() { return .Damaged }
+    let z = std.bytes.find_byte(b, a + 1, b.len(), 10u8)
+    if z == b.len() { return .Damaged }
+    try { .Line { text: std.bytes.to_str(b[a + 1..z])? } } catch { std.Malformed { .. } => .Damaged }
+}
+
+pub const PROJECT: str = "project.json"
+pub const TRACES: str = "traces/"
+
+/// Only these are ever written into a folder, so no file can put anything anywhere else.
+fn known(name: str) -> bool {
+    if name == PROJECT { return true }
+    if name.starts_with("take-") && name.ends_with(".json") { return name.len() > 10 && only(name[5..name.len() - 5].clone(), false) }
+    if !name.starts_with(TRACES) { return false }
+    trace_key(name[TRACES.len()..name.len()].clone()) is .Some(_)
+}
+
+/// The key of the trace, or of the places a look was found, that a file in `traces` holds.
+fn trace_key(name: str) -> Option<str> {
+    let end: u64 = if name.ends_with(".bin") { 4 } else if name.ends_with(".hits") { 5 } else { return .None }
+    if name.len() != 16 + end || !only(name[0..16].clone(), true) { return .None }
+    .Some(name[0..16].clone())
+}
+priv fn only(s: str, hex: bool) -> bool { for c in std.bytes.of_str(s) { if !(c >= 48 && c <= 57 || hex && c >= 97 && c <= 102) { return false } }; true }
+
+fn sum(b: [u8]) -> str { let out = std.bytes.Bytes.new(); out.push_hex(std.hash.xxh64(b, 0), 16, .Lower); out.into_str_lossy() }

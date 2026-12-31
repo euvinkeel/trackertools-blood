@@ -123,7 +123,7 @@ priv fn Net.guess(mut n: Net, mut t: Thing, zoom: f64, at0: u64) needs { Sys, Ca
 
 /// Finds the thing anywhere in the picture by its look: where it is on every frame of the window, or None.
 priv fn Net.search(mut n: Net, mut film: Film, t: Thing, there: [core.Shift], real: [u64], at0: u64, have: u64) -> Option<Vec<core.Shift>> needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
-    if t.stamps.is_empty() || have == 0 { return .None }
+    if t.marks.is_empty() || have == 0 { return .None }
     let begin = if t.first > at0 { t.first - at0 } else { 0 }
     // As big and as turned as it was last, as it was at the start, and between.
     let last = there[have - 1]
@@ -206,7 +206,7 @@ priv fn Net.hunt(mut n: Net, mut film: Film, t: Thing, jobs: [(core.Shift, u64)]
         n.look(mut film, frames, views, sizes, [tiles], 0)?
         let first: u64 = 0
         for w in walls {
-            let like = n.compare(tiles, first, w.places, w.rows, w.cols, t.stamps, 2 * t.r + 1)?
+            let like = n.compare(tiles, first, w, t)?
             first += w.places.len()
             let row = w.cols * 128
             let (at, top, next) = best_two(like, row, t.r + 2)

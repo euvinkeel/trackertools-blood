@@ -1,0 +1,138 @@
+namespace app
+
+/// One turn after another, as the window's loop does it, for `ms` of its time, until the file's thread has nothing to do.
+priv fn turns(mut a: App, mut s: store.Store, post: std.sync.Mutex<Post>, board: std.sync.Mutex<track.Board>, mut now: u64, ms: u64) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let end = now + ms * 1_000_000
+    while now < end || (post.with { mut m => m.busy || m.answer is .Some(_) }) {
+        // The project's own half second is by the real clock, so that isn't waited for.
+        let free = a.idle()
+        a.save(mut s, free)
+        a.send(mut s, post, board, now)
+        if (post.with { mut m => m.busy }) { video.nap(5) }
+        now += 100_000_000
+    }
+    a.save(mut s, false)
+}
+
+priv fn text_in(f: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(std.sys.Fs.read(f) catch { std.sys.IoError { .. } => Vec.new<u8>() }) }
+
+test "Save as moves the work to a file, which is kept up to date by itself, and never while something is held" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = temp.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        std.sys.Fs.write_atomic(clip, "a video")?
+        let (s, p, _) = store.Store.open(root, clip, 1, "")
+        let a = opened()
+        a.name = "clip.mp4"
+        a.h_.now = p
+        let first = s.dir.clone()
+        a.takes = [(7, core.Take { hand: [0.0, 1.0, 1.0] })]
+        let post = std.sync.Mutex.new(Post {})
+        let board = std.sync.Mutex.new(track.Board { told: true })
+        let now: u64 = 1_000_000_000
+        let file = "$root/Cut.trackertools"
+        let heads: Vec<bool> = []
+        assert a.new_file() == "$root/clip.trackertools"
+        scope {
+            let t = fork { write_files(post, root) }
+            a.doc.to = file.clone()
+            turns(mut a, mut s, post, board, mut now, 500)
+            heads.push(a.doc.file == file && s.dir != first && a.called() == "Cut.trackertools" && a.note == "Saved Cut.trackertools" && (board.with { mut b => b.dir == "${s.dir}/traces" }))
+            // The take only undo knows is there too.
+            heads.push(std.sys.Fs.exists("${s.dir}/take-7.json") ?? false)
+            let was = store.look_at("$root/other", file)
+            heads.push(was is .Go { .. })
+            let _ = a.do(.Add { object: core.Object { id: 0, name: "new", last: 9, pins: [core.Pin { frame: 0, at: core.Pose {} }], kind: .Point } })
+            turns(mut a, mut s, post, board, mut now, 2000)
+            heads.push(!text_in(file).contains("\"new\""))
+            a.grab = .Scrub
+            turns(mut a, mut s, post, board, mut now, 60_000)
+            heads.push(!text_in(file).contains("\"new\""))
+            a.grab = .Nothing
+            turns(mut a, mut s, post, board, mut now, 6000)
+            heads.push(text_in(file).contains("\"new\""))
+            // Somebody else's file isn't written over unasked.
+            let _ = std.sys.Fs.write_atomic(file, "theirs") ?? ()
+            let _ = a.do(.Rename { id: 1, name: "newer" })
+            turns(mut a, mut s, post, board, mut now, 6000)
+            heads.push(text_in(file) == "theirs" && s.held && a.trouble is .Some(_))
+            a.doc.asked = true
+            turns(mut a, mut s, post, board, mut now, 200)
+            heads.push(text_in(file).contains("\"newer\"") && !s.held && a.doc.failed is .None)
+            post.with { mut m => m.stop = true }
+            t.join_ok()
+        }
+        let _ = std.sync.Mutex.into_inner(move post)
+        let _ = std.sync.Mutex.into_inner(move board)
+        for i in 0..heads.len() { let ok = heads[i]; assert dbg((i, ok)).1 }
+        assert heads.len() == 8
+    }
+}
+
+test "a file that can't be written is said, tried again, and the work is safe" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = temp.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        std.sys.Fs.write_atomic(clip, "a video")?
+        let (s, p, _) = store.Store.open(root, clip, 1, "")
+        let a = opened()
+        a.name = "clip.mp4"
+        a.h_.now = p
+        let first = s.dir.clone()
+        let post = std.sync.Mutex.new(Post {})
+        let board = std.sync.Mutex.new(track.Board { told: true })
+        let now: u64 = 1_000_000_000
+        let ok: Vec<bool> = []
+        scope {
+            let t = fork { write_files(post, root) }
+            a.doc.to = "$root/no/such/Cut.trackertools"
+            turns(mut a, mut s, post, board, mut now, 300)
+            ok.push(a.doc.file.is_empty() && s.dir == first && a.trouble is .Some(_))
+            let _ = std.sys.Fs.make_dir_all("$root/usb") ?? ()
+            a.doc.to = "$root/usb/Cut.trackertools"
+            turns(mut a, mut s, post, board, mut now, 300)
+            // As when the drive is pulled out, and Ctrl+S pressed.
+            let _ = std.sys.Fs.remove_tree("$root/usb") ?? ()
+            a.doc.asked = true
+            turns(mut a, mut s, post, board, mut now, 300)
+            ok.push(a.unsaved is .Some(_) && a.h_.now == s.was)
+            let _ = std.sys.Fs.make_dir_all("$root/usb") ?? ()
+            a.doc.asked = true
+            turns(mut a, mut s, post, board, mut now, 300)
+            ok.push(a.unsaved is .None && (std.sys.Fs.exists("$root/usb/Cut.trackertools") ?? false))
+            post.with { mut m => m.stop = true }
+            t.join_ok()
+        }
+        let _ = std.sync.Mutex.into_inner(move post)
+        let _ = std.sync.Mutex.into_inner(move board)
+        assert ok == [true, true, true]
+    }
+}
+
+test "Ctrl+S saves and Ctrl+Shift+S saves as, once something is open" {
+    let s = Bare { a: App { settings: Settings.parse("") } }
+    press(mut s, .Char { ch: 115 }, ui.Mods { cmd: true })
+    assert s.a.asks.is_empty()
+    s.a.name = "clip.mp4"
+    press(mut s, .Char { ch: 115 }, ui.Mods { cmd: true })
+    press(mut s, .Char { ch: 115 }, ui.Mods { cmd: true, shift: true })
+    assert s.a.asks == [Ask.Keep, Ask.KeepAs] && s.a.tool is .Select
+}
+
+test "a card of a project file opens the file, also when it is gone" {
+    let a = opened()
+    a.name = "clip.mp4"
+    a.h_.now.video = "C:/clip.mp4"
+    let of = store.Recent { dir: "", video: "C:/clip.mp4", things: 1, at: 0, there: true }
+    a.lately = [Lately { what: of.clone() }, Lately { what: store.Recent { file: "C:/Cut.trackertools", gone: true, ..of } }]
+    a.home = true
+    a.on(.GoOn { i: 1 })
+    assert a.to == .Some("C:/Cut.trackertools") && a.asks.contains(Ask.Go)
+    a.to = .None
+    a.on(.GoOn { i: 0 })
+    assert a.to is .None && !a.home
+}

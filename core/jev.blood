@@ -1,0 +1,84 @@
+/// What Jev, a model that answers questions about pictures, was asked and said about where something is.
+namespace core
+
+/// How a Jev tracker asks. Nothing here asks by itself: that costs money.
+@derive(Copy, Eq, Show, std.Json) pub struct Asking {
+    /// The frames to ask about: from `from` up to and including `to`, and only every so many of them.
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub every: u64 = 5
+    /// A box Jev is less sure of than this, from 0 to 1, doesn't count.
+    pub sure: f64 = 0.3
+    /// How much bigger than the sketch's box the picture is that Jev gets.
+    pub room: f64 = 1.5
+}
+
+@derive(Copy, Eq, Show, std.Json) pub enum InView { Whole, Partly, Hidden }
+
+/// What Jev said about one frame: a box in pixels of the video, how sure it is of it, and how much of the thing is to be seen. `guess`: asked where it must be, though it can't be seen.
+@derive(Copy, Eq, Show, std.Json) pub struct Said { pub frame: u64, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub sure: f64, pub view: InView, pub guess: bool = false }
+
+/// Does this box count?
+pub fn Said.counts(s: Said, least: f64) -> bool { s.guess || !(s.view is .Hidden) && s.sure >= least }
+
+/// The frames an asking is about. Those shown by hand are left out.
+pub fn Asking.frames(a: Asking, looks: [Example]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let f = a.from
+    while f <= a.to {
+        let shown = false
+        for e in looks { if e.frame == f { shown = true } }
+        if !shown { out.push(f) }
+        f += std.num.max(a.every, 1)
+    }
+    out
+}
+
+/// A place on one frame that the path goes through. `sure`: seen there, not guessed. `clear`: nothing on the way from the one before says it couldn't be seen.
+@derive(Copy) priv struct Known { frame: u64, x: f64, y: f64, w: f64, h: f64, sure: bool, clear: bool }
+
+/// Frames between two places that are always near enough to trust the way between them. If Jev was asked about fewer frames, twice their distance is.
+priv const NEAR: u64 = 30
+
+/// The path through the boxes shown by hand and the answers that count, evenly from one to the next, from frame `first` to `last`. It isn't sure where Jev didn't see the thing, or was never asked; there it goes through the guesses. Before the first place and after the last it stays put.
+pub fn boxed(id: u64, looks: [Example], said: [Said], sure: f64, first: u64, last: u64) -> Path {
+    if last < first { return Path { id } }
+    // What is known of each frame. The last answer about a frame wins, and what was shown by hand beats it.
+    let says: std.Map<u64, Said> = std.Map.new<u64, Said>()
+    for s in said { let _ = says.insert(s.frame, s) }
+    for e in looks { let _ = says.insert(e.frame, Said { frame: e.frame, x: e.x, y: e.y, w: e.w, h: e.h, sure: 1.0, view: .Whole }) }
+    let frames = says.keys()
+    frames.sort_u64()
+    let step = std.u64.MAX
+    for i in 1..std.num.max(frames.len(), 1) { step = std.num.min(step, frames[i] - frames[i - 1]) }
+    let near = if step > NEAR / 2 && step < std.u64.MAX { step * 2 } else { NEAR }
+    let all: Vec<Known> = []
+    let clear = true
+    for f in frames {
+        let .Some(s) = says.get_view(f) else { continue }
+        let hand = false
+        for e in looks { if e.frame == f { hand = true } }
+        if !hand && !s.counts(sure) { clear = false; continue }
+        all.push(Known { frame: f, x: s.x + s.w / 2.0, y: s.y + s.h / 2.0, w: s.w, h: s.h, sure: hand || !s.guess, clear })
+        clear = true
+    }
+    let seen: Vec<Option<Seen>> = Vec.filled<Option<Seen>>(last - first + 1, .None)
+    if all.is_empty() { return Path.of(id, first, move seen) }
+    let i: u64 = 0
+    for f in first..last + 1 {
+        while i + 1 < all.len() && all[i + 1].frame <= f { i += 1 }
+        let a = all[i]
+        seen[f - first] = .Some(if a.frame == f || f < a.frame || i + 1 == all.len() { a.seen(a, 0.0, a.frame == f && a.sure) } else {
+            let b = all[i + 1]
+            a.seen(b, (f - a.frame).to_f64() / (b.frame - a.frame).to_f64(), a.sure && b.sure && b.clear && b.frame - a.frame <= near)
+        })
+    }
+    Path.of(id, first, move seen)
+}
+
+/// `u` of the way from `a` to `b`.
+priv fn Known.seen(a: Known, b: Known, u: f64, sure: bool) -> Seen {
+    let w = (a.w + (b.w - a.w) * u) / 2.0
+    let h = (a.h + (b.h - a.h) * u) / 2.0
+    Seen { at: Pose { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }, l: w, t: h, r: w, b: h, sure }
+}

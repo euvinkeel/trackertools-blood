@@ -34,6 +34,17 @@ test "only what is new is followed when a bar gets longer, or a long run was dro
     assert b.next()[0].from == 10 + ENOUGH - 1
 }
 
+test "only what may be followed is, and the rest is still wanted" {
+    let all = core.stretches([stroke(20, 100.0)], 30, 0, 50)
+    let b = Board { want: all.clone(), far: 2.0, only: .Some([]) }
+    assert b.next().is_empty() && b.wants(all[0].key) && !b.may(all[0].key)
+    b.only = .Some([all[0].key.clone()])
+    assert b.next().len() == 1 && b.next()[0].to == 0
+    assert keys_of([Plan { id: 3, all: all.clone() }], [Side { id: 3, back: false }]) == [all[1].key.clone()]
+    b.traces = [followed(all[0], 21)]
+    assert b.whole(all[0]) == 21 && b.whole(all[1]) == 0
+}
+
 test "a guide goes along from the frame a trace goes on from" {
     let s = core.stretches([stroke(0, 100.0)], 30, 0, 50)[0]
     for f in 0..51u64 { s.near.push(f.to_f64()); s.near.push(7.0) }

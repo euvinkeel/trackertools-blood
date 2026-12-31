@@ -18,15 +18,18 @@ namespace track
 pub struct Board {
     /// Where this video's traces are kept.
     pub dir: str = ""
-    /// Everything that should be followed, for as long as it is on this list.
+    /// Everything that is shown or followed, for as long as it is on this list.
     pub want: Vec<core.Stretch> = []
+    /// The keys of those that may be followed now, if not all. The others are only read from the disk.
+    pub only: Option<Vec<str>> = .None
     /// The list has been filled in. Before that, nothing may be taken for unused.
     pub told: bool = false
     pub traces: Vec<core.Trace> = []
     /// See `slack`.
     pub far: f64 = 1.0
-    /// What isn't on the disk either, so it isn't looked for again and again.
+    /// What isn't on the disk either, so it is looked for again only every two seconds: another program may have made it. When that was last.
     missed: Vec<str> = []
+    looked: u64 = 0
     /// Grows whenever `traces` changes.
     pub version: u64 = 0
     pub state: State = .Resting
@@ -56,13 +59,23 @@ pub fn Board.find(b: Board, key: str) -> Option<u64> { for i in 0..b.traces.len(
 
 pub fn Board.wants(b: Board, key: str) -> bool { for s in b.want { if s.key == key { return true } } ; false }
 
+/// May this be followed now?
+pub fn Board.may(b: Board, key: str) -> bool { if b.only is .Some(all) { b.wants(key) && all.contains(key) } else { b.wants(key) } }
+
+/// How many frames there are of `s`. All of them only if it has got where it was going.
+pub fn Board.whole(b: Board, s: core.Stretch) -> u64 {
+    let .Some(k) = b.find(s.key) else { return 0 }
+    let all = core.gap(s.from, s.to) + 1
+    if b.traces[k].done && b.traces[k].reaches(s) { all } else if s.onto.is_empty() { std.num.min(b.traces[k].have(), all) } else { std.num.min(b.traces[k].have(), all - 1) }
+}
+
 /// A run that was dropped goes on where it stopped once it has this many frames. A shorter one is soon done again, and better in one piece.
 pub const ENOUGH: u64 = 600
 
 /// What is left to follow of `want[i]`, without its `near`: all of it, or what a trace that ends too soon lacks.
 priv fn Board.left(b: Board, i: u64) -> Option<core.Stretch> {
     let s = b.want[i]
-    if s.dots.is_empty() { return .None }
+    if s.dots.is_empty() || !b.may(s.key) { return .None }
     if b.find(s.key) is .Some(k) {
         if b.traces[k].done && b.traces[k].reaches(s) { return .None }
         // It had got far enough before the bar was made shorter.

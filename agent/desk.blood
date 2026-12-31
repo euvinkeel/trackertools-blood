@@ -70,6 +70,15 @@ fn Desk.undo(mut d: Desk) -> str fails { No } {
     if gone.is_empty() { "Undone. ${d.steps.len()} more of your changes can be undone." } else { "Undone: ${joined(gone, ", ")} is gone. ${d.steps.len()} more of your changes can be undone." }
 }
 
+/// Writes the project file, if that is what is open, when the agent is done with it. The window does it too while it is open.
+pub fn Desk.send(d: Desk) needs { std.sys.Fs, std.sys.Clock } {
+    if d.shop.file.is_empty() || d.shop.held || d.shop.broken { return }
+    let keys: Vec<str> = []
+    for p in d.plans { for s in p.all { keys.push(s.key.clone()) } }
+    for h in d.hunts { keys.push(h.key.clone()) }
+    let _ = store.send(d.shop.dir, "", d.shop.file, d.path, .Some(move keys), false)
+}
+
 /// Tells the trackers what to follow, now that the project has changed.
 pub fn Desk.hand(mut d: Desk, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>) needs { std.sys.Fs } {
     let known = d.shop.mark

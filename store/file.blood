@@ -1,0 +1,173 @@
+/// A project file and the folder it is worked on in. All work goes to the folder at once, as for any video, so a slow disk never holds anything up and a crash loses nothing; the file is written from the folder. The folder is named after the file's path, so it never mixes with the video's own project.
+namespace store
+
+/// What the folder remembers: which file it belongs to, and the head of what it last read or wrote there.
+@derive(std.Json) priv struct Link { file: str = "", head: str = "" }
+priv fn link_of(dir: str) -> Link needs { std.sys.Fs } { try { std.json.decode<Link>(std.sys.Fs.read_text("$dir/file.json")?)? } catch { _ => Link {} } }
+priv fn tie(dir: str, file: str, head: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.write_durable("$dir/file.json", std.json.encode(Link { file: file.clone(), head: head.clone() }), .Ordered)?; true } catch { std.sys.IoError { .. } => false } }
+/// The project file a folder belongs to, or "".
+pub fn file_of(dir: str) -> str needs { std.sys.Fs } { link_of(dir).file }
+
+pub fn is_file(path: str) -> bool { path.len() > ENDING.len() && std.text.ends_with(std.text.ascii_lower_str(path), ENDING) }
+/// Windows doesn't tell big and small letters apart.
+pub fn same_file(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+priv fn folder_of(root: str, file: str) -> str { "$root/projects/${core.fingerprint("file|${std.text.ascii_lower_str(file)}")}" }
+priv fn there(path: str) -> bool needs { std.sys.Fs } { !path.is_empty() && (std.sys.Fs.exists(path) ?? false) }
+priv fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None } }
+priv fn long(path: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 } }
+priv fn project_in(dir: str) -> Option<core.Project> needs { std.sys.Fs } { core.Project.read(std.sys.Fs.read_text("$dir/$PROJECT") catch { _ => "" }) }
+
+/// A video where the project says it is, or else beside the project file.
+fn find_video(file: str, video: str) -> Option<str> needs { std.sys.Fs } {
+    if there(video) { return .Some(video.clone()) }
+    let near = "${file[0..last(file, 47u8) ?? 0]}${name_of(video)}"
+    if !video.is_empty() && there(near) { .Some(near) } else { .None }
+}
+
+/// What has to be known before a project file is opened. `Ask`: only its video is missing.
+@derive(Eq, Show) pub enum Look { No { why: str }, Ask { video: str }, Go { video: str } }
+pub fn look_at(root: str, file: str) -> Look needs { std.sys.Fs } {
+    let dir = folder_of(root, file)
+    let name = name_of(file)
+    let video = ""
+    let mine = project_in(dir)
+    let (b, gone) = (std.sys.Fs.read(file) catch { std.sys.IoError { .. } => [] }, !there(file))
+    match unpack(b) {
+        .Newer => return .No { why: "$name is from a newer trackertools. This one can't open it." }
+        .Whole { line, head, .. } => { video = if mine is .Some(p) && line == link_of(dir).head { p.video } else { head.video } }
+        .Damaged => {
+            let .Some(p) = mine else { return .No { why: if gone { "$name isn't there any more." } else { "$name is damaged, or isn't a trackertools project." } } }
+            video = p.video
+        }
+    }
+    if find_video(file, video) is .Some(v) { .Go { video: v } } else { .Ask { video } }
+}
+
+/// Opens a project file, on `video`: where `look_at` found it, or the owner did. If the file holds something else than this folder last wrote, the file wins, and what was here is kept beside it.
+pub fn Store.open_file(root: str, file: str, video: str, now: u64, who: str) -> (Store, core.Project, Option<str>) needs { std.sys.Fs, std.sys.Clock } {
+    let dir = folder_of(root, file)
+    let name = name_of(file)
+    let why: Option<str> = .None
+    let (held, new, broken) = (false, false, false)
+    let b = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => [] }
+    match unpack(b) {
+        .Whole { line, head, at } => {
+            if line != link_of(dir).head || stamp(dir) == (Mark {}) {
+                match put_in(dir, file, b, line, head, at, now, who) {
+                    .Some(lost) => { new = true; if lost { why = .Some("$name was changed somewhere else, so that is what you see. Your own last changes here are kept in $dir as project.unsent-$now.json.") } }
+                    .None => { broken = true; why = .Some("Can't write to $dir, so nothing will be saved.") }
+                }
+            }
+            // Said once: the file is written again with the new size.
+            if why is .None && head.size > 0 && long(video) != head.size { why = .Some("${name_of(video)} isn't the same size as before. If it is another video, the tracks won't fit.") }
+        }
+        _ => { held = true; why = .Some("$name ${if there(file) { "can't be read" } else { "isn't there any more" }}. This is your work as it was kept on this computer. Ctrl+S writes the file again.") }
+    }
+    let stored = if project_in(dir) is .Some(p) { p.video } else { "" }
+    let (s, p, trouble) = go_on(dir, video, now, who, !new)
+    s.file = file.clone()
+    s.held = held
+    s.broken = s.broken || broken
+    // Found beside the file it is found there again. The owner's answer is worth keeping.
+    if find_video(file, stored) != .Some(video.clone()) { s.was.video = stored }
+    (move s, move p, if trouble is .Some(_) { trouble } else { why })
+}
+
+/// Fills a folder from a project file. True if there was work in it that no file has: it is kept. None if it can't be written.
+priv fn put_in(dir: str, file: str, b: [u8], line: str, head: Head, at: [Place], now: u64, who: str) -> Option<bool> needs { std.sys.Fs, std.sys.Clock } {
+    let s = Store { dir: dir.clone() }
+    try { std.sys.Fs.make_dir_all("$dir/traces")? } catch { std.sys.IoError { .. } => return .None }
+    let lock = s.lock(2000)
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    if lock is .None { return .None }
+    let lost = false
+    try {
+        let old = std.sys.Fs.read("$dir/$PROJECT") catch { std.sys.IoError { .. } => [] }
+        if !old.is_empty() {
+            std.sys.Fs.write_atomic("$dir/project.before$who.json", old)?
+            let last: Head = std.json.decode<Head>(link_of(dir).head) catch { std.json.Bad { .. } => Head {} }
+            if sum(old) != sum_in(head) && sum(old) != sum_in(last) { lost = true; std.sys.Fs.write_atomic("$dir/project.unsent-$now.json", old)? }
+        }
+        for p in at {
+            if p.name == PROJECT { continue }
+            let to = "$dir/${p.name}"
+            // The longer of two traces with the same key goes further. Takes never change.
+            if long(to) < p.to - p.from || !p.name.starts_with(TRACES) { std.sys.Fs.write_durable(to, b[p.from..p.to], .Ordered)? }
+        }
+        for p in at { if p.name == PROJECT { std.sys.Fs.write_durable("$dir/$PROJECT", b[p.from..p.to], .Ordered)? } }
+    } catch { std.sys.IoError { .. } => return .None }
+    if tie(dir, file, line) { .Some(lost) } else { .None }
+}
+priv fn sum_in(h: Head) -> str { for p in h.parts { if p.name == PROJECT { return p.sum.clone() } }; "" }
+
+/// Everything in the folder that belongs in the file. `keys`: the traces the project uses, or all if None. Those that aren't here yet are fetched from the folder `from`.
+priv fn gather(dir: str, from: str, video: str, keys: Option<Vec<str>>) -> Option<(std.bytes.Bytes, str)> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read("$dir/$PROJECT") catch { std.sys.IoError { .. } => return .None }
+    let .Some(p) = core.Project.read(std.bytes.to_str(text) catch { std.Malformed { .. } => "" }) else { return .None }
+    let parts: Vec<(str, Vec<u8>)> = [(PROJECT.clone(), move text)]
+    let takes: Vec<u64> = []
+    for o in p.objects { if o.kind is .Sketch { strokes, .. } { for n in strokes { if !takes.contains(n) { takes.push(n) } } } }
+    takes.sort()
+    for n in takes { let name = "take-$n.json"; if bytes_of("$dir/$name") is .Some(t) { parts.push((name, t)) } }
+    if !from.is_empty() && from != dir && keys is .Some(all) {
+        for k in all { for end in [".bin", ".hits"] {
+            let name = "traces/$k$end"
+            if !there("$from/$name") || there("$dir/$name") { continue }
+            try { std.sys.Fs.make_dir_all("$dir/traces")?; let _ = std.sys.Fs.copy_file("$from/$name", "$dir/$name")? } catch { std.sys.IoError { .. } => {} }
+        } }
+    }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list("$dir/traces") catch { std.sys.IoError { .. } => [] } {
+        if trace_key(e.name) is .Some(k) && (if keys is .Some(all) { all.contains(k) } else { true }) { names.push(e.name.clone()) }
+    }
+    names.sort()
+    // One that is just being replaced may be missed. It comes with the next time.
+    for n in names { if bytes_of("$dir/traces/$n") is .Some(t) { parts.push(("$TRACES$n", t)) } }
+    // The path as the project has it, so opening a file elsewhere doesn't change it.
+    .Some(pack(p.video, long(video), parts))
+}
+
+/// The head of the file as it is now.
+priv enum Now { Gone, Closed, Other, Head { line: str } }
+priv fn now_in(file: str) -> Now needs { std.sys.Fs } {
+    if !there(file) { return .Gone }
+    let b = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(file, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        // Nobody has takes for more than this.
+        let _ = std.sys.Fs.read_at(fd, 0, 4_000_000, mut b)?
+    } catch { std.sys.IoError { .. } => return .Closed }
+    if top(b.view_of()) is .Line { text } { .Head { line: text } } else { .Other }
+}
+
+/// What came of writing the file. `Changed`: something else is in it than this folder wrote. That, and one that is gone, is left as it is, unless the owner asked.
+@derive(Eq, Show) pub enum Sent { Written, Same, Changed, Gone, Failed }
+/// Writes the project file from its folder, unless it holds all of that already.
+pub fn send(dir: str, from: str, file: str, video: str, keys: Option<Vec<str>>, must: bool) -> Sent needs { std.sys.Fs, std.sys.Clock } {
+    // The window and an agent could both be at it.
+    let lock: Option<std.sys.Fs.Lock> = try { .Some(std.sys.Fs.lock_path_within("$dir/file.json", std.time.Duration { ns: 5_000_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    if lock is .None { return .Failed }
+    let was = link_of(dir).head
+    let at = now_in(file)
+    if !must { match at { .Gone => return .Gone, .Closed => return .Failed, .Other => return .Changed, .Head { line } => if line != was { return .Changed } } }
+    let .Some(q) = gather(dir, from, video, keys) else { return .Failed }
+    let (b, line) = q
+    if at is .Head { line: l } && l == line && was == line { return .Same }
+    try { std.sys.Fs.write_durable(file, b.view_of(), .Ordered)? } catch { std.sys.IoError { .. } => return .Failed }
+    if tie(dir, file, line) { .Written } else { .Failed }
+}
+
+/// Saves the project in folder `dir` as another file, and opens that. The first folder stays as it is. None: it can't be written.
+pub fn Store.save_as(root: str, dir: str, file: str, video: str, keys: Option<Vec<str>>, now: u64) -> Option<(Store, core.Project)> needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(q) = gather(dir, "", video, keys) else { return .None }
+    let (b, line) = q
+    let to = folder_of(root, file)
+    let .Whole { head, at, .. } = unpack(b.view_of()) else { return .None }
+    try { std.sys.Fs.write_durable(file, b.view_of(), .Ordered)? } catch { std.sys.IoError { .. } => return .None }
+    if put_in(to, file, b.view_of(), line, head, at, now, "") is .None { return .None }
+    let (s, p, _) = go_on(to, video, now, "", false)
+    s.file = file.clone()
+    .Some((move s, move p))
+}

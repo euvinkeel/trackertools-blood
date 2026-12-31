@@ -6,7 +6,7 @@ look.onnx and solve.onnx are the network of ../model.py written down for ONNX Ru
 (github.com/facebookresearch/co-tracker, commit 82e02e8), under CC BY-NC 4.0: ../LICENSE-cotracker.md. So the graphs are
 too: they may be passed on with this note, and not be used commercially. What was changed: see ../model.py, and below.
 They hold none of Meta's weights, only the place of each in Meta's own file, scaled_online.pth, which is read from there and
-halved when a graph opens. seek.onnx has nothing of Meta's.
+halved when a graph opens. match.onnx has nothing of Meta's.
 """
 
 import mmap
@@ -186,16 +186,16 @@ def bare(m, kept, raw):
     return m
 
 
-def seek():
-    """How much every place of a wall of maps looks like a thing, whose looks come in as `stamps`."""
+def match():
+    """How much every place of a map looks like each of some dots. The program adds these up to what a whole thing looks like, much faster than one convolution with a stamp that is nearly empty."""
     nodes = [
-        h.make_node("Transpose", ["wall"], ["turned"], perm=[0, 3, 1, 2]),
-        h.make_node("Cast", ["turned"], ["full"], to=P.FLOAT),
-        h.make_node("Conv", ["full", "stamps"], ["each"], auto_pad="SAME_UPPER"),
-        h.make_node("ReduceMax", ["each"], ["like"], axes=[1], keepdims=0),
+        h.make_node("Cast", ["map"], ["full"], to=P.FLOAT),
+        h.make_node("Transpose", ["full"], ["turned"], perm=[1, 0]),
+        h.make_node("MatMul", ["looks", "turned"], ["like"]),
     ]
-    ins = [h.make_tensor_value_info("wall", P.FLOAT16, [1, "high", "wide", 128]), h.make_tensor_value_info("stamps", P.FLOAT, [9, 128, "size", "size"])]
-    return h.make_model(h.make_graph(nodes, "seek", ins, [h.make_tensor_value_info("like", P.FLOAT, [1, "high", "wide"])]), opset_imports=[h.make_opsetid("", 17)], ir_version=8)
+    places = HIGH // STRIDE * (WIDE // STRIDE)
+    ins = [h.make_tensor_value_info("map", P.FLOAT16, [places, 128]), h.make_tensor_value_info("looks", P.FLOAT, ["prints", 128])]
+    return h.make_model(h.make_graph(nodes, "match", ins, [h.make_tensor_value_info("like", P.FLOAT, ["prints", places])]), opset_imports=[h.make_opsetid("", 17)], ir_version=8)
 
 
 def main(weights, out):
@@ -217,7 +217,7 @@ def main(weights, out):
             d = i.type.tensor_type.shape.dim[0]
             d.Clear()
             d.dim_param = "frames" if i.name[0] == "l" else "dots"
-    for name, g in (("look", bare(look, kept, raw)), ("solve", bare(solve, kept, raw)), ("seek", seek())):
+    for name, g in (("look", bare(look, kept, raw)), ("solve", bare(solve, kept, raw)), ("match", match())):
         onnx.save(g, os.path.join(out, name + ".onnx"))
         print(name, os.path.getsize(os.path.join(out, name + ".onnx")), "bytes")
 

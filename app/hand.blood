@@ -154,7 +154,7 @@ pub fn App.turn_knob(mut a: App, what: Knob, up: bool) {
         // Steadier is a lower number underneath.
         .Steady => { f.steady = std.num.clamp(f.steady * (if up { 0.8 } else { 1.25 }), 0.1, 10.0) }
         .Jiggle => { f.gain = std.f64.round(std.num.clamp(f.gain + by * 0.1, 0.0, 5.0) * 10.0) / 10.0 }
-        .Pad => { f.pad = std.num.clamp(f.pad + by * 2.0, 0.0, 400.0) }
+        .Pad => { f.pad = std.num.clamp(f.pad + by * 2.0, 0.0, PADDING) }
         _ => {}
     }
     a.settings.feel = f

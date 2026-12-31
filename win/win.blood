@@ -12,6 +12,7 @@ pub shareable extern service Os {
     fn timer_fine(ms: u32) -> u32 = "timeBeginPeriod"
     fn timer_normal(ms: u32) -> u32 = "timeEndPeriod"
     fn open_file(mut o: OpenFile) -> i32 = "GetOpenFileNameW"
+    fn save_file(mut o: OpenFile) -> i32 = "GetSaveFileNameW"
     fn dialog_error() -> u32 = "CommDlgExtendedError"
     fn active_window() -> u64 = "GetActiveWindow"
     fn message(owner: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
@@ -58,7 +59,13 @@ pub const VIDEOS: str = "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mxf;*.ts"
 pub const IMAGES: str = "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif"
 
 /// Asks for a file with the Windows file picker, in front of the window in use. `what` names the kind, `ends` lists its endings.
-pub fn pick(what: str, ends: str) -> Pick needs { Os } {
+pub fn pick(what: str, ends: str, title: str = "") -> Pick needs { Os } { ask_file(what, ends, title, "", false) }
+
+/// Asks where to save, starting at the path `name`. Windows asks before one that is there already is taken.
+pub fn pick_new(what: str, ends: str, name: str) -> Pick needs { Os } { ask_file(what, ends, "", name.replace("/", "\\"), true) }
+
+/// The dialog of both. The path has room for 16,000 letters, the kinds and the title for 8,000 each.
+priv fn ask_file(what: str, ends: str, title: str, name_: str, new: bool) -> Pick needs { Os } {
     let at = block(65536)
     if at == 0 { return .Failed { code: 0 } }
     defer unblock(at)
@@ -70,9 +77,12 @@ pub fn pick(what: str, ends: str) -> Pick needs { Os } {
     kinds.push_bytes(wide("*.*").view_of())
     kinds.push_u16_le(0u16)
     let _ = Os.put(filter, kinds.view_of())
-    // OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
-    let ask = OpenFile { owner: Os.active_window(), filter, file: name, file_max: 16000, flags: 0x180C }
-    if Os.open_file(mut ask) == 0 { let code = Os.dialog_error(); return if code == 0 { .Cancelled } else { .Failed { code } } }
+    if name_.len() < 16000 { let _ = Os.put(name, wide(name_).view_of()) }
+    let head = at + 49152
+    if title.len() < 8000 { let _ = Os.put(head, wide(title).view_of()) }
+    // OFN_FILEMUSTEXIST, or OFN_OVERWRITEPROMPT, | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
+    let ask = OpenFile { owner: Os.active_window(), filter, file: name, file_max: 16000, title: if title.is_empty() { 0 } else { head }, flags: if new { 0x80E } else { 0x180C } }
+    if (if new { Os.save_file(mut ask) } else { Os.open_file(mut ask) }) == 0 { let code = Os.dialog_error(); return if code == 0 { .Cancelled } else { .Failed { code } } }
     let out = std.bytes.Bytes.new()
     let high: u32 = 0
     for i in 0..16000u64 {
@@ -96,6 +106,17 @@ pub fn retry(why: str) -> bool needs { Os } {
     let _ = Os.put(at + 1024, wide(why).view_of())
     // MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND. 4 is Retry.
     Os.message(Os.active_window(), at + 1024, at, 0x10035) == 4
+}
+
+/// Asks before a file is written over.
+pub fn replace(why: str) -> bool needs { Os } {
+    let at = block(65536)
+    if at == 0 { return false }
+    defer unblock(at)
+    let _ = Os.put(at, wide("trackertools").view_of())
+    let _ = Os.put(at + 1024, wide(why).view_of())
+    // MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND. 6 is Yes.
+    Os.message(Os.active_window(), at + 1024, at, 0x10134) == 6
 }
 
 /// Free space on the drive holding `path`, in bytes. None if Windows won't say.

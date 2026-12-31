@@ -9,7 +9,7 @@ fn sizes() -> Vec<u64> { [64, 112, 160, 228, 360, 528] }
 priv const LOOK: u64 = 12544
 
 struct Solver { size: u64, graph: Graph, ins: Vec<Tensor> }
-struct Seeker { high: u64, wide: u64, size: u64, graph: Graph, wall: Tensor, stamps: Tensor }
+struct Seeker { graph: Graph, map: Tensor, prints: Tensor }
 
 /// `dir`: where the graphs lie. `most`: dots solved at once, by the memory of the card.
 struct Net { ort: Ort, dir: str, on: Backend, most: u64, look: Graph, pictures: Tensor, buffer: Vec<f32>, solvers: Vec<Solver> = [], seeker: Option<Seeker> = .None, spare: Vec<Vec<Tensor>> = [] }
@@ -190,35 +190,65 @@ priv fn seat(ins: [Tensor], j: u64, look: Look, g: Guess, k: u64, mut at: [f32],
     for i in 0..WINDOW { seen[j * WINDOW + i] = g.seen[k * WINDOW + i]; sure[j * WINDOW + i] = g.sure[k * WINDOW + i] }
 }
 
-/// How much every place of a wall of maps looks like the thing. The wall is `rows` x `cols` maps, taken from `tiles` in the order of `places`; the others stay empty.
-fn Net.compare(mut n: Net, tiles: Tensor, first: u64, places: [u64], rows: u64, cols: u64, stamps: [f32], size: u64) -> Vec<f32> needs { Sys, Call, std.sys.Fs } fails { Wrong } {
-    let (high, wide) = (rows * 96, cols * 128)
-    let fits = if n.seeker is .Some(s) { s.high == high && s.wide == wide && s.size == size } else { false }
-    if !fits {
-        n.unseek()
-        let graph = n.ort.graph(file("${n.dir}/seek.onnx")?, n.on, [("high", high), ("wide", wide), ("size", size)], ["wall", "stamps"], ["like"])?
-        n.seeker = .Some(Seeker { high, wide, size, graph, wall: n.ort.tensor(.F16, [1, high, wide, 128])?, stamps: n.ort.tensor(.F32, [9, 128, size, size])? })
+/// Dots compared with a map in one go.
+priv const PRINTS: u64 = 256
+/// Places in the biggest map.
+const PLACES: u64 = 12288
+
+/// How much every place of a wall of maps looks like the thing. The wall's maps are taken from `tiles`, from `first` on, in the order of its places; where none is, there is nothing. The graphics card only compares each dot with each map: a stamp is thousands of places wide and has something in few of them, and multiplying it whole kept the card from the desktop for 0.2 seconds at a time.
+fn Net.compare(mut n: Net, tiles: Tensor, first: u64, w: Wall, t: Thing) -> Vec<f32> needs { Sys, Call, std.sys.Fs, std.tasks.Tasks } fails { Wrong } {
+    if n.seeker is .None {
+        let graph = n.ort.graph(file("${n.dir}/match.onnx")?, n.on, [("prints", PRINTS)], ["map", "looks"], ["like"])?
+        n.seeker = .Some(Seeker { graph, map: n.ort.tensor(.F16, [PLACES, 128])?, prints: n.ort.tensor(.F32, [PRINTS, 128])? })
     }
-    let out: Vec<f32> = Vec.filled(high * wide, 0.0f32)
+    let (high, wide) = (w.rows * 96, w.cols * 128)
+    let sums: Vec<f32> = Vec.filled(9 * high * wide, 0.0f32)
+    let dots = t.all.len()
+    let like: Vec<f32> = Vec.filled(PRINTS * PLACES, 0.0f32)
     if n.seeker is .Some(s) {
-        let none: Vec<u8> = Vec.filled(ROW, 0u8)
-        for p in 0..rows * cols {
-            let k: Option<u64> = .None
-            for i in 0..places.len { if places[i] == p { k = .Some(first + i) } }
-            for y in 0..96u64 {
-                let to = s.wall.at + ((p / cols * 96 + y) * cols + p % cols) * ROW
-                let _ = if k is .Some(i) { Sys.copy(to, tiles.at + i * map(0) + y * ROW, ROW) } else { Sys.put(to, none) }
+        let from: u64 = 0
+        while from < dots {
+            let some = std.num.min(dots - from, PRINTS)
+            let _ = Sys.put_f32(s.prints.at, t.prints[from * 128..(from + some) * 128], some * 512)
+            for i in 0..w.places.len() {
+                let _ = Sys.copy(s.map.at, tiles.at + (first + i) * map(0), map(0))
+                let got = n.ort.run(s.graph, [s.map, s.prints])?
+                let _ = Sys.get_f32(mut like, got[0].at, some * PLACES * 4)
+                n.ort.drop(got[0])
+                let (x, y) = (w.places[i] % w.cols * 128, w.places[i] / w.cols * 96)
+                let marks = t.marks
+                let all = like
+                std.tasks.par_for_chunks_mut(mut sums, high * wide, { k, mut sum => lay(all, marks[k * dots + from..k * dots + from + some], x, y, wide, mut sum) })
             }
+            from += some
         }
-        let _ = Sys.put_f32(s.stamps.at, stamps, s.stamps.bytes)
-        let got = n.ort.run(s.graph, [s.wall, s.stamps])?
-        let _ = Sys.get_f32(mut out, got[0].at, high * wide * 4)
-        n.ort.drop(got[0])
     }
+    let out = sums[0..high * wide].to_vec()
+    for k in 1..9u64 { let one = sums[k * high * wide..(k + 1) * high * wide]; for i in 0..out.len() { out[i] = std.num.max(out[i], one[i]) } }
     out
 }
-/// One row of the biggest map, in bytes.
-priv const ROW: u64 = 32768
+
+@inline priv fn add(from: [f32], part: f32, mut to: [f32]) { for i in 0..std.num.min(from.len, to.len) { to[i] += from[i] * part } }
+
+/// Adds one map's part to a stamp's sums over a wall `wide` places wide. The map lies at `x0`, `y0`, and `like` says for each dot of `marks` how much each place of the map looks like it. Pure.
+fn lay(like: [f32], marks: [Mark], x0: u64, y0: u64, wide: u64, mut sum: [f32]) {
+    let high = sum.len / wide
+    for i in 0..marks.len {
+        let m = marks[i]
+        // Where the stamp's middle is when this dot lies on the map's first place.
+        let (x, y) = (x0.to_i64() - m.x, y0.to_i64() - m.y)
+        let a = std.num.clamp(0 - x, 0, 128).to_u64()
+        let b = std.num.clamp(wide.to_i64() - x, 0, 128).to_u64()
+        if a >= b { continue }
+        for j in 0..96u64 {
+            let v = y + j.to_i64()
+            if v < 0 || v >= high.to_i64() { continue }
+            let to = v.to_u64() * wide + (x + a.to_i64()).to_u64()
+            let row = like[(i * 96 + j) * 128 + a..(i * 96 + j) * 128 + b]
+            add(row, m.part, mut sum[to..to + (b - a)])
+        }
+    }
+}
 priv fn Net.unseek(mut n: Net) needs { Sys, Call } {
-    if std.mem.replace(mut n.seeker, .None) is .Some(s) { n.ort.free(s.wall); n.ort.free(s.stamps); n.ort.close(s.graph) }
+    if std.mem.replace(mut n.seeker, .None) is .Some(s) { n.ort.free(s.map); n.ort.free(s.prints); n.ort.close(s.graph) }
 }

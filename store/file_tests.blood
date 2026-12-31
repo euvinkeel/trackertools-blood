@@ -1,0 +1,132 @@
+namespace store
+
+priv const KEY: str = "0123456789abcdef"
+priv fn reads(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+/// A video with a sketch in its own project, two traces, and a take nothing uses.
+priv fn begun(root: str, video: str) -> (Store, core.Project) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(video, "a video")?
+    let (s, p, _) = Store.open(root, video, 1, "")
+    let q = made(p, [.Add { object: point("a", 1.0) }, .Add { object: core.Object { id: 0, name: "s", last: 9, kind: .Sketch { strokes: [7], feel: core.Feel {} } } }])
+    let _ = s.take(7, core.Take { hand: [0.0, 1.0, 1.0] })
+    let _ = s.take(8, core.Take { hand: [] })
+    std.sys.Fs.make_dir_all("${s.dir}/traces")?
+    std.sys.Fs.write_atomic("${s.dir}/traces/$KEY.bin", "trace")?
+    std.sys.Fs.write_atomic("${s.dir}/traces/${KEY.replace("0", "f")}.bin", "old trace")?
+    let _ = s.write(q)
+    (move s, move q)
+}
+
+test "a project saved as a file is all there on another computer, and the video's own project stays" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let t = temp.path().replace("\\", "/")
+        std.sys.Fs.make_dir_all("$t/usb")?
+        let (old, p) = begun("$t/a", "$t/clip.mp4")?
+        let before = reads("${old.dir}/project.json")
+        let file = "$t/Cut.trackertools"
+        let assert .Some(done) = Store.save_as("$t/a", old.dir, file, "$t/clip.mp4", .Some([KEY.clone()]), 2)
+        let (s, q) = done
+        assert q == p && s.dir != old.dir && s.file == file && !s.held && s.takes(q).0.len() == 1
+        // From now on work goes to its own folder.
+        assert s.write(made(q, [.Rename { id: 1, name: "b" }])) && reads("${old.dir}/project.json") == before
+        assert send(s.dir, "", file, "$t/clip.mp4", .Some([KEY.clone()]), false) is .Written && send(s.dir, "", file, "$t/clip.mp4", .Some([KEY.clone()]), false) is .Same
+        // Carried off with its video, whose old place isn't there.
+        let _ = std.sys.Fs.copy_file(file, "$t/usb/Cut.trackertools")?
+        std.sys.Fs.rename("$t/clip.mp4", "$t/usb/clip.mp4")?
+        let away = "$t/usb/Cut.trackertools"
+        assert look_at("$t/b", away) == Look.Go { video: "$t/usb/clip.mp4" }
+        let (o, r, why) = Store.open_file("$t/b", away, "$t/usb/clip.mp4", 3, "")
+        assert why is .None && r.objects[0].name == "b" && r.video == "$t/usb/clip.mp4" && o.takes(r).0.len() == 1
+        assert reads("${o.dir}/traces/$KEY.bin") == "trace" && std.sys.Fs.list("${o.dir}/traces")?.len() == 1 && !(std.sys.Fs.exists("${o.dir}/take-8.json") ?? true)
+        // Only looking at it changes nothing in the file.
+        assert o.keep(r, 9_000_000_000, true) is .Same && send(o.dir, "", away, r.video, .None, false) is .Same
+        let all = recent("$t/b", 9)
+        assert all.len() == 1 && all[0].file == away && all[0].there && !all[0].gone && recent("$t/a", 9).len() == 2
+    }
+}
+
+test "work the file doesn't have yet is still there the next time, and a file changed elsewhere wins but nothing is lost" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let t = temp.path().replace("\\", "/")
+        let video = "$t/clip.mp4"
+        let (old, _) = begun("$t/a", video)?
+        let file = "$t/Cut.trackertools"
+        let assert .Some(done) = Store.save_as("$t/a", old.dir, file, video, .None, 2)
+        let (s, q) = done
+        let mine = made(q, [.Rename { id: 1, name: "mine" }])
+        assert s.write(mine)
+        // As after a crash: the file is older.
+        let (s, r, why) = Store.open_file("$t/a", file, video, 3, "")
+        assert why is .None && r == mine
+        // On another computer the same file is changed.
+        let (o, theirs, _) = Store.open_file("$t/b", file, video, 4, "")
+        assert theirs.objects[0].name == "a" && o.write(made(theirs, [.Rename { id: 1, name: "theirs" }]))
+        assert send(o.dir, "", file, video, .None, false) is .Written
+        // The first one doesn't write over that by itself.
+        assert send(s.dir, "", file, video, .None, false) is .Changed
+        let (s, r, why) = Store.open_file("$t/a", file, video, 5, "")
+        assert r.objects[0].name == "theirs" && why is .Some(_)
+        assert reads("${s.dir}/project.unsent-5.json") == mine.text() && reads("${s.dir}/project.before.json") == mine.text()
+        // Once more, nothing is left to tell.
+        let (s, _, why) = Store.open_file("$t/a", file, video, 6, "")
+        assert why is .None && !s.held
+        assert s.write(mine) && send(s.dir, "", file, video, .None, true) is .Written
+    }
+}
+
+test "a file that is gone or damaged isn't written over unasked, and its folder still has the work" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let t = temp.path().replace("\\", "/")
+        let video = "$t/clip.mp4"
+        let (old, p) = begun("$t/a", video)?
+        let file = "$t/Cut.trackertools"
+        assert look_at("$t/a", file) is .No { .. }
+        let assert .Some(_) = Store.save_as("$t/a", old.dir, file, video, .None, 2)
+        std.sys.Fs.remove(file)?
+        assert recent("$t/a", 9)[0].gone || recent("$t/a", 9)[1].gone
+        assert look_at("$t/a", file) == Look.Go { video: video.clone() }
+        let (s, r, why) = Store.open_file("$t/a", file, video, 3, "")
+        assert r == p && s.held && why is .Some(_) && send(s.dir, "", file, video, .None, false) is .Gone && !there(file)
+        std.sys.Fs.write_atomic(file, "not a project")?
+        assert look_at("$t/a", file) == Look.Go { video: video.clone() } && look_at("$t/b", file) is .No { .. }
+        assert send(s.dir, "", file, video, .None, false) is .Changed && reads(file) == "not a project"
+        assert send(s.dir, "", file, video, .None, true) is .Written && look_at("$t/b", file) == Look.Go { video: video.clone() }
+        // One from a newer version is left alone, whatever is known here.
+        std.sys.Fs.write_atomic(file, "trackertools project 9\n")?
+        let assert .No { why: no } = look_at("$t/a", file)
+        assert no.contains("newer")
+        // Nowhere to write to.
+        assert send(s.dir, "", "$t/no/such/Cut.trackertools", video, .None, true) is .Failed
+    }
+}
+
+test "a video that can't be found is asked for once" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let t = temp.path().replace("\\", "/")
+        let (old, _) = begun("$t/a", "$t/clip.mp4")?
+        let file = "$t/Cut.trackertools"
+        let assert .Some(_) = Store.save_as("$t/a", old.dir, file, "$t/clip.mp4", .None, 2)
+        std.sys.Fs.rename("$t/clip.mp4", "$t/other.mp4")?
+        assert look_at("$t/a", file) == Look.Ask { video: "$t/clip.mp4" }
+        let (s, p, _) = Store.open_file("$t/a", file, "$t/other.mp4", 3, "")
+        assert p.video == "$t/other.mp4" && s.keep(p, 9_000_000_000, true) is .Same
+        assert look_at("$t/a", file) == Look.Go { video: "$t/other.mp4" }
+        // Another video under that name is noticed, once.
+        std.sys.Fs.write_atomic("$t/other.mp4", "a longer video")?
+        assert Store.open_file("$t/a", file, "$t/other.mp4", 4, "").2 is .Some(_)
+        assert send(s.dir, "", file, p.video, .None, false) is .Written && Store.open_file("$t/a", file, "$t/other.mp4", 5, "").2 is .None
+        assert look_at("$t/b", file) == Look.Go { video: "$t/other.mp4" }
+    }
+}
+
+test "the path of a project file is known by its ending, however it is written" {
+    assert is_file("C:/a/Cut.TrackerTools") && !is_file("C:/a/cut.mp4") && !is_file(".trackertools") && same_file("C:/A/b", "c:/a/B")
+}

@@ -23,7 +23,7 @@ fn App.save(mut a: App, mut s: store.Store, at_once: bool) needs { std.sys.Fs, s
             a.take_in(project)
         }
     }
-    if a.h_.now == s.was { a.unsaved = .None }
+    if a.h_.now == s.was { a.unsaved = a.doc.failed.clone() }
 }
 
 /// The project as someone else left it, as one step of undo.
@@ -43,4 +43,185 @@ priv fn become(mut h: core.History, p: core.Project) -> bool {
     h.naming = .None
     h.now = p.clone()
     true
+}
+
+/// The project file the window works on, "" if none, and how far behind it is. The folder has everything at once; the file is written from it by a thread of its own, a few seconds later.
+pub struct Doc {
+    pub file: str = ""
+    /// The owner asked for it to be saved now, or as this other file.
+    pub asked: bool = false
+    pub to: str = ""
+    /// Its thread is at it, so the window looks for the answer soon.
+    pub busy: bool = false
+    /// Why it isn't written.
+    pub failed: Option<str> = .None
+    /// The folder's state as last seen and as last sent, when it last changed, and since when the file is behind.
+    seen: Tide = Tide {}
+    sent: Tide = Tide {}
+    since: u64 = 0
+    behind: u64 = 0
+    /// How long nothing must change before it is written.
+    wait: u64 = CALM
+    tries: u64 = 0
+    /// The folder before the last Save as. A trace finished since then may only be there.
+    from: str = ""
+}
+/// The project's file, and how often traces and found places changed.
+@derive(Copy, Eq) priv struct Tide { mark: store.Mark = store.Mark {}, version: u64 = 0, finds: u64 = 0 }
+
+priv const CALM: u64 = 4_000_000_000
+/// While something is tracked there is no calm for a long time. Then it is written this often.
+priv const LONG: u64 = 30_000_000_000
+
+/// What the thread that writes the file is asked for, and its answer.
+pub struct Post { order: Option<Order> = .None, answer: Option<Answer> = .None, busy: bool = false, pub stop: bool = false }
+struct Order { dir: str, from: str, file: str, video: str, keys: Option<Vec<str>>, must: bool, to: str }
+enum Answer { Sent { what: store.Sent, must: bool, took: u64 }, Moved { shop: store.Store, from: str }, Stuck { to: str } }
+
+/// Writes project files until it is told to stop, and finishes what it was asked for first.
+fn write_files(post: std.sync.Mutex<Post>, root: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    while true {
+        let (order, stop) = post.with { mut m => (std.mem.replace(mut m.order, .None), m.stop) }
+        if move order is .Some(o) { let said = o.carried(root); post.with { mut m => m.answer = .Some(move said); m.busy = false }; continue }
+        if stop { return }
+        video.nap(15)
+    }
+}
+
+priv fn Order.carried(o: Order, root: str) -> Answer needs { std.sys.Fs, std.sys.Clock } {
+    let began = std.sys.Clock.now()
+    if o.to.is_empty() { return .Sent { what: store.send(o.dir, o.from, o.file, o.video, o.keys, o.must), must: o.must, took: std.sys.Clock.now() - began } }
+    // The file left behind gets what was done until now.
+    if !o.file.is_empty() { let _ = store.send(o.dir, o.from, o.file, o.video, o.keys, o.must) }
+    if move store.Store.save_as(root, o.dir, o.to, o.video, o.keys, (std.sys.Clock.wall().ns / 1_000_000).to_u64()) is .Some(done) { let (shop, _) = move done; .Moved { shop: move shop, from: o.dir.clone() } } else { .Stuck { to: o.to.clone() } }
+}
+
+/// The traces the project uses. None before that is known.
+priv fn keys_of(board: std.sync.Mutex<track.Board>) -> Option<Vec<str>> {
+    board.with { mut b =>
+        if !b.told { return .None }
+        let all: Vec<str> = []
+        for s in b.want { all.push(s.key.clone()) }
+        for h in b.hunts { all.push(h.key.clone()) }
+        .Some(move all)
+    }
+}
+
+/// Hands the file to its thread when it is time: at once when asked, else once nothing changed for a while. Never while something is held.
+fn App.send(mut a: App, mut s: store.Store, post: std.sync.Mutex<Post>, board: std.sync.Mutex<track.Board>, now: u64) needs { std.sys.Fs, std.sys.Clock } {
+    let (said, busy) = post.with { mut m => (std.mem.replace(mut m.answer, .None), m.busy) }
+    if move said is .Some(q) { a.told_of(move q, mut s, board, now) }
+    a.doc.busy = busy
+    if busy || a.doc.file.is_empty() && a.doc.to.is_empty() { return }
+    let (at, told) = board.with { mut b => (Tide { mark: s.mark, version: b.version, finds: b.finds }, b.told) }
+    if at != a.doc.seen { a.doc.seen = at; a.doc.since = now }
+    let asked = a.doc.asked || !a.doc.to.is_empty()
+    if at == a.doc.sent { a.doc.behind = 0 } else if a.doc.behind == 0 { a.doc.behind = now }
+    let due = told && !s.held && a.doc.behind > 0 && (now - a.doc.since > a.doc.wait || now - a.doc.behind > LONG)
+    // First the folder, then the file.
+    if asked && a.idle() { a.save(mut s, true); at.mark = s.mark; a.doc.seen = at }
+    if !(asked || due) || !a.idle() || a.owed.len() > 0 || a.h_.now != s.was { return }
+    // One that was only looked at may not be written yet, or say where the video was before.
+    if !a.doc.to.is_empty() { if !s.put(a.h_.now) { return }; at.mark = s.mark; a.doc.seen = at }
+    let order = Order { dir: s.dir.clone(), from: a.doc.from.clone(), file: a.doc.file.clone(), video: a.h_.now.video.clone(), keys: keys_of(board), must: a.doc.asked, to: std.mem.replace(mut a.doc.to, "") }
+    a.doc.asked = false
+    a.doc.busy = true
+    a.doc.sent = at
+    a.doc.behind = 0
+    post.with { mut m => m.busy = true; m.order = .Some(move order) }
+}
+
+priv fn App.told_of(mut a: App, move said: Answer, mut s: store.Store, board: std.sync.Mutex<track.Board>, now: u64) needs { std.sys.Fs } {
+    let name = store.name_of(a.doc.file)
+    match move said {
+        .Sent { what, must, took } => {
+            // Big files are written less often.
+            a.doc.wait = std.num.max(CALM, 20 * took)
+            match what {
+                .Written | .Same => { a.doc.failed = .None; a.doc.tries = 0; if must { if s.held { a.trouble = .None }; s.held = false; a.note = "Saved $name" } }
+                .Changed => { s.held = true; a.trouble = .Some("$name was changed by another program. Ctrl+S writes over it, Save as keeps both.") }
+                .Gone => { s.held = true; a.trouble = .Some("$name isn't there any more. Your work is kept on this computer, and Ctrl+S writes the file again.") }
+                .Failed => {
+                    // A file can be in use for a moment, so once isn't worth a word.
+                    a.doc.tries += 1
+                    if must || a.doc.tries > 1 { a.doc.failed = .Some("Can't write ${a.doc.file}. Your work is kept on this computer.") }
+                    a.doc.sent = Tide {}
+                    a.doc.since = now
+                }
+            }
+        }
+        .Moved { shop, from } => {
+            s = move shop
+            a.doc = Doc { file: s.file.clone(), from }
+            board.with { mut b => b.dir = "${s.dir}/traces" }
+            // Undo can bring back a sketch the file has no takes of.
+            for t in a.takes { if !(std.sys.Fs.exists("${s.dir}/take-${t.0}.json") ?? false) && !a.owed.contains(t.0) { a.owed.push(t.0) } }
+            a.trouble = .None
+            a.note = "Saved ${store.name_of(s.file)}"
+        }
+        .Stuck { to } => { a.trouble = .Some("Can't save $to.") }
+    }
+}
+
+/// Takes the thread's last answer, now that it has ended.
+fn App.settle(mut a: App, mut s: store.Store, post: std.sync.Mutex<Post>, board: std.sync.Mutex<track.Board>) needs { std.sys.Fs } {
+    if move (post.with { mut m => std.mem.replace(mut m.answer, .None) }) is .Some(q) { a.told_of(move q, mut s, board, 0) }
+    a.doc.failed = .None
+}
+
+/// The last word on the file, when the video closes. What the trackers had is on the disk by now.
+fn App.seal(mut a: App, s: store.Store, board: std.sync.Mutex<track.Board>, ask: bool) needs { std.sys.Fs, std.sys.Clock, win.Os } {
+    if a.doc.file.is_empty() || s.held && !a.doc.asked || a.h_.now != s.was { return }
+    let keys = keys_of(board)
+    // Closed before anything could be known or changed.
+    if keys is .None && !a.doc.asked { return }
+    while store.send(s.dir, a.doc.from, a.doc.file, a.h_.now.video, keys, a.doc.asked) is .Failed {
+        if !ask || !win.retry("Can't write ${a.doc.file}. Your work is kept on this computer, but the file doesn't have your last changes.") { return }
+    }
+}
+
+/// What is open: the project file's name, or else the video's.
+pub fn App.called(a: App) -> str { if a.doc.file.is_empty() { a.name.clone() } else { store.name_of(a.doc.file) } }
+
+/// The name offered for a new project file: the one there is, or else the video's, beside it.
+pub fn App.new_file(a: App) -> str {
+    if !a.doc.file.is_empty() { return a.doc.file.clone() }
+    let video = a.h_.now.video.clone()
+    let dot = last(video, 46u8) ?? 0
+    "${if dot > (last(video, 47u8) ?? 0) + 1 { video[0..dot - 1].clone() } else { video }}${store.ENDING}"
+}
+
+/// A video to open, and the project file it belongs to, or "".
+pub struct Going { pub video: str = "", pub file: str = "" }
+
+/// How to open `path`, a video or a project file. Asks where its video is if nobody knows. None: it stays as it is.
+fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Option<Going> needs { std.sys.Fs, win.Os } {
+    if !store.is_file(path) { return .Some(Going { video: path.clone() }) }
+    if store.same_file(path, a.doc.file) && !held { a.home = false; return .None }
+    match store.look_at(root, path) {
+        .No { why } => { a.trouble = .Some(why); .None }
+        .Go { video } => .Some(Going { video, file: path.clone() })
+        .Ask { video } => {
+            let name = store.name_of(video)
+            match p.pick("Video", win.VIDEOS, "Where is $name?") {
+                .Chosen { path: found } => .Some(Going { video: found.replace("\\", "/"), file: path.clone() })
+                .Cancelled => { a.trouble = .Some("$name isn't at its old place, nor beside ${store.name_of(path)}."); .None }
+                .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code)."); .None }
+            }
+        }
+    }
+}
+
+/// Asks for the name of a new project file.
+fn App.ask_new(mut a: App, mut p: Puppet) needs { std.sys.Fs, win.Os } {
+    match p.pick_new("Project", "*${store.ENDING}", a.new_file()) {
+        .Chosen { path } => {
+            let file = path.replace("\\", "/")
+            // Windows only asked about the name as it was typed.
+            if !store.is_file(file) { file.push(store.ENDING); if !p.on && (std.sys.Fs.exists(file) ?? false) && !win.replace("${store.name_of(file)} is there already. Replace it?") { return } }
+            if store.same_file(file, a.doc.file) { a.doc.asked = true } else { a.doc.to = file }
+        }
+        .Cancelled => {}
+        .Failed { code } => { a.trouble = .Some("Windows couldn't ask for a name (error $code).") }
+    }
 }

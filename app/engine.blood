@@ -1,0 +1,108 @@
+/// CoTracker as the window shows it: setting it up, which way each paint is tracked, and stopping.
+///
+/// Nothing is tracked until it is asked for, and never just because a video was opened: it takes all of the graphics card. What is already tracked is always shown.
+namespace app
+
+/// Which way object `id` is to be tracked: back from its first paint, on from there, or both. It stays asked, so paint added later is tracked too.
+@derive(Copy, Eq, Show) pub struct Way { pub id: u64, pub back: bool = false, pub on: bool = false }
+
+/// How much of a paint is tracked, in frames, each way.
+@derive(Copy, Eq, Show) pub struct Got { pub back: u64 = 0, pub of_back: u64 = 0, pub on: u64 = 0, pub of_on: u64 = 0 }
+
+fn Got.all(g: Got) -> bool { g.back == g.of_back && g.on == g.of_on }
+
+/// Which way `id` was asked to be tracked. Neither, if it wasn't.
+pub fn App.way(a: App, id: u64) -> Way { for w in a.paint.ways { if w.id == id { return w } }; Way { id } }
+
+/// The same for the tracker's thread.
+fn App.sides(a: App) -> Vec<track.Side> {
+    let out: Vec<track.Side> = []
+    for w in a.paint.ways { if w.back { out.push(track.Side { id: w.id, back: true }) }; if w.on { out.push(track.Side { id: w.id, back: false }) } }
+    out
+}
+
+/// Is something it was asked for still to be tracked?
+pub fn App.under_way(a: App, id: u64) -> bool { let w = a.way(id); let g = a.paint.got; w.back && g.back < g.of_back || w.on && g.on < g.of_on }
+
+/// Tracks the selected paint back, on, or both ways. What is there already stays.
+fn App.track_it(mut a: App, back: bool, on: bool) {
+    let .Some(p) = a.painted() else { return }
+    a.paint.ways.retain { w => w.id != p.id }
+    a.paint.ways.push(Way { id: p.id, back, on })
+    a.paint.news = true
+    if a.paint.state is .Broken { .. } { a.asks.push(.Retry) }
+}
+
+/// Stops tracking. What was tracked stays, and asking again goes on from there.
+fn App.halt(mut a: App) { a.paint.ways = []; a.paint.news = true }
+
+/// How much of the selected paint the board has.
+fn App.measure(a: App, b: track.Board) -> Got {
+    let g = Got {}
+    let .Some(id) = a.on else { return g }
+    for p in a.paint.plans { if p.id == id { for s in p.all {
+        let of = core.gap(s.from, s.to) + 1
+        let have = b.whole(s)
+        if s.to < s.from { g.of_back += of; g.back += std.num.min(have, of) } else { g.of_on += of; g.on += std.num.min(have, of) }
+    } } }
+    g
+}
+
+/// How the selected paint stands, when nothing is being done about it.
+pub fn App.tracked_words(a: App) -> str {
+    let g = a.paint.got
+    if g.back + g.on == 0 { return "Not tracked yet" }
+    if g.all() { return "Tracked" }
+    if g.on == g.of_on && g.back == 0 { return "Tracked forward" }
+    if g.back == g.of_back && g.on == 0 { return "Tracked back" }
+    "${(g.back + g.on) * 100 / std.num.max(g.of_back + g.of_on, 1)}% tracked"
+}
+
+/// CoTracker's part of the settings. `long`: how wide it is.
+priv fn engine(a: App, mut v: ui.View<Msg>, long: f64) {
+    group(mut v, "engine", "CoTracker")
+    let room: ui.Sizing = .Fixed { pt: long.to_f32() }
+    match a.paint.state {
+        .Missing { size } => {
+            v.text_box("why", "Paint is tracked by CoTracker, on this computer's own graphics card. It has to be downloaded once.", room, .Hug, words(mut v, SOFT))
+            v.button_box("get", "Set it up ($size)", room, .Fixed { pt: 27.0 }, v.style(face(true)), .Install)
+            return
+        }
+        .Installing { what } => { v.text_box("why", "Setting it up: $what…", room, .Hug, words(mut v, SOFT)); return }
+        .Broken { why } => {
+            v.text_box("why", why, room, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() }))
+            v.button_box("again", "Try again", room, .Fixed { pt: 27.0 }, v.style(face(true)), .Retry)
+            return
+        }
+        _ => {}
+    }
+    let .Some(p) = a.painted() else { v.text_box("why", "Paint over something. Then choose which way to track it.", room, .Hug, words(mut v, FAINT)); return }
+    let going = a.under_way(p.id)
+    let w = a.way(p.id)
+    let each = (long - 8.0) / 3.0
+    v.row("ways", ui.Box { w: room, h: .Hug, gap: 4.0 }) { mut v =>
+        way_button(mut v, "back", "Back", each, true, false, going && w.back && !w.on, .Along { back: true, on: false })
+        way_button(mut v, "both", "Both", each, true, true, going && w.back && w.on, .Along { back: true, on: true })
+        way_button(mut v, "on", "Forward", each, false, true, going && w.on && !w.back, .Along { back: false, on: true })
+    }
+    // These stay in place whether it runs or not.
+    let part = if going { a.paint.done.to_f64() / std.num.max(a.paint.total, 1).to_f64() } else { let g = a.paint.got; (g.back + g.on).to_f64() / std.num.max(g.of_back + g.of_on, 1).to_f64() }
+    v.canvas_static("bar", ui.Size { w: long.to_f32(), h: 9.0 }) { mut c =>
+        c.line(pt(1.5, 5.0), pt(long - 1.5, 5.0), ui.canvas.StrokeStyle { width: 3.0, ink: grey(48u8), caps: ui.CAP_ROUND })
+        if part > 0.0 { c.line(pt(1.5, 5.0), pt(1.5 + (long - 3.0) * std.num.min(part, 1.0), 5.0), ui.canvas.StrokeStyle { width: 3.0, ink: if going { ui.Color.from_rgb(0x4FA3FF, 1.0) } else { ui.Color.from_rgb(0x5FD38D, 0.75) }, caps: ui.CAP_ROUND }) }
+    }
+    v.row("now", ui.Box { w: room, h: .Fixed { pt: 25.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        let what = if !going { a.tracked_words() } else if a.paint.state is .Working { "${a.paint.done * 100 / std.num.max(a.paint.total, 1)}%, ${a.paint.rate.to_u64()} frames a second" } else if a.tracking().is_empty() { "Waiting…" } else { a.tracking() }
+        v.text_box("what", shorter(mut v, what, long - 66.0), .Fill, .Hug, words(mut v, if going { BRIGHT } else { FAINT }))
+        if going { button(mut v, "stop", "Stop", 56.0, false, .Halt) }
+    }
+}
+
+priv fn way_button(mut v: ui.View<Msg>, key: str, name: str, wide: f64, back: bool, on: bool, lit: bool, move msg: Msg) {
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.zero(), ..face(lit) }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 27.0 }, align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+        if back { icon(mut v, "left", .Back, grey(BRIGHT)) }
+        v.text("name", name, words(mut v, BRIGHT))
+        if on { icon(mut v, "right", .On, grey(BRIGHT)) }
+    }
+    v.on_click(move msg)
+}

@@ -18,7 +18,7 @@ pub struct Tracks {
 fn on_film(y: f64) -> bool { y >= CACHE + RULER && y < CACHE + RULER + FILM }
 
 /// How far a name is set in for each thing it is inside of.
-priv fn App.inset(a: App, deep: u64) -> f64 { std.num.min(deep.to_f64() * 12.0, 60.0) }
+priv fn App.inset(a: App, deep: u64) -> f64 { SIDE + std.num.min(deep.to_f64() * 12.0, 60.0) }
 
 /// The name under the mouse, and what of it.
 fn App.name_hit(a: App, x: f64, y: f64) -> Option<(u64, Part)> {
@@ -138,10 +138,10 @@ priv fn names(a: App, mut v: ui.View<Msg>) {
     let r = a.rows()
     v.stack("names", ui.Box { style: back, w: .Fixed { pt: NAMES.to_f32() }, h: .Fill }) { mut v =>
         ground(a, mut v, NAMES, 27u8)
-        v.stack("film", ui.Box { pad: at_pad(0.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", "Video", 12.0, FILM - 1.0, 100.0, grey(SOFT)) }
-        v.row("sound", ui.Box { pad: at_pad(12.0, CACHE + RULER + FILM), w: .Fixed { pt: (NAMES - 2.0).to_f32() }, h: .Fixed { pt: (CACHE + RULER + FILM + WAVE - 1.0).to_f32() }, align: .Center }) { mut v =>
+        v.stack("film", ui.Box { pad: at_pad(0.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", "Video", SIDE, FILM - 1.0, 100.0, grey(SOFT)) }
+        v.row("sound", ui.Box { pad: at_pad(SIDE, CACHE + RULER + FILM), w: .Fixed { pt: (NAMES - 2.0).to_f32() }, h: .Fixed { pt: (CACHE + RULER + FILM + WAVE - 1.0).to_f32() }, align: .Center }) { mut v =>
             v.text_box("name", "Sound", .Fixed { pt: 44.0 }, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), font: small() }))
-            level(a, mut v, NAMES - 68.0)
+            level(a, mut v, NAMES - SIDE - 56.0)
         }
         v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
             v.stack("area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: NAMES.to_f32() }, h: .Fixed { pt: a.rows_tall().to_f32() } }) { mut v =>
@@ -217,7 +217,7 @@ fn App.marks_apart(a: App) -> f64 { a.lens.marks(1_000_000.0 / a.frames.step(), 
 priv fn timeline(a: App, mut v: ui.View<Msg>) {
     let vw = a.lanes().to_f32()
     let tall = a.time_tall()
-    let back = v.style(ui.Style { bg: .Some(grey(14u8)), clip_children: true })
+    let back = v.style(ui.Style { clip_children: true })
     let label = v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(10.5, 0u8) })
     let n = a.frames.len()
     let every = a.marks_apart()
@@ -225,7 +225,6 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
     let ruler = CACHE + RULER
     let full = ui.Size { w: vw, h: tall.to_f32() }
     v.stack("timeline", ui.Box { style: back, w: .Fixed { pt: vw }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
-        ground(a, mut v, a.lanes(), 22u8)
         v.col("cache", ui.Box {}) { mut v => v.image("built", ui.Size { w: vw, h: CACHE.to_f32() }, ui.ImageId.external(CACHED)) }
         v.col("sound", ui.Box { pad: at_pad(0.0, ruler + FILM) }) { mut v => v.image("wave", ui.Size { w: vw, h: (WAVE - 1.0).to_f32() }, ui.ImageId.external(SOUND)) }
         if n > 0 {
@@ -409,6 +408,7 @@ priv fn pins(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) 
         match a.h_.now.objects[i].kind {
             .Paint { strokes } => for b in strokes { a.mark(mut at, b.frame, y, light) }
             .Pattern { looks } => for e in looks { a.mark(mut at, e.frame, y, light) }
+            .Jev { looks, .. } => for e in looks { a.mark(mut at, e.frame, y, light) }
             _ => {}
         }
         // Something that never moves has one pin, which says nothing.

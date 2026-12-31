@@ -59,12 +59,13 @@ priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
     if a.unsaved is .Some(why) { all.push((why.clone(), amber, .None)) }
     else if a.trouble is .Some(why) && a.w > 0 { all.push((why.clone(), amber, .None)) }
     if !a.note.is_empty() { all.push((a.note.clone(), ui.Color.from_rgb(0x5FD38D, 1.0), .None)) }
-    match a.paint.state {
-        .Missing { size } => all.push(("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install))))
+    // The settings on the right say this too, in more words.
+    if a.right() == 0.0 || a.home { match a.paint.state {
+        .Missing { size } => if a.tool is .Paint || a.painted() is .Some(_) { all.push(("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install)))) }
         .Broken { why } => all.push((why.clone(), amber, .Some(("Try again", .Retry))))
-        _ => {}
-    }
-    if !a.tracking().is_empty() { all.push((a.tracking(), grey(205u8), .None)) }
+        _ => if a.on is .Some(id) && a.painted() is .Some(_) && !a.under_way(id) && !a.paint.got.all() { all.push((a.tracked_words(), grey(SOFT), .Some(("Track both ways", .Along { back: true, on: true })))) }
+    } }
+    if !a.tracking().is_empty() { all.push((a.tracking(), grey(205u8), if a.paint.to_seek > 0 { .None } else if a.paint.state is .Working { .Some(("Stop", .Halt)) } else { .None })) }
     if !a.doing().is_empty() { all.push((a.doing(), grey(FAINT), .None)) }
     let whole: Option<str> = .None
     v.row("says", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 14.0 }) { mut v =>

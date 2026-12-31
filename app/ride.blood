@@ -35,8 +35,32 @@ pub fn App.leave(mut a: App) {
 /// What is on screen now, as a view.
 priv fn App.showing(a: App) -> core.View { let (x, y) = a.inside(a.wide_at() / 2.0, a.room() / 2.0); core.View { x, y, k: a.zoom() } }
 
+/// The place for the picture, in the window: its left edge and its size, the picture's corner and zoom when all of it fits, and the zoom inside `within`.
+@derive(Copy, Eq) struct Laid { vw: f64 = 0.0, vh: f64 = 0.0, left: f64 = 0.0, wide: f64 = 0.0, room: f64 = 0.0, l: f64 = 0.0, t: f64 = 0.0, fit: f64 = 0.0, deep: f64 = 0.0, within: Option<u64> = .None }
+
+/// When a sidebar or the timeline takes room from the picture, or gives some back, what is on screen stays where it is. Only all of the picture is fitted again. When the window itself changes, its middle stays in the middle.
+fn App.hold_view(mut a: App) {
+    if a.w == 0 { return }
+    let was = a.laid
+    let (l, t, _, _) = a.place()
+    let now = Laid { vw: a.vw, vh: a.vh, left: a.left_(), wide: a.wide_at(), room: a.room(), l, t, fit: a.fitted(), deep: a.depth_zoom(), within: a.within }
+    if now == was { return }
+    a.laid = now
+    if was.fit == 0.0 || was.within != now.within { return }
+    // How far everything moves in the window, less how far the place's own corner did.
+    let sized = was.vw != now.vw || was.vh != now.vh
+    let dx = was.left - now.left + (if sized { now.left + now.wide / 2.0 - was.left - was.wide / 2.0 } else { 0.0 })
+    let dy = if sized { (now.room - was.room) / 2.0 } else { 0.0 }
+    if a.within is .Some(_) {
+        a.lean = core.Look { scale: a.lean.scale * was.deep / now.deep, x: a.lean.x + dx + (was.wide - now.wide) / 2.0, y: a.lean.y + dy + (was.room - now.room) / 2.0 }
+    } else if a.look != (core.Look {}) {
+        a.look = core.Look { scale: a.look.scale * was.fit / now.fit, x: a.look.x + dx + was.l - now.l, y: a.look.y + dy + was.t - now.t }.settle(a.place(), a.wide_at(), a.room())
+    }
+}
+
 /// Every refresh, once the picture to show is known: where the ride is. While what is ridden on is dragged, the view waits, or it would run away from the mouse.
 pub fn App.look_along(mut a: App, dt: f64) {
+    a.hold_view()
     if a.gone < 1.0 { a.gone = std.num.min(a.gone + dt / GLIDE, 1.0) }
     let to = a.left
     if a.within is .Some(id) {

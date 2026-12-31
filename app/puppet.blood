@@ -5,14 +5,14 @@
 ///     state       what the app is showing, as JSON
 ///     shot FILE   what the window would look like, as PNG
 ///     size W H    the window's size in points
-///     pick FILE   what the next file picker will answer
+///     pick FILE   what the next file picker will answer, to open or to save. Said twice, the second is for the one after
 ///     quit
 ///
 /// What would be heard is written to the file named by `TT_SOUND` as a WAV, and what would be copied comes with `state`.
 namespace app
 
 /// Someone at the other end of standard input. `now` is there when it is on.
-pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", file: str = "" }
+pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", files: Vec<str> = [] }
 
 /// Does the lines that came, and answers each. False once it should end.
 pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lines: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } {
@@ -32,7 +32,7 @@ pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>
                     // Windows tells a real window that its size changed. Here nobody does.
                     let _ = r.with_window(ui.app.MAIN) { mut s => s.set_logical_size(w, h); let _ = s.post_event(ui.engine.EV_RESIZE, 0u32, (w * 16).to_i32(), (h * 16).to_i32()) }
                 }
-                .Pick { file } => p.file = file.clone()
+                .Pick { file } => p.files.push(file.clone())
                 .State => answer = a.state(p.copied)
                 .Quit => { say("ok"); return false }
             }
@@ -43,11 +43,10 @@ pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>
 }
 
 /// Asks for a file: a person, or what `pick` said.
-pub fn Puppet.pick(mut p: Puppet, what: str, ends: str) -> win.Pick needs { win.Os } {
-    if !p.on { return win.pick(what, ends) }
-    let file = std.mem.replace(mut p.file, "")
-    if file.is_empty() { .Cancelled } else { .Chosen { path: file } }
-}
+pub fn Puppet.pick(mut p: Puppet, what: str, ends: str, title: str = "") -> win.Pick needs { win.Os } { if p.on { p.said() } else { win.pick(what, ends, title) } }
+/// The same for a file to save to. `name` is offered.
+pub fn Puppet.pick_new(mut p: Puppet, what: str, ends: str, name: str) -> win.Pick needs { win.Os } { if p.on { p.said() } else { win.pick_new(what, ends, name) } }
+priv fn Puppet.said(mut p: Puppet) -> win.Pick { try { .Chosen { path: p.files.remove(0)? } } catch { std.NotFound { .. } => .Cancelled } }
 
 priv fn say(line: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? } catch { std.sys.IoError { .. } => {} } }
 
@@ -106,7 +105,7 @@ pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, 
 
 /// What the app is showing.
 @derive(std.Json) struct Showing {
-    home: bool, recent: u64, video: str, frames: u64, frame: u64, ready: f64, playing: bool, rate: f64, sharp: bool
+    home: bool, recent: u64, video: str, file: str, frames: u64, frame: u64, ready: f64, playing: bool, rate: f64, sharp: bool
     /// The picture on screen: `x = left + zoom * video x`, in points.
     zoom: f64, left: f64, top: f64
     width: f64, height: f64
@@ -130,7 +129,7 @@ pub fn App.state(a: App, copied: str) -> str {
     left += a.left_()
     top += TOP
     std.json.encode(Showing {
-        home: a.home, recent: a.lately.len(), video: a.name.clone(), frames: a.frames.len(), frame: f, ready: a.built, playing: a.player.motion is .Play { .. }, rate: if a.player.motion is .Play { rate } { rate } else { a.speed }, sharp: a.sharp
+        home: a.home, recent: a.lately.len(), video: a.name.clone(), file: a.doc.file.clone(), frames: a.frames.len(), frame: f, ready: a.built, playing: a.player.motion is .Play { .. }, rate: if a.player.motion is .Play { rate } { rate } else { a.speed }, sharp: a.sharp
         zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.time_tall(), lanes: NAMES
         tool: "${a.tool}", selected: a.on, inside: a.within
         note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"

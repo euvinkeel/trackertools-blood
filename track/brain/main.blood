@@ -40,8 +40,8 @@ priv fn hear(inbox: std.sync.Channel<Told>, newest: std.sync.Atomic<u32>) needs 
     }
 }
 
-/// The dots solved at once, by the free memory of the card. Measured on an RTX 4090 with 2,000 dots: 528 at once take 3.1 GB, 360 2.1 GB, 228 1.6 GB, 160 1.5 GB and 112 1.3 GB. The result changes by less than 0.01 pixel.
-fn most_for(free: u64) -> u64 { let gb = free.to_f64() / 1_000_000_000.0; if gb > 4.0 { 528 } else if gb > 3.0 { 360 } else if gb > 2.3 { 228 } else if gb > 2.0 { 160 } else { 112 } }
+/// The dots solved at once, by the free memory of the card. Measured on an RTX 4090 with 2,000 dots: 228 at once take 1.6 GB, 160 1.5 GB and 112 1.3 GB. The result changes by less than 0.01 pixel. 528 at once would be faster for many dots, but one go then keeps the card at 97% for a tenth of a second, too long for `SHARE`.
+fn most_for(free: u64) -> u64 { let gb = free.to_f64() / 1_000_000_000.0; if gb > 2.3 { 228 } else if gb > 2.0 { 160 } else { 112 } }
 
 priv fn work(runtime: str, graphs: str, weights: str, how: str, inbox: std.sync.Channel<Told>, newest: std.sync.Atomic<u32>) needs { Sys, Call, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Wrong } {
     let cut: u64 = 0
@@ -49,6 +49,7 @@ priv fn work(runtime: str, graphs: str, weights: str, how: str, inbox: std.sync.
     if weights[cut + 1..weights.len()] != "scaled_online.pth" || (std.sys.Fs.stat(weights) catch { std.sys.IoError { .. } => fail Wrong { why: "Can't read $weights." } }).len != SIZE { fail Wrong { why: "CoTracker's file isn't whole. Install it again." } }
     let ort = open(runtime, weights[0..cut].clone())?
     let card = if how == "processor" { Option<Card>.None } else { ort.card()? }
+    if card is .Some(_) { ort.calm()? }
     let (on, most): (Backend, u64) = match card { .Some(c) => (.Card, most_for(c.free)), .None => (.Processor { threads: std.num.max(std.tasks.Tasks.width() / 2, 2) }, 228) }
     most = std.num.parse_u64(how) ?? most
     let net = Net.new(move ort, graphs, on, most)?

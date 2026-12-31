@@ -163,6 +163,9 @@ pub fn App.pointer(a: App) -> ui.PointerCursor {
     match if a.tugged is .Some(_) { a.tugged } else { a.over } { .Some(e) => if e is .Timeline { .ResizeNS } else { .ResizeEW }, .None => .Default }
 }
 
+/// The most padding a sketch can have. The slider counts in its square root, so little ones can still be set to the pixel.
+pub const PADDING: f64 = 1000.0
+
 /// A dial's value, its smallest and largest, and whether its slider counts in doublings.
 pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
     let f = if a.tuned() is .Some(s) { s.2 } else { a.settings.feel }
@@ -171,7 +174,7 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         // Steadier is a lower number underneath.
         .Steady => (1.0 / f.steady, 0.1, 10.0, true)
         .Jiggle => (f.gain, 0.0, 5.0, false)
-        .Pad => (f.pad, 0.0, 200.0, false)
+        .Pad => (std.f64.sqrt(f.pad), 0.0, std.f64.sqrt(PADDING), false)
         .Brush => (a.settings.brush, 0.001, 0.5, true)
         .Dots => ((if a.painted() is .Some(p) && !(a.turning == .Some(Dial.Dots)) { p.dots } else { a.settings.dots }).to_f64(), LEAST.to_f64(), MOST.to_f64(), true)
         .Volume => (a.settings.loud, 0.0, 1.0, false)
@@ -199,7 +202,7 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .Delay => { f.lag = std.f64.round(at * 100.0) / 100.0 }
         .Steady => { f.steady = 1.0 / at }
         .Jiggle => { f.gain = std.f64.round(at * 20.0) / 20.0 }
-        .Pad => { f.pad = std.f64.round(at) }
+        .Pad => { f.pad = std.f64.round(at * at) }
         .Brush => { a.settings.brush = at; return }
         .Dots => { a.settings.dots = std.f64.round(at).to_u64(); return }
         .Volume => { a.settings.loud = at; a.settings.mute = false; return }

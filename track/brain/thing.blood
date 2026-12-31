@@ -22,6 +22,9 @@ struct Sight { maps: Vec<Tensor> = [], shown: Vec<core.Shift> = [], expected: Ve
 /// Where a thing was last well seen, and how it went there, per frame: growth and turn (logarithms), x and y.
 @derive(Copy) struct Pace { frame: u64, at: core.Shift, grow: f64 = 0.0, turn: f64 = 0.0, x: f64 = 0.0, y: f64 = 0.0 }
 
+/// A dot in a stamp: where it is from the middle, and its part in the whole.
+@derive(Copy) struct Mark { x: i64, y: i64, part: f32 }
+
 struct Thing {
     /// Its number, its first dot's number in the run, and the frames it is followed on.
     group: u32, from: u64, first: u64, last: u64
@@ -33,8 +36,8 @@ struct Thing {
     close: f64, wide: f64
     sight: Sight = Sight {}
     looks: Vec<Look> = []
-    /// To search with: nine pictures of its dots' looks, a little turned and resized, `2 r + 1` wide.
-    stamps: Vec<f32> = [], r: u64 = 0
+    /// To search with: the look of each dot, 128 numbers, and nine stamps of them, a little turned and resized, that reach `r` places far. `marks` has all dots of the first stamp, then all of the second.
+    prints: Vec<f32> = [], marks: Vec<Mark> = [], r: u64 = 0
     /// Where it was on the frames from `since` on.
     since: u64 = 0, fits: Vec<core.Shift> = []
     good: Option<Pace> = .None
@@ -212,7 +215,10 @@ fn Thing.make_stamps(mut t: Thing) {
     let r = std.num.min((far / scale * 1.3).to_u64() + 2, 47)
     let k = 2 * r + 1
     let n = t.all.len()
-    let out: Vec<f32> = Vec.filled(9 * 128 * k * k, 0.0f32)
+    let marks: Vec<Mark> = []
+    let prints: Vec<f32> = []
+    // The middle one of the 7 x 7 places.
+    for i in 0..n { for q in 0..128u64 { prints.push(t.looks[which].at[0][(i * 128 + q) * 49 + 24].to_f32()) } }
     for s in 0..9u64 {
         let grow = [0.8f64, 1.0, 1.25][s / 3]
         let turn = [-0.35f64, 0.0, 0.35][s % 3]
@@ -230,9 +236,9 @@ fn Thing.make_stamps(mut t: Thing) {
         }
         let used: u64 = 0
         for v in count { if v > 0 { used += 1 } }
-        // The middle one of the 7 x 7 places.
-        for i in 0..n { for q in 0..128u64 { out[((s * 128 + q) * k * k) + cell[i]] += t.looks[which].at[0][(i * 128 + q) * 49 + 24].to_f32() / (count[cell[i]] * used).to_f32() } }
+        for i in 0..n { marks.push(Mark { x: (cell[i] % k).to_i64() - r.to_i64(), y: (cell[i] / k).to_i64() - r.to_i64(), part: 1.0f32 / (count[cell[i]] * used).to_f32() }) }
     }
-    t.stamps = out
+    t.prints = prints
+    t.marks = marks
     t.r = r
 }

@@ -1,7 +1,7 @@
 namespace agent
 
 /// What an agent is told about the program before anything else.
-priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWhich object to use: add_paint for a thing with some texture that moves, turns or grows (you paint over it, a model follows it); add_pattern for something small that always looks the same, such as a mouse cursor or an icon; add_point to place something by hand on a few frames, with a smooth way between them; add_image to put a picture on the video. After adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong: paint again on that frame, show another look, or pin it."
+priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWhich object to use: add_paint for a thing with some texture that moves, turns or grows (you paint over it, a model follows it); add_pattern for something small that always looks the same, such as a mouse cursor or an icon; add_point to place something by hand on a few frames, with a smooth way between them; add_image to put a picture on the video. After adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong: paint again on that frame, show another look, or pin it."
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
@@ -44,7 +44,7 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
                 .None => break
                 .Some(.CallTool(call)) => {
                     if call.name == "open_video" {
-                        match move open(call, desk.path, tools, root) {
+                        match move open(call, desk.path, desk.shop.file, tools, root) {
                             .Failed { why } => { let _ = session.reply_tool(call.id, mcp.Tool.Result.error(why)) }
                             .Same => { let _ = session.reply_tool(call.id, desk.answer(call, board, mark, reel, tools)) }
                             .Opened { desk: d } => { next = .Some((move d, call.id)); break }
@@ -58,6 +58,7 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
         board.with { mut b => b.stop = true }
         t1.join_ok(); t2.join_ok(); t3.join_ok()
     }
+    desk.send()
     let _ = std.sync.Mutex.into_inner(move reel)
     let _ = std.sync.Mutex.into_inner(move board)
     let _ = std.sync.Mutex.into_inner(move mark)
@@ -78,15 +79,24 @@ enum Opening { Failed { why: str }, Same, Opened { desk: Desk } }
 
 @derive(std.Json) @std.Json(deny_unknown_fields) struct File { path: str }
 
-/// Reads what the video is, and its project. `now`: the video that is open already.
-priv fn open(call: mcp.Tool.Call, now: str, tools: video.Tools, root: str) -> Opening needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+/// Reads what the video is, and its project. `now`, `now_file`: the video and the project file that are open already.
+priv fn open(call: mcp.Tool.Call, now: str, now_file: str, tools: video.Tools, root: str) -> Opening needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let a: File = call.decode<File>() catch { bad => return .Failed { why: bad.format() } }
     let path = a.path.replace("\\", "/")
-    if path == now { return .Same }
+    let file = if store.is_file(path) { path.clone() } else { "" }
+    if !file.is_empty() {
+        match store.look_at(root, file) {
+            .No { why } => return .Failed { why }
+            .Ask { video } => return .Failed { why: "The video $video isn't there, nor beside $file. Put it beside the file, or let the owner open it in the window once." }
+            .Go { video } => { path = video }
+        }
+    }
+    if path == now && store.same_file(file, now_file) { return .Same }
     if tools.ffmpeg.is_empty() { return .Failed { why: "FFmpeg isn't installed on this computer. It has to be on PATH, or in the folder TT_FFMPEG names." } }
     if !video.there(path) { return .Failed { why: "There is no file $path. Give the whole path." } }
     let .Some(info) = (video.probe(tools, path) { false }) else { return .Failed { why: "$path isn't a video FFmpeg can read." } }
     let .Some(frames) = video.times(tools, path) else { return .Failed { why: "$path has no frames FFmpeg can read." } }
-    let (shop, project, trouble) = store.Store.open(root, path, (std.sys.Clock.wall().ns / 1_000_000).to_u64(), "-agent")
+    let wall = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    let (shop, project, trouble) = if file.is_empty() { store.Store.open(root, path, wall, "-agent") } else { store.Store.open_file(root, file, path, wall, "-agent") }
     .Opened { desk: Desk { path, info, frames: move frames, shop: move shop, now: move project, trouble } }
 }

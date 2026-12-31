@@ -1,7 +1,7 @@
 namespace app
 
 /// A sketch, selected, in a window with both sidebars.
-priv fn drawn() -> Bare {
+fn drawn() -> Bare {
     let s = Bare { a: opened() }
     s.a.settings.tree = true
     s.a.settings.panel = true

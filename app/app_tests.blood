@@ -39,7 +39,7 @@ test "the player's keys work with Caps Lock on or off" {
 priv fn opened() -> App {
     let at: Vec<i64> = []
     for i in 0..100i64 { at.push(i * 20_000) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES, vh: TOP + PLAY + HEAD + ROW + 540.0 }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES + SIDE, vh: TOP + PLAY + HEAD + 3.0 * ROW + FOOT + 540.0 }
     a.settings.tree = false
     a.settings.panel = false
     a.fit()
@@ -202,6 +202,13 @@ priv fn brush(mut a: App, f: i64, x: f64, y: f64, mods: ui.Mods) {
     a.on(.Press { x: x0, y: y0, button: .Left, clicks: 1, mods })
     go(mut a, x0 + 60.0, y0)
     a.on(.Let)
+}
+
+fn painted_once() -> App {
+    let a = opened()
+    a.on(.Use { tool: .Paint })
+    brush(mut a, 40, 400.0, 300.0, ui.Mods {})
+    a
 }
 
 test "painting makes an object, more paint adds to it, Shift starts another, and each is one undo" {

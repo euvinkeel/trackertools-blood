@@ -8,6 +8,9 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
         icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Tree)
         tool(mut v, "open", .Open, "Open", "", a.home, .Home)
+        if a.vw >= 860.0 { tool(mut v, "save", .Save, "Save", "", false, .Keep) } else { icon_button(mut v, "save", .Save, 30.0, true, .Keep) }
+        if a.vw >= 760.0 { quiet(mut v, "as", "As…", 42.0, false, .KeepAs) }
+        if a.vw >= 1240.0 && !a.doc.file.is_empty() { v.text("file", shorter(mut v, a.called(), 130.0), words(mut v, SOFT)) }
         v.spacer("gap", .Fixed { pt: if keys { 8.0 } else { 0.0 } }, .Fixed { pt: 1.0 })
         v.row("tools", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 8.0, pad: ui.Insets.all(2.0) }), w: .Hug, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
             tool(mut v, "select", .Select, "Select", if keys { "V" } else { "" }, a.tool is .Select, .Use { tool: .Select })

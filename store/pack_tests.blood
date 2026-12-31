@@ -1,0 +1,46 @@
+namespace store
+
+priv fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+priv fn some() -> Vec<(str, Vec<u8>)> { [("project.json", bytes("{\"video\": \"a\"}")), ("take-7.json", bytes("{}")), ("traces/0123456789abcdef.bin", [0u8, 10u8, 255u8])] }
+
+test "a packed project comes out as it went in, and starts as text" {
+    let (b, line) = pack("C:/v/é.mp4", 99, some())
+    let all = b.view_of()
+    let assert .Whole { line: l, head, at } = unpack(all)
+    assert l == line && head.video == "C:/v/é.mp4" && head.size == 99 && at.len() == 3
+    for i in 0..3u64 { assert at[i].name == some()[i].0 && all[at[i].from..at[i].to] == some()[i].1.view_of() }
+    assert std.bytes.to_str(all[0..at[1].to])?.starts_with("trackertools project 1\n{\"video\":\"C:/v/é.mp4\",")
+    // The same again gives the same head, anything else another.
+    assert pack("C:/v/é.mp4", 99, some()).1 == line && pack("C:/v/é.mp4", 98, some()).1 != line
+}
+
+test "a damaged file is told apart, and only a trace may be missing" {
+    let (b, _) = pack("a.mp4", 1, some())
+    let all = b.view_of().to_vec()
+    // Cut off anywhere, it never goes wrong, and never passes for whole while text is missing.
+    for n in 0..all.len() {
+        match unpack(all[0..n]) { .Whole { at, .. } => { assert n >= at[1].to && at.len() >= 2 }, .Damaged => {}, .Newer => { assert false } }
+    }
+    let cut = all.clone()
+    let end = cut.len() - 2
+    cut[end] = 7u8
+    let assert .Whole { at, .. } = unpack(cut)
+    assert at.len() == 2
+    let assert .Whole { at: q, .. } = unpack(all)
+    let bad = all.clone()
+    bad[q[1].from] = 32u8
+    assert unpack(bad) is .Damaged
+    assert unpack(bytes("something else")) is .Damaged && unpack([]) is .Damaged
+}
+
+test "a file from a newer version says so, whatever is in it" {
+    assert unpack(bytes("trackertools project 2\nwho knows")) is .Newer && unpack(bytes("trackertools project 12\r\n")) is .Newer
+    assert unpack(bytes("trackertools project x\n{}\n")) is .Damaged
+}
+
+test "a file can't put anything outside its folder" {
+    for bad in ["../project.json", "traces/../../x.bin", "take-1/../x.json", "take-.json", "traces/0123456789abcdeg.bin", "traces/0123456789abcdef.exe", "C:/x"] { assert !known(bad) }
+    let (b, _) = pack("a", 1, [("project.json", bytes("{}")), ("../x.json", bytes("{}"))])
+    let assert .Whole { at, .. } = unpack(b.view_of())
+    assert at.len() == 1
+}

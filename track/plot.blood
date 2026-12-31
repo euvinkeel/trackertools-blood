@@ -1,8 +1,11 @@
 /// Works out what has to be followed, and where every tracked object is. For an hour of video that takes longer than the window has between two refreshes, so it has a thread of its own.
 namespace track
 
-/// What the window hands over when the project has changed. `sketches`: the paths of those that have changed too.
-pub struct Asked { pub number: u64 = 0, pub project: core.Project = core.Project {}, pub sketches: Vec<core.Path> = [], pub wide: f64 = 1.0 }
+/// One way to track a paint: back from its first frame, or on from there.
+@derive(Copy, Eq) pub struct Side { pub id: u64, pub back: bool }
+
+/// What the window hands over when the project has changed. `sketches`: the paths of those that have changed too. `only`: what may be tracked now, if that isn't everything.
+pub struct Asked { pub number: u64 = 0, pub project: core.Project = core.Project {}, pub sketches: Vec<core.Path> = [], pub wide: f64 = 1.0, pub only: Option<Vec<Side>> = .None }
 
 /// What the window and this thread tell each other. The answers are to the question with this `number`.
 pub struct Sheet {
@@ -36,9 +39,10 @@ pub fn plot(sheet: std.sync.Mutex<Sheet>, board: std.sync.Mutex<Board>) needs { 
             let (full, looks) = track.plans(job.project, paths)
             plans = light(full)
             hunts = looks.clone()
+            let may: Option<Vec<str>> = if job.only is .Some(sides) { .Some(keys_of(full, sides)) } else { .None }
             let want: Vec<core.Stretch> = []
             for p in move full { for s in move p.all { want.push(move s) } }
-            board.with { mut b => std.mem.swap(mut b.want, mut want); std.mem.swap(mut b.hunts, mut looks); b.told = true }
+            board.with { mut b => std.mem.swap(mut b.want, mut want); std.mem.swap(mut b.hunts, mut looks); std.mem.swap(mut b.only, mut may); b.told = true }
             let back = light(plans)
             sheet.with { mut s => s.number = job.number; s.plans = .Some(move back); s.old.append_move(move std.mem.replace(mut s.paths, [])) }
             traces.retain { t => wanted(plans, t.key) }
@@ -71,6 +75,12 @@ pub fn plot(sheet: std.sync.Mutex<Sheet>, board: std.sync.Mutex<Board>) needs { 
         // At most ten times a second, and a tenth of the time.
         next = std.sys.Clock.now() + std.num.max(100_000_000, (std.sys.Clock.now() - began) * 10)
     }
+}
+
+priv fn keys_of(plans: [Plan], sides: [Side]) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in plans { for s in p.all { for q in sides { if q.id == p.id && q.back == (s.to < s.from) { out.push(s.key.clone()) } } } }
+    out
 }
 
 priv fn wanted(plans: [Plan], key: str) -> bool { for p in plans { for s in p.all { if s.key == key { return true } } }; false }

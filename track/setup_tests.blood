@@ -21,7 +21,7 @@ test "Blood's CoTracker is used once all of it is there, else Python's" {
         assert !h.there()
         leave(h.weights, "abcd")?
         assert h.brain() == .Some(.Python) && h.wanted() == .Python
-        for f in ["look", "solve", "seek"] { leave("$dir/app/track/brain/$f.onnx", "")? }
+        for f in ["look", "solve", "match"] { leave("$dir/app/track/brain/$f.onnx", "")? }
         assert h.wanted() == .Python
         leave("$dir/app/tt-brain.exe", "")?
         // What is installed goes on working. A new install gets Blood's.

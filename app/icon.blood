@@ -1,10 +1,10 @@
 /// Small pictures for buttons, drawn with lines, because fonts on Windows lack most symbols.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Point, Media, Open, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
+@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Media, Open, Save, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
 
 /// The picture of what an object is.
-pub fn Icon.of(k: core.Kind) -> Icon { match k { .Sketch { .. } => .Sketch, .Paint { .. } => .Paint, .Pattern { .. } => .Pattern, .Point => .Point, .Media { .. } => .Media } }
+pub fn Icon.of(k: core.Kind) -> Icon { match k { .Sketch { .. } => .Sketch, .Paint { .. } => .Paint, .Pattern { .. } => .Pattern, .Jev { .. } => .Jev, .Point => .Point, .Media { .. } => .Media } }
 
 /// Draws an icon, 16 points in size.
 pub fn icon(mut v: ui.View<Msg>, key: str, what: Icon, ink: ui.Color) {
@@ -19,6 +19,8 @@ pub fn icon(mut v: ui.View<Msg>, key: str, what: Icon, ink: ui.Color) {
                 for x in [0.0f64, 1.0] { for y in [0.0f64, 1.0] { let (l, t) = (2.2 + x * 11.6, 2.2 + y * 11.6); way(mut c, [(l + 3.2 - x * 6.4, t), (l, t), (l, t + 3.2 - y * 6.4)], thin) } }
                 dot(mut c, 8.0, 8.0, 3.6, ink)
             }
+            // An eye: it looks at pictures.
+            .Jev => { c.cubic_bezier(pt(1.6, 8.0), pt(4.6, 2.8), pt(11.4, 2.8), pt(14.4, 8.0), thin); c.cubic_bezier(pt(1.6, 8.0), pt(4.6, 13.2), pt(11.4, 13.2), pt(14.4, 8.0), thin); dot(mut c, 8.0, 8.0, 4.2, ink) }
             .Point => {
                 c.arc(pt(8.0, 8.0), 4.0, 0.0, 6.2831, thin)
                 let ticks: [(f64, f64, f64, f64); 4] = [(8.0, 1.6, 8.0, 3.6), (8.0, 12.4, 8.0, 14.4), (1.6, 8.0, 3.6, 8.0), (12.4, 8.0, 14.4, 8.0)]
@@ -27,6 +29,11 @@ pub fn icon(mut v: ui.View<Msg>, key: str, what: Icon, ink: ui.Color) {
             }
             .Media => { frame(mut c, thin); way(mut c, [(2.4, 11.4), (6.0, 7.6), (8.6, 10.2), (10.4, 8.6), (13.6, 11.4)], thin); dot(mut c, 10.6, 5.8, 2.2, ink) }
             .Open => way(mut c, [(2.0, 12.6), (2.0, 3.8), (6.0, 3.8), (7.6, 5.6), (14.0, 5.6), (14.0, 12.6), (2.0, 12.6)], thin)
+            .Save => {
+                way(mut c, [(2.4, 2.6), (11.0, 2.6), (13.6, 5.2), (13.6, 13.4), (2.4, 13.4), (2.4, 2.6)], thin)
+                way(mut c, [(5.2, 2.8), (5.2, 6.0), (9.8, 6.0), (9.8, 2.8)], thin)
+                way(mut c, [(5.0, 13.2), (5.0, 9.4), (11.0, 9.4), (11.0, 13.2)], thin)
+            }
             .Left | .Right => { frame(mut c, thin); let x = if what is .Left { 4.4 } else { 11.6 }; c.line(pt(x, 4.8), pt(x, 11.2), ui.canvas.StrokeStyle { width: 3.2, ink: ink.with_alpha(0.55) }) }
             .Play => c.tri_solid(pt(4.5, 2.6), pt(13.2, 8.0), pt(4.5, 13.4), ink, 0u32)
             .Pause => { let st = ui.canvas.StrokeStyle { width: 3.0, ink }; c.line(pt(5.4, 3.0), pt(5.4, 13.0), st); c.line(pt(10.6, 3.0), pt(10.6, 13.0), st) }
