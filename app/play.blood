@@ -36,7 +36,8 @@ priv fn play(a: App, mut v: ui.View<Msg>) -> Option<str> {
             }
             let left = std.num.max(a.vw - mid - MIDDLE, 0.0)
             v.row("rest", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: left.to_f32() }, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 12.0 } }) { mut v =>
-                let rate = if a.player.motion is .Play { rate } { rate } else { a.speed }
+                // While auto speed is at work, the speed it goes by. Its own is on the picture.
+                let rate = if a.player.motion is .Play { rate } && !a.live.paced { rate } else { a.speed }
                 v.row("speed", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 6.0 }), w: .Fixed { pt: SPEED.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
                     icon_button(mut v, "slower", .Less, 24.0, true, .Speed { up: false })
                     v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 46.0 }, .Hug, v.style(ui.Style { color: .Some(if rate == 1.0 { grey(SOFT) } else { ui.Color.from_rgb(AMBER, 1.0) }), font: small(), text_align: .Some(.Center) }))

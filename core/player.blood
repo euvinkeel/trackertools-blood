@@ -144,12 +144,15 @@ pub fn Player.tick(mut p: Player, f: Frames, dt: f64, heard: Heard) {
 
 /// Zooms by `by`, holding the point `px`, `py` (from the fitted picture's corner) still.
 pub fn Look.zoom(l: Look, px: f64, py: f64, by: f64) -> Look {
-    let s = std.num.clamp(l.scale * by, 1.0, 64.0)
+    let s = std.num.clamp(l.scale * by, 0.1, 64.0)
     let k = s / l.scale
     Look { scale: s, x: px - (px - l.x) * k, y: py - (py - l.y) * k }
 }
 
-/// Keeps the picture covering the `w` x `h` place it fits in.
-pub fn Look.settle(l: Look, w: f64, h: f64) -> Look {
-    Look { scale: l.scale, x: std.num.clamp(l.x, w - w * l.scale, 0.0), y: std.num.clamp(l.y, h - h * l.scale, 0.0) }
+/// The picture can be moved anywhere, as long as some of it stays in the room. `at`: the place it fits in, as left, top, width and height, in a room of `wide` x `tall`.
+pub fn Look.settle(l: Look, at: (f64, f64, f64, f64), wide: f64, tall: f64) -> Look {
+    let x = std.num.min(LEFT_IN, at.2 * l.scale)
+    let y = std.num.min(LEFT_IN, at.3 * l.scale)
+    Look { scale: l.scale, x: std.num.clamp(l.x, x - at.0 - at.2 * l.scale, wide - x - at.0), y: std.num.clamp(l.y, y - at.1 - at.3 * l.scale, tall - y - at.1) }
 }
+priv const LEFT_IN: f64 = 60.0

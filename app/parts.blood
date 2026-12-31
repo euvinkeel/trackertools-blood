@@ -95,7 +95,7 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, wide: f64, mov
 }
 
 /// Everything that is set with a slider.
-@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen }
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach }
 
 /// A slider `wide` points long. `at`: from 0 to 1. A press beside the knob moves it there, a press on it only takes hold of it, and a double click puts the default back.
 pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
@@ -165,7 +165,7 @@ pub fn App.pointer(a: App) -> ui.PointerCursor {
 
 /// A dial's value, its smallest and largest, and whether its slider counts in doublings.
 pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
-    let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
+    let f = if a.tuned() is .Some(s) { s.2 } else { a.settings.feel }
     match what {
         .Delay => (f.lag, 0.0, 1.0, false)
         // Steadier is a lower number underneath.
@@ -178,6 +178,7 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         .Slowest => (a.settings.pacing.slowest, 0.1, 1.0, true)
         .Fastest => (a.settings.pacing.fastest, 0.25, 2.0, true)
         .Keen => (a.settings.pacing.keen, 0.5, 2.0, true)
+        .Reach => (a.settings.reach, 0.0, REACH, false)
     }
 }
 
@@ -193,7 +194,7 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
     let at = if twice { lo * std.f64.pow(hi / lo, to) } else { lo + to * (hi - lo) }
     if a.turning is .None { a.was = a.settings }
     a.turning = .Some(what)
-    let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
+    let f = if a.tuned() is .Some(s) { s.2 } else { a.settings.feel }
     match what {
         .Delay => { f.lag = std.f64.round(at * 100.0) / 100.0 }
         .Steady => { f.steady = 1.0 / at }
@@ -206,9 +207,10 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .Slowest => { let to = std.f64.round(at * 100.0) / 100.0; a.settings.pacing.slowest = to; a.settings.pacing.fastest = std.num.max(a.settings.pacing.fastest, std.num.max(to, 0.25)); return }
         .Fastest => { let to = std.f64.round(at * 20.0) / 20.0; a.settings.pacing.fastest = to; a.settings.pacing.slowest = std.num.min(a.settings.pacing.slowest, to); return }
         .Keen => { a.settings.pacing.keen = std.f64.round(at * 20.0) / 20.0; return }
+        .Reach => { a.settings.reach = std.f64.round(at * 20.0) / 20.0; return }
     }
     a.settings.feel = f
-    let .Some(s) = a.sketch() else { return }
+    let .Some(s) = a.tuned() else { return }
     let .Some(i) = a.h_.now.index(s.0) else { return }
     a.h_.hold()
     let o = a.h_.now.objects[i].clone()

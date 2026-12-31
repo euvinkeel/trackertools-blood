@@ -110,9 +110,9 @@ test "the smallest thing under the mouse is the one" {
     assert h.do(.Add { object: Object { id: 0, name: "big", last: 9, pins: [Pin { frame: 0, at: Pose { x: 50.0, y: 50.0 } }], kind: .Media { file: "", w: 80.0, h: 80.0 } } }, 10)
     assert h.do(.Add { object: point("dot", 0, 60.0, 60.0) }, 10)
     let none = Paths {}
-    assert h.now.under(none, 0, 62.0, 60.0, 5.0) == .Some(2)
-    assert h.now.under(none, 0, 20.0, 20.0, 5.0) == .Some(1)
-    assert h.now.under(none, 0, 5.0, 5.0, 2.0) == .None
+    assert h.now.under(none, 0, 62.0, 60.0, 5.0, []) == .Some(2)
+    assert h.now.under(none, 0, 20.0, 20.0, 5.0, []) == .Some(1)
+    assert h.now.under(none, 0, 5.0, 5.0, 2.0, []) == .None
 }
 
 test "a project comes back from its file, whatever it holds" {

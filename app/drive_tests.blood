@@ -70,7 +70,7 @@ test "a slower speed that was chosen is the fastest auto speed goes" {
     let a = jumpy()
     a.on(.Speed { up: false })
     let r = held(mut a, 20, 60)
-    assert r.1 <= 0.5 && r.0 > 0.45
+    assert r.1 <= 0.75 && r.0 > 0.7
     // Changed while it works, playing doesn't start again.
     let _ = a.player.take_order()
     a.on(.Speed { up: true })

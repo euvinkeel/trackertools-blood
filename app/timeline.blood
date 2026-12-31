@@ -372,6 +372,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 }
             }
             pins(a, mut v, rows, from, end)
+            if a.pulling() is .Some(_) { v.canvas("hill", area) { mut c, _ => hill(a, mut c, rows) } }
             // Both ends of the bar under the mouse can be dragged; the one it is on is bright.
             if over is .Some(h) && held is .None && a.h_.now.index(h.0) is .Some(i) && !a.h_.now.objects[i].locked && rows.row(i) is .Some(row) {
                 let (l, r) = a.ends(i)

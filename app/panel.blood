@@ -13,6 +13,14 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
             if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) }
             else {
                 if in_hand(a, mut v, long) { rule(mut v, "r1", long) }
+                // Inside a sketch, its own settings are at hand without selecting it.
+                else if a.tuned() is .Some(s) && a.h_.now.index(s.0) is .Some(i) {
+                    group(mut v, "round", a.h_.now.objects[i].name)
+                    feel(a, mut v, long)
+                    rule(mut v, "r5", long)
+                    drive_settings(a, mut v, long)
+                    rule(mut v, "r1", long)
+                }
                 video_settings(a, mut v, long)
             }
         }
@@ -52,7 +60,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
         }
     }
     if a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
-    if a.within != .Some(id) { action(mut v, "into", "Go inside", "Enter", long, .Into) } else { action(mut v, "leave", "Go out", "Shift+Enter", long, .Up) }
+    if a.within != .Some(id) { action(mut v, "into", "Go inside", "Tab", long, .Into) } else { action(mut v, "leave", "Go out", "Shift+Tab", long, .Up) }
     rule(mut v, "r1", long)
 
     group(mut v, "is", match kind { .Point => "Point", .Media { .. } => "Media", .Sketch { .. } => "Sketch", .Paint { .. } => "Paint", .Pattern { .. } => "Pattern" })
@@ -93,11 +101,13 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
 
 /// A sketch's settings. They work on takes already made.
 priv fn feel(a: App, mut v: ui.View<Msg>, long: f64) {
-    let f = if a.sketch() is .Some(s) { s.2 } else { a.settings.feel }
+    let f = if a.tuned() is .Some(s) { s.2 } else { a.settings.feel }
     setting(a, mut v, "delay", "Delay", "${std.f64.round(f.lag * 1000.0).to_i64()} ms", .Delay, long)
-    setting(a, mut v, "steady", "Steady", "${std.f64.round(100.0 / f.steady).to_i64()}%", .Steady, long)
+    setting(a, mut v, "steady", "Smoothing", "${std.f64.round(100.0 / f.steady).to_i64()}%", .Steady, long)
     setting(a, mut v, "jiggle", "Jiggle", "${std.f64.round(f.gain * 100.0).to_i64()}%", .Jiggle, long)
     setting(a, mut v, "pad", "Padding", "${f.pad.to_i64()} px", .Pad, long)
+    // How a sketch that is there already is put right.
+    if a.tuned() is .Some(_) { setting(a, mut v, "reach", "Reach", a.reach_words(), .Reach, long) }
 }
 
 priv fn brush_size(a: App, mut v: ui.View<Msg>, long: f64) { setting(a, mut v, "brush", "Brush", "${std.f64.round(a.settings.brush * a.high).to_i64()} px", .Brush, long) }

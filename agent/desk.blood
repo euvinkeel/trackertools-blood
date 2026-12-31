@@ -80,7 +80,7 @@ pub fn Desk.hand(mut d: Desk, board: std.sync.Mutex<track.Board>, mark: std.sync
         let .Sketch { strokes, feel } = o.kind else { continue }
         let mine: Vec<core.Take> = []
         for n in strokes { for t in takes { if t.0 == n { mine.push(t.1.clone()) } } }
-        d.paths.put(core.sketched(o.id, mine, feel, d.frames.rate()))
+        d.paths.put(core.pulled(o.id, mine, o.nudges, feel, d.frames.rate()))
     }
     let (plans, hunts) = track.plans(d.now, d.paths)
     let want: Vec<core.Stretch> = []

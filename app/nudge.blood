@@ -1,0 +1,132 @@
+/// Putting a sketch right by hand: a frame of it is dragged, or held again with the Sketch tool, and the frames around it come along. The mouse's own movement is what is changed, so the box and the smoothing are worked out again from it.
+namespace app
+
+/// The sketch whose settings the sidebar shows: the selected one, or, with nothing selected and no sketch about to be made, the one it is inside of.
+pub fn App.tuned(a: App) -> Option<(u64, Vec<u64>, core.Feel)> {
+    if a.on is .Some(_) || a.tool is .Sketch { return a.sketch() }
+    let .Some(id) = a.within else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    match a.h_.now.objects[i].kind { .Sketch { strokes, feel } => .Some((id, strokes.clone(), feel)), _ => .None }
+}
+
+/// The frame of sketch `id` to take hold of at `x`, `y` on screen: the one being shown if the mouse is on its point, or else a dot of its path. None if it can't be pulled.
+fn App.tug_at(a: App, id: u64, x: f64, y: f64) -> Option<u64> {
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    // One that was put right with pins, by an older version, still is.
+    let .Sketch { strokes, .. } = a.h_.now.objects[i].kind else { return .None }
+    if strokes.is_empty() || !a.h_.now.objects[i].pins.is_empty() || !a.loose(id) { return .None }
+    let f = a.seen()
+    let best: Option<u64> = .None
+    let least = 7.0
+    for g in (if f > 60 { f - 60 } else { 0 })..f + 61 {
+        let .Some(s) = a.h_.now.place(a.paths, id, g) else { continue }
+        let (px, py) = a.outside(s.at.x, s.at.y)
+        let far = std.f64.sqrt((px - x) * (px - x) + (py - y) * (py - y))
+        if g == f && far <= 10.0 { return .Some(g) }
+        if far < least { least = far; best = .Some(g) }
+    }
+    best
+}
+
+/// Can this sketch be pulled by the box round it?
+fn App.pulls(a: App, id: u64) -> bool {
+    let .Some(i) = a.h_.now.index(id) else { return false }
+    let .Sketch { strokes, .. } = a.h_.now.objects[i].kind else { return false }
+    !strokes.is_empty() && a.h_.now.objects[i].pins.is_empty() && a.loose(id) && a.paths.at(id, a.seen()) is .Some(_)
+}
+
+/// Takes hold of frame `frame` of sketch `id` at `x`, `y` in the video.
+fn App.tug_start(mut a: App, id: u64, frame: u64, x: f64, y: f64, sx: f64, sy: f64) {
+    let .Some(s) = a.paths.at(id, frame) else { return }
+    a.h_.hold()
+    a.tug = core.Tug { frame, x: 0.0, y: 0.0 }
+    a.grab = .Tug { id, frame, x: x - s.at.x, y: y - s.at.y, sx, sy, moved: false }
+}
+
+/// Pulls the frame in hand to where the mouse is.
+fn App.tug_on(mut a: App) {
+    let .Tug { id, frame, x, y, moved: true, .. } = a.grab else { return }
+    let .Some(m) = a.mouse else { return }
+    let (mx, my) = a.inside(m.0, m.1)
+    let was = a.h_.before()
+    let .Some(i) = was.index(id) else { return }
+    let .Sketch { strokes, .. } = was.objects[i].kind else { return }
+    let all = was.objects[i].nudges.clone()
+    let takes = strokes.len()
+    // Pulling the same frame again changes the last pull, so they don't pile up.
+    let base = core.Tug { frame, x: 0.0, y: 0.0 }
+    if !all.is_empty() {
+        let l = all[all.len() - 1].clone()
+        if l.at.len() == 1 && l.at[0].frame == frame && l.takes == takes && l.reach == a.settings.reach { base = l.at[0]; all = all.slice(0, all.len() - 1) }
+    }
+    // Smoothing takes a little off a pull, so what is still missing is added.
+    for k in 0..3u64 {
+        let .Some(s) = a.paths.at(id, frame) else { return }
+        // Near enough on screen. A take of ten minutes needs 30 ms for each try.
+        if k > 0 && (std.f64.abs(mx - x - s.at.x) + std.f64.abs(my - y - s.at.y)) * a.zoom() < 0.4 { return }
+        a.tug = core.Tug { frame, x: std.num.clamp(a.tug.x + mx - x - s.at.x, -2.0 * a.wide, 2.0 * a.wide), y: std.num.clamp(a.tug.y + my - y - s.at.y, -2.0 * a.high, 2.0 * a.high) }
+        let next = all.clone()
+        next.push(core.Nudge { at: [core.Tug { frame, x: base.x + a.tug.x, y: base.y + a.tug.y }], reach: a.settings.reach, takes })
+        a.h_.redo_held(.Nudge { id, nudges: move next }, a.frames.len())
+        a.sketches()
+    }
+}
+
+/// What is being pulled now: the sketch, its frame, and how far it goes beyond what its path already shows.
+fn App.pulling(a: App) -> Option<(u64, u64, f64, f64)> {
+    if a.grab is .Tug { id, frame, moved: true, .. } { return .Some((id, frame, 0.0, 0.0)) }
+    if !a.live.on || a.player.motion is .Play { .. } { return .None }
+    let .Some(id) = a.live.id else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    let .Sketch { feel, .. } = a.h_.now.objects[i].kind else { return .None }
+    let f = a.seen()
+    let .Some(s) = a.paths.at(id, f) else { return .None }
+    let .Some(now) = a.live.take.now(feel) else { return .None }
+    .Some((id, f, now.at.x + a.mid().0 - s.at.x, now.at.y + a.mid().1 - s.at.y))
+}
+
+/// The wheel while something is pulled: how far around it comes along.
+fn App.reach_by(mut a: App, by: f64) {
+    let to = a.settings.reach * by
+    a.settings.reach = if by > 1.0 { std.num.min(std.num.max(to, 0.05), REACH) } else if to < 0.045 { 0.0 } else { to }
+    a.asks.push(.Settings)
+    a.tug_on()
+}
+/// Seconds, at most.
+pub const REACH: f64 = 3.0
+
+pub fn App.reach_words(a: App) -> str {
+    let n = std.f64.round(a.settings.reach * 100.0).to_u64()
+    if n == 0 { "off" } else { "${n / 100}.${(n % 100) / 10}${n % 10} s" }
+}
+
+/// Beside the mouse while something is pulled: how far it reaches.
+priv fn reach_note(a: App, mut v: ui.View<Msg>, room: f64) {
+    if a.pulling() is .None { return }
+    let .Some(m) = a.mouse else { return }
+    let text = "Reach ${a.reach_words()}  ·  wheel"
+    let long = v.measure_text(text, small()).to_f64() + 18.0
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("reach", ui.Box { style: over, pad: at_pad(std.num.clamp(m.0 + 18.0, 4.0, std.num.max(a.wide_at() - long - 4.0, 4.0)), std.num.clamp(m.1 + 20.0, 4.0, std.num.max(room - 30.0, 4.0))), w: .Hug, h: .Hug }) { mut v =>
+        v.decorative()
+        v.row("note", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 16u8, 0.86)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Hug, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v => v.text("text", text, words(mut v, BRIGHT)) }
+    }
+}
+
+/// On the timeline: a hill over the frames that come along.
+priv fn hill(a: App, mut c: ui.canvas.Ctx, rows: core.Rows) {
+    let .Some(p) = a.pulling() else { return }
+    let .Some(i) = a.h_.now.index(p.0) else { return }
+    let .Some(row) = rows.row(i) else { return }
+    let foot = rows.y(row) - HEAD + rows.each - 4.0
+    let top = rows.each - 8.0
+    let reach = a.settings.reach * a.frames.rate()
+    let mid = p.1.to_f64() + 0.5
+    let was = (a.lens.x(mid - reach - 1.0), foot)
+    for k in 1..49u64 {
+        let d = (k.to_f64() / 24.0 - 1.0) * (reach + 1.0)
+        let here = (a.lens.x(mid + d), foot - top * core.along(std.f64.abs(d), reach))
+        if here.0 > 0.0 && was.0 < a.lanes() { c.line(pt(was.0, was.1), pt(here.0, here.1), ui.canvas.StrokeStyle { width: 1.75, ink: grey(252u8), caps: ui.CAP_ROUND }) }
+        was = here
+    }
+}

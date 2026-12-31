@@ -102,7 +102,7 @@ pub fn App.delete(mut a: App) {
     a.on = .None
 }
 
-/// The picture while riding. The layout has no places left of or above the window, so it is laid out tiny and blown up about a point that puts it there.
+/// The picture anywhere in the room. The layout has no places left of or above the window, so it is laid out tiny and blown up about a point that puts it there.
 priv fn riding(a: App, mut v: ui.View<Msg>) {
     let (l, t) = a.corner_at()
     let w = a.wide * a.zoom()
@@ -114,30 +114,10 @@ priv fn riding(a: App, mut v: ui.View<Msg>) {
     v.stack("ride", ui.Box { w: .Hug, h: .Hug, pad: at_pad(std.num.max(l, 0.0), std.num.max(t, 0.0)) }) { mut v => v.image_styled("frame", ui.Size { w: (w / up).to_f32(), h: (h / up).to_f32() }, ui.ImageId.external(FRAME), st) }
 }
 
-/// Inside: what is round the thing is darker, with a line in its colour, and the way back is at the top left.
-priv fn crumbs(a: App, mut v: ui.View<Msg>, room: f64) {
+/// Inside: the way back, at the top left.
+priv fn crumbs(a: App, mut v: ui.View<Msg>) {
     let .Some(id) = a.within else { return }
     let .Some(i) = a.h_.now.index(id) else { return }
-    let k = a.zoom()
-    let (x, y) = a.outside(a.eye.0, a.eye.1)
-    let w = a.span.0 * 1.35 * k
-    let h = a.span.1 * 1.35 * k
-    v.canvas("round", ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }) { mut c, _ =>
-        let shade = ui.Color.srgb(0u8, 0u8, 0u8, (0.42 * a.gone).to_f32())
-        let l = std.num.clamp(x - w, 0.0, a.wide_at())
-        let r = std.num.clamp(x + w, 0.0, a.wide_at())
-        let t = std.num.clamp(y - h, 0.0, room)
-        let b = std.num.clamp(y + h, 0.0, room)
-        block(mut c, 0.0, 0.0, a.wide_at(), t, shade)
-        block(mut c, 0.0, b, a.wide_at(), room, shade)
-        block(mut c, 0.0, t, l, b, shade)
-        block(mut c, r, t, a.wide_at(), b, shade)
-        let line = ui.canvas.StrokeStyle { width: 1.0, ink: tint(id).with_alpha((0.7 * a.gone).to_f32()) }
-        c.line(pt(l, t), pt(r, t), line)
-        c.line(pt(r, t), pt(r, b), line)
-        c.line(pt(r, b), pt(l, b), line)
-        c.line(pt(l, b), pt(l, t), line)
-    }
     let font = ui.Font.sized(12.5, 0u8)
     let back = v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 16u8, 0.86)), radius: 6.0, pad: ui.Insets.all(4.0) })
     let press = v.style(ui.Style { hover_bg: .Some(grey(58u8)), color: .Some(grey(205u8)), radius: 4.0, font })

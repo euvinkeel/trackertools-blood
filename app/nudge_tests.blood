@@ -1,0 +1,113 @@
+namespace app
+
+/// A film with a sketch of a hand going right, made from a real take.
+priv fn drawn_by_hand() -> App {
+    let a = film()
+    let t = core.Take {}
+    for i in 0..1200u64 { let s = i.to_f64() / 200.0; t.move_to(s, 300.0 + s * 150.0, 500.0); t.show(s, s * a.frames.rate(), true) }
+    a.takes.push((1, move t))
+    a.stroke = 2
+    let _ = a.add(core.Object { id: 0, name: "Sketch", first: 0, last: 200, kind: .Sketch { strokes: [1], feel: core.Feel {} } })
+    a.work()
+    show_at(mut a, 100)
+    a
+}
+priv fn show_at(mut a: App, f: u64) { a.player.scrub(a.frames, f); a.player.release(); a.player.shown = .Some(f) }
+priv fn spot(a: App, f: u64) -> (f64, f64) { let s = a.h_.now.place(a.paths, a.on ?? 0, f) ?? core.Seen { at: core.Pose {} }; a.outside(s.at.x, s.at.y) }
+priv fn take_hold(mut a: App, x: f64, y: f64) { a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} }) }
+
+test "dragging a sketch pulls the hand under it, smoothly, as one step of undo" {
+    let a = drawn_by_hand()
+    let (was, far) = (spot(a, 100), spot(a, 160))
+    let next = spot(a, 103)
+    take_hold(mut a, was.0, was.1)
+    a.on(.Move { x: was.0 + 5.0, y: was.1 + 60.0, mods: ui.Mods {} })
+    a.on(.Move { x: was.0 + 10.0, y: was.1 + 90.0, mods: ui.Mods {} })
+    let now = spot(a, 100)
+    assert std.f64.abs(now.0 - was.0 - 10.0) < 1.0 && std.f64.abs(now.1 - was.1 - 90.0) < 1.0
+    assert spot(a, 103).1 > next.1 + 70.0
+    assert std.f64.abs(spot(a, 160).0 - far.0) < 0.01 && std.f64.abs(spot(a, 160).1 - far.1) < 0.01
+    // Nothing is pinned: the hand itself went there.
+    assert a.h_.now.objects[0].pins.is_empty() && a.h_.now.objects[0].nudges.len() == 1
+    // The wheel reaches further, and the frame in hand stays where it was put.
+    let near = spot(a, 112).1
+    a.on(.Look { x: 0.0, y: 0.0, by: 1.2, mods: ui.Mods {} })
+    assert a.settings.reach > 0.45 && spot(a, 112).1 > near && std.f64.abs(spot(a, 100).1 - now.1) < 1.0
+    a.on(.Let)
+    a.on(.Undo)
+    assert spot(a, 100) == was && a.h_.now.objects[0].nudges.is_empty()
+    a.on(.Redo)
+    assert std.f64.abs(spot(a, 100).1 - now.1) < 1.0
+    // Pulled again, it is still one pull.
+    let here = spot(a, 100)
+    take_hold(mut a, here.0, here.1)
+    a.on(.Move { x: here.0, y: here.1 - 30.0, mods: ui.Mods {} })
+    assert std.f64.abs(spot(a, 100).1 - here.1 + 30.0) < 1.0 && a.h_.now.objects[0].nudges.len() == 1
+    a.on(.Escape)
+    assert std.f64.abs(spot(a, 100).1 - here.1) < 0.01
+}
+
+test "a dot of the path can be dragged, a click pulls nothing" {
+    let a = drawn_by_hand()
+    let p = spot(a, 130)
+    take_hold(mut a, p.0, p.1)
+    a.on(.Let)
+    assert a.h_.now.objects[0].nudges.is_empty()
+    take_hold(mut a, p.0, p.1)
+    a.on(.Move { x: p.0, y: p.1 - 50.0, mods: ui.Mods {} })
+    a.on(.Let)
+    let (n, y) = (spot(a, 130), spot(a, 100).1)
+    assert std.f64.abs(n.1 - p.1 + 50.0) < 1.0 && std.f64.abs(y - p.1) < 1.0
+}
+
+test "a frame held again with the Sketch tool takes its neighbours along, and with no reach it doesn't" {
+    for reach in [0.4f64, 0.0] {
+        let a = drawn_by_hand()
+        a.settings.reach = reach
+        let p = spot(a, 100)
+        let was = spot(a, 101).1
+        a.on(.Use { tool: .Sketch })
+        take_hold(mut a, p.0, p.1 + 80.0)
+        let now: u64 = 1_000_000_000
+        for _ in 0..100u64 { a.follow_on(now); now += 6_000_000 }
+        assert a.pulling() is .Some(_)
+        // The wheel doesn't move the picture under the hand.
+        let zoom = a.zoom()
+        if reach == 0.0 { a.on(.Look { x: 0.0, y: 0.0, by: 1.0 / 1.2, mods: ui.Mods {} }) }
+        assert a.zoom() == zoom
+        a.on(.Let)
+        assert std.f64.abs(spot(a, 100).1 - p.1 - 80.0) < 1.0
+        let moved = spot(a, 101).1 - was
+        assert if reach > 0.0 { moved > 70.0 } else { moved == 0.0 }
+        a.on(.Undo)
+        assert spot(a, 101).1 == was && a.h_.now.objects[0].nudges.is_empty()
+    }
+}
+
+test "Q and E step the speed, and auto speed goes by it" {
+    let a = drawn_by_hand()
+    a.on(.Speed { up: true })
+    assert a.speed == 1.5
+    for _ in 0..9u64 { a.on(.Speed { up: false }) }
+    assert a.speed == 0.1
+    let r = core.Range {}
+    let x = 1.0
+    for _ in 0..500u64 { x = r.ease(x, .Some(0.5), 2.0, 0.01) }
+    assert std.f64.abs(x - 1.0) < 0.001
+    for _ in 0..500u64 { x = r.ease(x, .Some(0.01), 2.0, 0.01) }
+    assert std.f64.abs(x - 0.5) < 0.001
+}
+
+test "inside a sketch its settings are there without selecting it, and what is further out can't be hit" {
+    let a = drawn_by_hand()
+    a.on(.Into)
+    a.look_along(1.0)
+    assert a.on is .None && a.tuned() is .Some(_)
+    a.on(.Dial { what: .Steady, to: 0.9 })
+    a.on(.Dialled)
+    let assert .Sketch { feel, .. } = a.h_.now.objects[0].kind
+    assert feel.steady < 0.5
+    a.on(.Lock { id: 1 })
+    a.on(.Dial { what: .Steady, to: 0.1 })
+    assert a.note == "It is locked."
+}

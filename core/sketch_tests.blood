@@ -99,7 +99,7 @@ test "playback slows on the way to something hard, and picks up slowly after it"
     assert wild < 0.9
 }
 
-test "the speed goes down quickly, up slowly, and never past what was chosen" {
+test "the speed goes down quickly, up slowly, and everything in the speed that was chosen" {
     let r = Range {}
     let rate = 1.0
     for _ in 0..60u64 { rate = r.ease(rate, .Some(0.1), 1.0, 0.01) }
@@ -108,8 +108,9 @@ test "the speed goes down quickly, up slowly, and never past what was chosen" {
     assert rate > 0.3 && rate < 0.65
     for _ in 0..600u64 { rate = r.ease(rate, .Some(100.0), 0.5, 0.01) }
     assert rate == 0.5
-    // Slower than the slowest was chosen: it stays there.
-    assert r.ease(0.125, .Some(0.25), 0.125, 0.01) == 0.125
+    // At half speed everything is half as fast.
+    for _ in 0..600u64 { rate = r.ease(rate, .Some(0.4), 0.5, 0.01) }
+    assert std.f64.abs(rate - 0.2) < 0.001
 }
 
 test "a take that only moves keeps the box's size" {

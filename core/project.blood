@@ -46,6 +46,8 @@ namespace core
     pub first: u64 = 0
     pub last: u64 = 0
     pub pins: Vec<Pin> = []
+    /// Where a sketch's hand is pulled to another place, in order.
+    pub nudges: Vec<Nudge> = []
     pub kind: Kind
     /// Not drawn on the picture.
     pub hidden: bool = false

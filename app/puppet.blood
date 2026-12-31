@@ -1,6 +1,6 @@
 /// The whole app without a window: `trackertools CLIP --headless`. Nothing appears on the screen, the mouse and keys stay yours, and no sound is played. Lines on standard input do what a person would, and each is answered with one line.
 ///
-///     move X Y [ctrl] [shift] [alt]      down X Y [right] [ctrl] ..      up X Y ..
+///     move X Y [ctrl] [shift] [alt]      down X Y [right | middle] [ctrl] ..      up X Y ..
 ///     key Enter [shift] ..               text words to type              wheel X Y POINTS [ctrl] ..
 ///     state       what the app is showing, as JSON
 ///     shot FILE   what the window would look like, as PNG
@@ -63,7 +63,7 @@ pub fn pulls(line: str) -> Vec<Pull> {
     if w.is_empty() { return [] }
     let rest = line.trim()[w[0].len()..line.trim().len()].trim().clone()
     let mods: u32 = 0
-    for i in 1..w.len() { mods = mods | (match w[i] { "ctrl" => 1u32, "shift" => 2u32, "alt" => 4u32, "right" => 0x10000u32, _ => 0u32 }) }
+    for i in 1..w.len() { mods = mods | (match w[i] { "ctrl" => 1u32, "shift" => 2u32, "alt" => 4u32, "right" => 0x10000u32, "middle" => 0x20000u32, _ => 0u32 }) }
     let (a, b) = (fine(w, 1), fine(w, 2))
     let over = Pull.Event { kind: ui.engine.EV_MOVE, mods: mods & 7, a, b }
     match w[0] {

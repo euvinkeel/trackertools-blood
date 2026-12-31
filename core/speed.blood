@@ -61,10 +61,9 @@ pub fn Range.suits(r: Range, look: Sight, f: u64, at: (u64) -> Option<Seen>) -> 
     best
 }
 
-/// The next speed, `dt` seconds on. `own` is the speed that was chosen: the fastest is that many times it, and with nothing to go by it is `own`.
+/// The next speed, `dt` seconds on. `own` is the speed that was chosen, and everything is measured in it: at 2, auto speed plays twice as fast as it otherwise would. With nothing to go by it is `own`.
 pub fn Range.ease(r: Range, rate: f64, suits: Option<f64>, own: f64, dt: f64) -> f64 {
-    let top = std.num.max(r.fastest * own, 0.02)
-    let aim = if suits is .Some(s) { std.num.clamp(s, std.num.min(r.slowest, top), top) } else { own }
+    let aim = std.num.max(if suits is .Some(s) { own * std.num.clamp(s, std.num.min(r.slowest, r.fastest), r.fastest) } else { own }, 0.05)
     let now = std.f64.ln(std.num.max(rate, 0.02))
     let to = std.f64.ln(aim)
     if std.f64.abs(to - now) < 0.001 { return aim }

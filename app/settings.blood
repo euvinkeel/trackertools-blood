@@ -6,13 +6,15 @@ namespace app
     pub loud: f64 = 0.7, pub mute: bool = false
     /// How slow and how fast auto speed may go, and how soon it finds something hard.
     pub pacing: core.Range = core.Range {}
+    /// Seconds around a frame of a sketch that come along when it is put right.
+    pub reach: f64 = 0.4
     /// Which sidebars are open, their widths, and the height of the tracks, 0 for as high as they need.
     pub tree: bool = true, pub panel: bool = true, pub left: f64 = 210.0, pub right: f64 = 250.0, pub low: f64 = 0.0
 }
 
 pub fn Settings.text(s: Settings) -> str {
     let size = match s.size { .Auto => "auto", .P720 => "720", .P1080 => "1080", .Original => "original" }
-    "proxy $size\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.tree { "" } else { "\nlist off" }}${if s.panel { "" } else { "\npanel off" }}\nleft ${s.left}\nright ${s.right}\ntracks ${s.low}\n"
+    "proxy $size\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.tree { "" } else { "\nlist off" }}${if s.panel { "" } else { "\npanel off" }}\nleft ${s.left}\nright ${s.right}\ntracks ${s.low}\n"
 }
 
 /// Reads what `text` wrote. Anything it doesn't know keeps its default.
@@ -36,6 +38,7 @@ pub fn Settings.parse(text: str) -> Settings {
                 s.pacing.slowest = std.num.clamp(after(line, "slowest ") ?? s.pacing.slowest, 0.1, 1.0)
                 s.pacing.fastest = std.num.clamp(after(line, "fastest ") ?? s.pacing.fastest, 0.25, 2.0)
                 s.pacing.keen = std.num.clamp(after(line, "sensitivity ") ?? s.pacing.keen, 0.5, 2.0)
+                s.reach = std.num.clamp(after(line, "reach ") ?? s.reach, 0.0, REACH)
                 s.left = std.num.clamp(after(line, "left ") ?? s.left, 140.0, 480.0)
                 s.right = std.num.clamp(after(line, "right ") ?? s.right, 200.0, 480.0)
                 s.low = std.num.clamp(after(line, "tracks ") ?? s.low, 0.0, 2000.0)

@@ -16,7 +16,7 @@ pub fn App.box_end(mut a: App, x: f64, y: f64) {
     let l = std.num.clamp(std.num.min(x, px), 0.0, a.wide)
     let t = std.num.clamp(std.num.min(y, py), 0.0, a.high)
     let e = core.Example { frame: f, x: l, y: t, w: std.num.clamp(std.num.max(x, px), 0.0, a.wide) - l, h: std.num.clamp(std.num.max(y, py), 0.0, a.high) - t }
-    if e.w < 4.0 || e.h < 4.0 { a.on = a.h_.now.under(a.paths, f, x, y, 9.0 / a.zoom()); return }
+    if e.w < 4.0 || e.h < 4.0 { a.on = a.under(x, y); return }
     if !a.paint.fresh && a.pattern() is .Some(p) && a.loose(p.0) && a.h_.now.index(p.0) is .Some(i) {
         // One look a frame: a new box takes the place of the old one.
         let looks: Vec<core.Example> = []

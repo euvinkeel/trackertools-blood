@@ -24,6 +24,8 @@ priv fn took(what: str, times: u64, f: () -> ()) needs { std.sys.Stdio } {
         // Ten minutes by hand.
         let k = Take {}
         for i in 0..300_000u64 { let at = i.to_f64() / 500.0; k.move_to(at, 500.0 + 200.0 * std.f64.sin(at), 400.0); if i % 3 == 0 { k.show(at, at * 60.0, true) } }
+        let n = Nudge { at: [Tug { frame: 9_000, x: 50.0, y: 50.0 }], reach: 0.5, takes: 1 }
+        took("the same with a frame of it pulled", 1) { => assert pulled(1, [k.clone()], [n.clone()], Feel {}, 60.0).seen.len() > 35_000 }
         took("a sketch of 36,000 frames", 1) { => assert sketched(1, [k.clone()], Feel {}, 60.0).seen.len() > 35_000 }
     }
 }

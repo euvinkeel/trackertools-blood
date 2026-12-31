@@ -8,7 +8,7 @@ pub struct Live { pub on: bool = false, id: Option<u64> = .None, take: core.Take
 }
 
 /// What an object's path was last worked out from.
-pub struct Made { id: u64, kind: core.Kind }
+pub struct Made { id: u64, kind: core.Kind, nudges: Vec<core.Nudge> }
 
 @derive(Copy, Eq) pub enum Knob { Delay, Steady, Jiggle, Pad, Brush, Dots }
 
@@ -84,7 +84,7 @@ pub fn App.follow_end(mut a: App) {
     let (mx, my) = a.mouse ?? (live.sx, live.sy)
     if end < 0.2 && std.f64.abs(mx - live.sx) + std.f64.abs(my - live.sy) < 4.0 {
         let (x, y) = a.inside(live.sx, live.sy)
-        a.on = a.h_.now.under(a.paths, a.seen(), x, y, 9.0 / a.zoom())
+        a.on = a.under(x, y)
         return
     }
     a.keep_ride(mut live.take)
@@ -108,7 +108,13 @@ pub fn App.follow_end(mut a: App) {
             // A correction made by hand gives way where the thing was followed again.
             let pins: Vec<core.Pin> = []
             for p in a.h_.now.objects[i].pins { if alone.at(p.frame) is .None { pins.push(p) } }
+            // The frames beside it come along, so there is no jump where it was followed again.
+            let nudges = a.h_.now.objects[i].nudges.clone()
+            if a.paths.index(id) is .Some(k) && core.eased(a.paths.all[k], alone, a.settings.reach, strokes.len() - 1) is .Some(e) { nudges.push(e) }
+            a.h_.hold()
             let _ = a.do(.Remake { id, kind: .Sketch { strokes: move strokes, feel }, first: std.num.min(first, a.h_.now.objects[i].first), last: std.num.max(last, a.h_.now.objects[i].last), pins: move pins })
+            let _ = a.do(.Nudge { id, nudges: move nudges })
+            let _ = a.h_.let_go()
         }
         .None => { let _ = a.add(core.Object { id: 0, name: a.named("Sketch"), first, last, kind: .Sketch { strokes: move strokes, feel } }) }
     }
@@ -121,17 +127,17 @@ pub fn App.work(mut a: App) {
     a.plan()
 }
 
-priv fn App.sketches(mut a: App) {
+fn App.sketches(mut a: App) {
     for i in 0..a.h_.now.objects.len() {
         let .Sketch { strokes, feel } = a.h_.now.objects[i].kind else { continue }
         let id = a.h_.now.objects[i].id
         let at: Option<u64> = .None
         for k in 0..a.made.len() { if a.made[k].id == id { at = .Some(k) } }
-        if at is .Some(k) && a.made[k].kind == a.h_.now.objects[i].kind { continue }
+        if at is .Some(k) && a.made[k].kind == a.h_.now.objects[i].kind && a.made[k].nudges == a.h_.now.objects[i].nudges { continue }
         let takes: Vec<core.Take> = []
         for n in strokes { for t in a.takes { if t.0 == n { takes.push(t.1.clone()) } } }
-        let p = core.sketched(id, takes, feel, a.frames.rate())
-        let m = Made { id, kind: a.h_.now.objects[i].kind.clone() }
+        let p = core.pulled(id, takes, a.h_.now.objects[i].nudges, feel, a.frames.rate())
+        let m = Made { id, kind: a.h_.now.objects[i].kind.clone(), nudges: a.h_.now.objects[i].nudges.clone() }
         a.paths.put(move p)
         if at is .Some(k) { a.made[k] = move m } else { a.made.push(move m) }
     }
@@ -140,7 +146,7 @@ priv fn App.sketches(mut a: App) {
 /// Turns one of a sketch's settings a step up or down, for the selected sketch and for those to come.
 pub fn App.turn_knob(mut a: App, what: Knob, up: bool) {
     if what is .Brush || what is .Dots { a.brush_knob(what is .Brush, up); return }
-    let sel = a.sketch()
+    let sel = a.tuned()
     let f = if sel is .Some(s) { s.2 } else { a.settings.feel }
     let by: f64 = if up { 1.0 } else { -1.0 }
     match what {

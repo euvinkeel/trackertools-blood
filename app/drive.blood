@@ -8,7 +8,7 @@ pub fn App.paced(a: App) -> Option<f64> { if a.live.paced && a.player.motion is 
 priv fn App.on_dial(a: App, rate: f64) -> f64 {
     let r = a.settings.pacing
     let top = r.fastest * a.live.own
-    let low = std.num.min(r.slowest, top)
+    let low = std.num.min(r.slowest * a.live.own, top)
     if top <= low { 1.0 } else { std.num.clamp(std.f64.ln(rate / low) / std.f64.ln(top / low), 0.0, 1.0) }
 }
 
@@ -52,11 +52,15 @@ priv fn drive_note(a: App, mut v: ui.View<Msg>) {
     let slow = ui.Color.from_rgb(AMBER, 1.0)
     let ink = if at > 0.9 { grey(225u8) } else { slow }
     // Above the shade that is round the thing.
+    // What the owner's own speed makes of it.
+    let times = if a.live.own == 1.0 { "" } else { "×${a.live.own}" }
+    let long = if times.is_empty() { 74.0 } else { 80.0 + v.measure_text(times, small()).to_f64() }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.stack("speed", ui.Box { style: over, pad: at_pad(std.num.max(a.wide_at() - 84.0, 0.0), 10.0), w: .Hug, h: .Hug }) { mut v =>
+    v.stack("speed", ui.Box { style: over, pad: at_pad(std.num.max(a.wide_at() - long - 10.0, 0.0), 10.0), w: .Hug, h: .Hug }) { mut v =>
         v.decorative()
-        v.row("note", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 16u8, 0.86)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Fixed { pt: 74.0 }, h: .Fixed { pt: 31.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        v.row("note", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 16u8, 0.86)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 31.0 }, align: .Center, gap: 6.0 }) { mut v =>
             speedometer(mut v, at, ink)
+            if !times.is_empty() { v.text("times", times, words(mut v, SOFT)) }
             v.text_box("rate", percent(rate), .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, 0u8), text_align: .Some(.Right) }))
         }
     }

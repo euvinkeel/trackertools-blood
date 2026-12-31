@@ -1,0 +1,42 @@
+namespace core
+
+/// A hand that follows something going right at 300 pixels a second for four seconds, 0.25 s late.
+priv fn straight() -> Take {
+    let t = Take {}
+    for i in 0..800u64 { let s = i.to_f64() / 200.0; t.move_to(s, 100.0 + (s - 0.25) * 300.0, 500.0); t.show(s, s * 60.0, true) }
+    t
+}
+/// The mouse held still on frame `f`.
+priv fn still(f: f64, x: f64, y: f64) -> Take { let t = Take {}; for i in 0..100u64 { let s = i.to_f64() / 200.0; t.move_to(s, x, y); t.show(s, f, false) }; t }
+priv fn y_at(p: Path, f: u64) -> f64 { (p.at(f) ?? Seen { at: Pose {} }).at.y }
+
+test "a pull takes the frames around along, less and less, and none further away" {
+    let n = Nudge { at: [Tug { frame: 100, x: 0.0, y: 80.0 }], reach: 0.5, takes: 1 }
+    let was = sketched(1, [straight()], Feel {}, 60.0)
+    let p = pulled(1, [straight()], [n], Feel {}, 60.0)
+    assert std.f64.abs(y_at(p, 100) - 580.0) < 2.0
+    assert std.f64.abs(y_at(p, 100 - 15) - 540.0) < 4.0 && std.f64.abs(y_at(p, 100 + 15) - 540.0) < 4.0
+    for f in 101..140u64 { assert y_at(p, f) <= y_at(p, f - 1) + 0.01 }
+    assert std.f64.abs(y_at(p, 60) - y_at(was, 60)) < 0.01 && std.f64.abs(y_at(p, 140) - 500.0) < 0.5
+    // What was followed later stays as the hand went.
+    assert pulled(1, [straight()], [Nudge { at: [Tug { frame: 100, x: 0.0, y: 80.0 }], reach: 0.5, takes: 0 }], Feel {}, 60.0) == was
+}
+
+test "a frame that is held again pulls its neighbours with it instead of leaving a spike" {
+    let old = sketched(1, [straight()], Feel {}, 60.0)
+    let again = still(100.0, 600.0, 580.0)
+    let part = sketched(0, [again.clone()], Feel {}, 60.0)
+    let assert .Some(n) = eased(old, part, 0.5, 1)
+    assert n.at.len() == 1 && n.at[0].frame == 100 && std.f64.abs(n.at[0].y - 80.0) < 1.0
+    let spike = sketched(1, [straight(), again.clone()], Feel {}, 60.0)
+    let p = pulled(1, [straight(), move again], [n], Feel {}, 60.0)
+    assert y_at(spike, 100) - y_at(spike, 101) > 70.0
+    assert y_at(p, 100) == y_at(spike, 100) && std.f64.abs(y_at(p, 100) - y_at(p, 101)) < 4.0 && std.f64.abs(y_at(p, 100) - y_at(p, 99)) < 4.0
+    assert eased(old, part, 0.0, 1) is .None
+}
+
+test "between two tugs that go the same way nothing goes further than they do" {
+    let n = Nudge { at: [Tug { frame: 10, x: 30.0, y: 0.0 }, Tug { frame: 14, x: 30.0, y: 0.0 }], reach: 1.0, takes: 1 }
+    for f in 10..15u64 { assert std.f64.abs(n.on(f.to_f64(), 60.0).0 - 30.0) < 0.5 }
+    assert n.on(100.0, 60.0) == (0.0, 0.0)
+}

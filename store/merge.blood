@@ -79,7 +79,10 @@ priv fn one(base: Option<core.Object>, mine: Option<core.Object>, theirs: Option
     let q = m.clone()
     if m.name == b.name { q.name = t.name.clone() }
     if m.guide == b.guide { q.guide = t.guide }
-    if m.kind == b.kind { q.kind = t.kind.clone() }
+    // Nudges count a sketch's takes, so the two go together.
+    if m.kind == b.kind && m.nudges == b.nudges { q.kind = t.kind.clone(); q.nudges = t.nudges.clone() }
+    if m.hidden == b.hidden { q.hidden = t.hidden }
+    if m.locked == b.locked { q.locked = t.locked }
     if m.first == b.first { q.first = t.first }
     if m.last == b.last { q.last = t.last }
     if q.first > q.last { q.first = m.first; q.last = m.last }

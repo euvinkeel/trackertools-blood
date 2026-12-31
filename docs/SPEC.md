@@ -145,16 +145,15 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 |---|---|
 | Drag anywhere on the ruler | Scrub |
 | Wheel on the timeline / Shift+wheel / Ctrl+wheel | Zoom at the pointer / pan / scroll the tracks |
-| Wheel on the video / middle drag | Zoom / pan |
+| Wheel on the video / middle drag | Zoom / pan, also far past the edges, onto a dotted background. A double click there fits it again |
 | Space, or J K L | Play, or shuttle |
-| , and . | Slower and faster |
+| Q / E, or , and . | Slower and faster, also while following something |
 | Left / Right, with Shift | Step a frame, or ten |
 | S / P / T / D / M | Sketch / Paint / Pattern / Point / Media |
 | [ and ], or Ctrl+wheel | Brush size |
-| E | Auto speed on or off |
 | F2 | Rename |
-| Enter, or a double click | Go inside the object |
-| Shift+Enter | Out one level |
+| Tab, Enter, or a double click | Go inside the object |
+| Shift+Tab, or Shift+Enter | Out one level |
 | Escape | Leaves the tool, then the selection, then one level |
 | I / O | In and out points |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
@@ -177,11 +176,11 @@ Everything on the timeline is an object: a bar with a start, an end, and a posit
 
 - Press M to add Media. (Blood can't take files dropped on a window on Windows yet.) Drag a bar to move it, drag an end to trim it. Ends snap to the playhead and to other bars.
 - **Any object can follow any other.** Drag a logo's bar onto "Car" and the logo sticks to the car. This one rule replaces the Rust app's subjects, members, layers and nested views.
-- **You can always correct by hand.** Drag any object on the video to pin it on that frame. The path bends to pass through the pin.
+- **You can always correct by hand.** Drag any object on the video to pin it on that frame. The path bends to pass through the pin. A sketch is pulled instead (section 6).
 
 ```
 Project { video, objects, in, out }
-Object  { id, name, color, follows: Option<Id>, guide: Option<Id>, first, last, pins, kind }
+Object  { id, name, color, follows: Option<Id>, guide: Option<Id>, first, last, pins, nudges, kind }
 Kind    = Sketch { strokes } | Paint { strokes } | Pattern { looks } | Point | Media { file, size }
 ```
 
@@ -192,7 +191,7 @@ Kind    = Sketch { strokes } | Paint { strokes } | Pattern { looks } | Point | M
 
 One function answers "where is this object on this frame?" The viewport, timeline and export all use it.
 
-**Undo** keeps the earlier project values. **Saving** writes the project as one readable JSON file, automatically. Tracking results are large, so they live in separate files that can be recomputed.
+**Undo** keeps the earlier project values. **Saving** writes the project as one readable JSON file, automatically, in `%LOCALAPPDATA%\trackertools-blood\projects`, in a folder for each video. Opening the same video brings the work back, also after it was moved. The start screen (without a video, or with the Open button) shows the last 12, with a picture. Tracking results are large, so they live in separate files that can be recomputed.
 
 ---
 
@@ -203,14 +202,16 @@ Hold the mouse on something and follow it while the video plays. This carries ov
 - **The size is measured, not set.** The box grows where your hand jiggles or races.
 - **Your hand's delay is removed**, and the path is smoothed without adding any.
 - **Pause and hold** to redo one frame. Sketch again over a stretch to replace it.
-- **Auto speed** (E): playback slows down before a hard part and speeds up slowly after it. It knows what is coming from the thing you are inside of, or from the last time you followed the same thing: how sharply it swerves in the next second, and where the box grew. Slowest, fastest and sensitivity are settings. The sound slows along. A first sketch plays at normal speed: reacting to the hand alone was worse than simply playing slower.
+- **What is beside it comes along.** The frames up to *Reach* seconds away (0.4 at first) are pulled too, less and less, as with proportional editing in Blender. With the Select tool, drag the point, the box or any dot of the path. The wheel changes the reach while you drag, and a hill on the timeline shows it. At 0 only that frame changes.
+- **A pull moves the hand, not the path.** The mouse's own movement is shifted, and the path, the smoothing and the box are worked out from it again. The recording itself never changes: pulls are a list in the project.
+- **Auto speed**: playback slows down before a hard part and speeds up slowly after it. It knows what is coming from the thing you are inside of, or from the last time you followed the same thing: how sharply it swerves in the next second, and where the box grew. Slowest, fastest and sensitivity are settings. The sound slows along. Your own speed (Q and E) multiplies what it picks, so at 150% everything is half as fast again. A first sketch plays at normal speed: reacting to the hand alone was worse than simply playing slower.
 - **The raw hand movement is kept**, so every setting can be changed afterwards.
 
 The mouse is read once per screen refresh. Tests showed that is enough even at 60 Hz.
 
-**Sketches inside sketches.** Follow something roughly, then press Enter to go inside. The picture now rides along with it and zooms in, so the thing stands nearly still and your hand only has to follow what is left. Sketch again in there for the fine part, as deep as you like.
+**Sketches inside sketches.** Follow something roughly, then press Tab to go inside. The picture now rides along with it and zooms in, so the thing stands nearly still and your hand only has to follow what is left. Sketch again in there for the fine part, as deep as you like.
 
-- What is round it is darker, with a line in its colour. `Video › Runner › Hand` at the top left shows where you are, and each name is a way back.
+- Only its own box is shown, not those of what it is inside of itself. With nothing selected, the sidebar has its settings. `Video › Runner › Hand` at the top left shows where you are, and each name is a way back.
 - Going in and out glides for 0.3 seconds. The zoom stays the same while you are inside: a zoom that breathes would change what your hand means.
 - Every tool works in there, and what you make belongs there.
 - A hand movement counts by its size on screen, so the settings feel the same at every depth.
@@ -355,3 +356,4 @@ Steps 1 to 6 are built.
 | Keep the dumb template tracker (you circled the cursor tracker) | One Pattern tool covers both, section 7 |
 | New private repo | `trackertools-blood` |
 | Scattered buttons; a list like an explorer, settings on the side, tools on top, real tracks, a volume slider, auto speed | Section 4, and auto speed in section 6 |
+| Q and E for the speed, relative; Tab in, Shift+Tab out; pan far past the edges; proportional editing of the hand under a sketch; recent projects | Sections 4, 5 and 6 |

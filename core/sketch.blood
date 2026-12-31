@@ -320,12 +320,17 @@ pub fn Take.now(t: Take, feel: Feel) -> Option<Seen> {
 }
 
 /// A sketch's whole path: each take laid over the ones before it, on the frames it visited. Then every box grows to cover its neighbours.
-pub fn sketched(id: u64, takes: [Take], feel: Feel, fps: f64) -> Path {
+pub fn sketched(id: u64, takes: [Take], feel: Feel, fps: f64) -> Path { pulled(id, takes, [], feel, fps) }
+
+/// The same, with the hand pulled by nudges.
+pub fn pulled(id: u64, takes: [Take], nudges: [Nudge], feel: Feel, fps: f64) -> Path {
     let lo = std.u64.MAX
     let hi: u64 = 0
     let all: Vec<(u64, Vec<Option<Seen>>)> = []
-    for t in takes {
-        let (first, v) = t.path(feel, fps)
+    for k in 0..takes.len {
+        let mine: Vec<Nudge> = []
+        for n in nudges { if k < n.takes { mine.push(n.clone()) } }
+        let (first, v) = if mine.is_empty() { takes[k].path(feel, fps) } else { takes[k].nudged(mine, feel.lag, fps).path(feel, fps) }
         for i in 0..v.len() { if v[i] is .Some(_) { lo = std.num.min(lo, first + i); hi = std.num.max(hi, first + i) } }
         all.push((first, move v))
     }

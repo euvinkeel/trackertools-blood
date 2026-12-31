@@ -98,12 +98,14 @@ pub fn Project.pin_for(p: Project, paths: Paths, id: u64, f: u64, at: Pose) -> P
     Pin { frame: f, at }
 }
 
-/// The object under `x`, `y` on frame `f`, within `near` pixels. The smallest wins, so a small thing in front of a big one can be reached.
-pub fn Project.under(p: Project, paths: Paths, f: u64, x: f64, y: f64, near: f64) -> Option<u64> {
+priv fn any(all: [u64], id: u64) -> bool { for x in all { if x == id { return true } }; false }
+
+/// The object under `x`, `y` on frame `f`, within `near` pixels. The smallest wins, so a small thing in front of a big one can be reached. Those in `not` can't be.
+pub fn Project.under(p: Project, paths: Paths, f: u64, x: f64, y: f64, near: f64, not: [u64]) -> Option<u64> {
     let best: Option<u64> = .None
     let least = std.f64.MAX
     for o in p.objects {
-        if o.hidden || o.locked { continue }
+        if o.hidden || o.locked || any(not, o.id) { continue }
         let .Some(s) = p.place(paths, o.id, f) else { continue }
         let q = Pose { x: s.at.x, y: s.at.y, scale: 1.0, turn: if o.tracked() { 0.0 } else { s.at.turn } }.within(Pose { x, y })
         let l = std.num.max(s.l, near)
