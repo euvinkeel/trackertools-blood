@@ -292,3 +292,25 @@ test "after a sharp picture, a jump asks for the proxy's pictures again" {
     a.on(.Hold { x: 505.0, y: 10.0, button: .Left })
     assert a.player.aim == 50 && !a.is_sharp()
 }
+
+test "the start screen goes on with the last work, says when a video is gone, and lets nothing else through" {
+    let s = Bare { a: opened() }
+    s.a.name = "now.mp4"
+    let one: fn(str, bool) -> Lately = { video, there => Lately { what: store.Recent { dir: "d", video: video.clone(), things: 2, at: 0, there } } }
+    s.a.lately = [one("c:/v/last.mp4", true), one("c:/gone.mp4", false)]
+    s.a.on(.Home)
+    assert s.a.asks.contains(Ask.Home)
+    s.a.home = true
+    s.a.asks = []
+    let _ = s.a.add(core.Object { id: 0, name: "x", last: 9, kind: .Point })
+    press(mut s, .Delete, ui.Mods {})
+    press(mut s, .Char { ch: 32 }, ui.Mods {})
+    assert s.a.h_.now.objects.len() == 1 && s.a.player.motion is .Rest && s.a.home
+    s.a.on(.GoOn { i: 1 })
+    assert s.a.to == .None && s.a.trouble is .Some(_)
+    press(mut s, .Enter, ui.Mods {})
+    assert s.a.to == .Some("c:/v/last.mp4") && s.a.asks.contains(Ask.Go)
+    press(mut s, .Escape, ui.Mods {})
+    assert !s.a.home
+    assert ago(30_000_000_000) == "just now" && ago(3_600_000_000_000) == "1 hour ago" && ago(49 * 3_600_000_000_000) == "2 days ago"
+}

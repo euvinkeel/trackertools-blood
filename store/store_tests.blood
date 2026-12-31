@@ -103,3 +103,28 @@ test "a project that can't be read is kept before anything is written over it" {
         assert std.sys.Fs.read_text("${a.dir}/project.unread-77.json")? == "{\"format\": 2}"
     }
 }
+
+test "what was worked on lately comes newest first, without empty projects, and with its picture" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path().replace("\\", "/")
+        assert recent(root, 9).is_empty()
+        let n: i64 = 0
+        for name in ["old", "new", "empty"] {
+            n += 1
+            let (s, p, _) = Store.open(root, "$root/$name.mp4", 1, "")
+            std.sys.Fs.make_dir_all(s.dir)?
+            assert s.write(if name == "empty" { p } else { made(p, [.Add { object: point("a", 1.0) }]) })
+            std.sys.Fs.set_times("${s.dir}/project.json", .Omit, .At(std.time.Timestamp { ns: n * 1_000_000_000_000 }))?
+            if name == "new" { s.picture(Vec.filled<u8>(100 * 200 * 4, 90u8), 100, 200) }
+        }
+        std.sys.Fs.write_atomic("$root/old.mp4", "x")?
+        let all = recent(root, 9)
+        assert all.len() == 2 && all[0].video == "$root/new.mp4" && !all[0].there && all[1].there && all[1].things == 1
+        assert all[1].picture() is .None && recent(root, 1).len() == 1
+        // A tall picture stands in the middle, with black beside it.
+        let assert .Some(px) = all[0].picture()
+        assert px[0] == 0u8 && px[(72 * 256 + 128) * 4] == 90u8
+    }
+}

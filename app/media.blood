@@ -2,7 +2,7 @@
 namespace app
 
 /// The first and last slots for them.
-priv const SLOTS: (u32, u32) = (10u32, 60u32)
+priv const SLOTS: (u32, u32) = (10u32, 48u32)
 
 /// What one object has there: picture `up` of its file, turned and scaled like this.
 pub struct Card { id: u64, file: str, slot: u32, up: Option<u64> = .None, turn: f64 = 0.0, scale: f64 = 1.0 }

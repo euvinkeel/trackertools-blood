@@ -106,7 +106,7 @@ pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, 
 
 /// What the app is showing.
 @derive(std.Json) struct Showing {
-    video: str, frames: u64, frame: u64, ready: f64, playing: bool, rate: f64, sharp: bool
+    home: bool, recent: u64, video: str, frames: u64, frame: u64, ready: f64, playing: bool, rate: f64, sharp: bool
     /// The picture on screen: `x = left + zoom * video x`, in points.
     zoom: f64, left: f64, top: f64
     width: f64, height: f64
@@ -130,7 +130,7 @@ pub fn App.state(a: App, copied: str) -> str {
     left += a.left_()
     top += TOP
     std.json.encode(Showing {
-        video: a.name.clone(), frames: a.frames.len(), frame: f, ready: a.built, playing: a.player.motion is .Play { .. }, rate: if a.player.motion is .Play { rate } { rate } else { a.speed }, sharp: a.sharp
+        home: a.home, recent: a.lately.len(), video: a.name.clone(), frames: a.frames.len(), frame: f, ready: a.built, playing: a.player.motion is .Play { .. }, rate: if a.player.motion is .Play { rate } { rate } else { a.speed }, sharp: a.sharp
         zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.time_tall(), lanes: NAMES
         tool: "${a.tool}", selected: a.on, inside: a.within
         note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"

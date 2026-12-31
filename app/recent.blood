@@ -1,0 +1,81 @@
+/// The start screen: what was worked on lately, to go on with. It also opens over a video, with Open.
+namespace app
+
+/// How many are shown, each with a slot for its picture on the graphics card.
+priv const LATELY: u64 = 12
+priv const FACES: u32 = 49u32
+/// A card's width, its picture's height, and all of its height.
+priv const CARD: f64 = 232.0
+priv const FACE: f64 = 130.0
+priv const TALL: f64 = 178.0
+
+/// Something worked on lately. `seen`: its picture is on the graphics card.
+pub struct Lately { pub what: store.Recent, pub seen: bool = false }
+
+/// Looks again what there is, and puts the pictures on the graphics card.
+fn App.look_back(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, root: str) needs { ui.WindowHost, std.sys.Fs } {
+    a.lately = []
+    for what in store.recent(root, LATELY) {
+        let seen = false
+        let slot = ui.ExternalSlot { raw: FACES + a.lately.len().to_u32() }
+        if what.picture() is .Some(px) { let _ = r.with_window(ui.app.MAIN) { mut w => seen = w.upload_external(slot, px, store.LOOK_W, store.LOOK_H, ui.PixelOrder.Rgba8) } }
+        a.lately.push(Lately { what: what.clone(), seen })
+    }
+}
+
+/// Goes on with number `i` of the list.
+pub fn App.go_on(mut a: App, i: u64) {
+    if i >= a.lately.len() { return }
+    let to = a.lately[i].what.clone()
+    if !to.there { a.trouble = .Some("${to.video} isn't there any more. Open it from its new place, and your work comes back."); return }
+    if to.video == a.h_.now.video && !a.name.is_empty() { a.home = false; return }
+    a.trouble = .None
+    a.to = .Some(to.video)
+    a.asks.push(.Go)
+}
+
+/// How long ago, `ns` nanoseconds.
+pub fn ago(ns: i64) -> str {
+    let m = std.num.max(ns, 0) / 60_000_000_000
+    let some: fn(i64, str) -> str = { n, what => if n == 1 { "1 $what ago" } else { "$n ${what}s ago" } }
+    if m < 1 { "just now" } else if m < 60 { some(m, "minute") } else if m < 1440 { some(m / 60, "hour") } else if m < 2880 { "yesterday" } else if m < 43_200 { some(m / 1440, "day") } else if m < 525_600 { some(m / 43_200, "month") } else { some(m / 525_600, "year") }
+}
+
+priv fn start_screen(a: App, mut v: ui.View<Msg>) {
+    let across = std.num.clamp(std.f64.floor((a.vw - 48.0 + 14.0) / (CARD + 14.0)), 1.0, 4.0).to_u64()
+    let wide = across.to_f64() * (CARD + 14.0) - 14.0
+    let left = std.num.max((a.vw - wide) / 2.0, 12.0)
+    let back = v.style(ui.Style { bg: .Some(grey(17u8)), clip_children: true, pad: ui.Insets { left: left.to_f32(), top: 34.0, right: 0.0, bottom: 24.0, specified: true } })
+    v.scroll("start", ui.Box { style: back, w: .Fill, h: .Fixed { pt: std.num.max(a.vh - TOP, 10.0).to_f32() }, gap: 14.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("recent", if a.lately.is_empty() { "Open a video to start" } else { "Recent" }, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(18.0, 2u8) }))
+            v.space()
+            if !a.name.is_empty() { button(mut v, "back", "  Back to ${shorter(mut v, a.name, 160.0)}  ", 0.0, false, .Home) }
+            button(mut v, "open", "  Open a video…  ", 0.0, true, .Open)
+        }
+        if a.trouble is .Some(why) { v.text_box("trouble", why, .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
+        for row in 0..(a.lately.len() + across - 1) / across {
+            v.row_ix(row, ui.Box { w: .Hug, h: .Hug, gap: 14.0 }) { mut v =>
+                for i in row * across..std.num.min((row + 1) * across, a.lately.len()) { card(a, mut v, i) }
+            }
+        }
+    }
+}
+
+priv fn card(a: App, mut v: ui.View<Msg>, i: u64) {
+    let of = a.lately[i].what.clone()
+    let name = of.video[(last(of.video, 47u8) ?? 0)..of.video.len()].clone()
+    let st = v.style(ui.Style { bg: .Some(grey(27u8)), hover_bg: .Some(grey(40u8)), radius: 8.0, clip_children: true })
+    v.col_ix(i, ui.Box { style: st, w: .Fixed { pt: CARD.to_f32() }, h: .Fixed { pt: TALL.to_f32() } }) { mut v =>
+        if a.lately[i].seen { v.image_styled("face", ui.Size { w: CARD.to_f32(), h: FACE.to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: FACES + i.to_u32() }), v.style(ui.Style { opacity: if of.there { 1.0 } else { 0.35 } })) }
+        else {
+            v.stack("none", ui.Box { style: v.style(ui.Style { bg: .Some(grey(21u8)), pad: at_pad(CARD / 2.0 - 8.0, FACE / 2.0 - 8.0) }), w: .Fixed { pt: CARD.to_f32() }, h: .Fixed { pt: FACE.to_f32() } }) { mut v => icon(mut v, "icon", .Media, grey(74u8)) }
+        }
+        v.col("words", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0) }), w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            v.text("name", shorter(mut v, name, CARD - 20.0), words(mut v, if of.there { BRIGHT } else { FAINT }))
+            let when = ago(a.wall - of.at)
+            v.text("when", if !of.there { "The video isn't there any more" } else if of.things == 1 { "1 object, $when" } else { "${of.things} objects, $when" }, words(mut v, FAINT))
+        }
+    }
+    v.on_click(.GoOn { i })
+}

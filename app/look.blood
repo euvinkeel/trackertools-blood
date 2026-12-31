@@ -21,6 +21,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         let whole: Option<str> = .None
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             top(a, mut v)
+            if a.home { start_screen(a, mut v); return }
             v.row("middle", ui.Box { w: .Fill, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
                 tree(a, mut v)
                 v.stack("picture", ui.Box { w: .Fixed { pt: a.wide_at().to_f32() }, h: .Fill }) { mut v => stage(a, mut v) }

@@ -22,7 +22,7 @@ pub fn main() -> u8 {
         let shop = store.Store {}
         let lines = std.sync.Channel.new<str>(1024)
         defer std.sync.Channel.release(move lines)
-        let next: Option<str> = .Some(if args.len() > 0 { args[0].replace("\\", "/") } else { "" })
+        let next: Option<str> = .Some(if args.len() > 0 && !args[0].starts_with("--") { args[0].replace("\\", "/") } else { "" })
         let .Some(tools) = video.find_tools() else {
             a.trouble = .Some("FFmpeg isn't installed. Install it, or set TT_FFMPEG to its folder.")
             let _ = session(mut r, mut a, mut check, mut puppet, lines, "", video.Tools { ffmpeg: "", ffprobe: "" }, root, brain, mut shop)
@@ -79,6 +79,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.built = 0.0
     a.sharp = false
     a.told = .None
+    a.home = path.is_empty()
+    if a.home { a.look_back(mut r, root) }
     if !tools.ffmpeg.is_empty() { a.trouble = unread }
     let next: Option<str> = .None
     let places = "$root/proxies"
@@ -128,6 +130,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                     .Save => save_json(mut a, path)
                     .Reopen => { next = .Some(path.clone()); a.again = true }
+                    .Home => { a.look_back(mut r, root); a.home = true }
+                    .Go => { next = std.mem.replace(mut a.to, .None); a.again = false }
                     .Open => {
                         match puppet.pick("Video", win.VIDEOS) {
                             .Chosen { path: p } => { next = .Some(p.replace("\\", "/")); a.again = false }
@@ -159,6 +163,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         std.sync.Channel.close(call)
         for c in cards { empty_slot(mut r, c.slot) }
         a.save(mut shop, true)
+        if !a.again { reel.with { mut q => for i in 0..q.pictures.len() { if a.player.shown == .Some(q.pictures[i].frame) && !q.pictures[i].px.is_empty() { shop.picture(q.pictures[i].px, q.pictures[i].w, q.pictures[i].h); break } } } }
         while a.unsaved is .Some(why) {
             if puppet.on || !win.retry("$why Your last changes will be lost.") { break }
             a.save(mut shop, true)
@@ -206,6 +211,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     s.then = now
     let scale: f64 = 1.0
     if r.window(ui.app.MAIN) is .Some(w) { a.vw = std.num.max(w.w.to_f64(), 1.0); a.vh = w.h.to_f64(); scale = w.scale.to_f64() }
+    a.wall = std.sys.Clock.wall().ns
     a.fit()
     a.sharp = a.is_sharp()
     if check.drive(mut a, now) is .Some(line) {

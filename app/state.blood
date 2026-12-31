@@ -4,6 +4,8 @@ namespace app
 @derive(Copy, Eq, Show) pub enum Tool { Select, Sketch, Paint, Pattern, Point }
 
 pub enum Msg {
+    /// The start screen, or back from it; and going on with one of what is on it.
+    Home, GoOn { i: u64 }
     Open, Size { to: core.Size }, Pace { to: core.Pace }, Slices
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     // The mouse on the picture and on the timeline, in points from that area's corner.
@@ -45,7 +47,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Media, Reopen, Settings, Install, Retry, Copy, Save }
+@derive(Copy, Eq) pub enum Ask { Open, Home, Go, Media, Reopen, Settings, Install, Retry, Copy, Save }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -128,6 +130,11 @@ pub struct App {
     pub mouse: Option<(f64, f64)> = .None
     /// How far the bars are scrolled up.
     pub rolled: f64 = 0.0
+    /// The start screen is up. What is on it, the time it is, in nanoseconds, and the video to go on with.
+    pub home: bool = false
+    pub lately: Vec<Lately> = []
+    pub wall: i64 = 0
+    pub to: Option<str> = .None
     /// The slider in hand.
     pub turning: Option<Dial> = .None
     /// The settings when it was taken, and how far the mouse is from its middle, of its length.
@@ -329,12 +336,24 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64, long: i64) {
 }
 
 pub fn App.on(mut a: App, move msg: Msg) {
+    // Under the start screen nothing is changed that can't be seen.
+    if a.home {
+        match msg {
+            .Home | .GoOn { .. } | .Open => {}
+            .Into => { a.go_on(0); return }
+            .Escape => { a.home = a.name.is_empty(); return }
+            .Use { .. } => { if a.name.is_empty() { return }; a.home = false }
+            _ => return
+        }
+    }
     let ready = a.frames.len() > 0
     match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
     if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
     if a.stuck(msg) { a.note = "It is locked."; return }
     match move msg {
+        .Home => if a.home { if !a.name.is_empty() { a.home = false } } else { a.player.rest(); a.asks.push(.Home) }
+        .GoOn { i } => a.go_on(i)
         .Open => a.asks.push(.Open)
         .Media => if ready { a.asks.push(.Media) }
         .Size { to } => if to != a.settings.size { a.settings.size = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }

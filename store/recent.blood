@@ -1,0 +1,67 @@
+/// What was worked on lately. There is no list to keep right: every project says which video it is of, and its file when it was last changed.
+namespace store
+
+/// How big the picture kept beside a project is.
+pub const LOOK_W: u64 = 256
+pub const LOOK_H: u64 = 144
+
+/// `at`: when it was last changed, in nanoseconds. `there`: the video is still where it was.
+@derive(Eq) pub struct Recent { pub dir: str, pub video: str, pub things: u64, pub at: i64, pub there: bool }
+
+/// The newest `most` projects in `root` with something in them, the newest first.
+pub fn recent(root: str, most: u64) -> Vec<Recent> needs { std.sys.Fs } {
+    let out: Vec<Recent> = []
+    let all: Vec<(i64, str)> = []
+    for e in std.sys.Fs.list("$root/projects") catch { std.sys.IoError { .. } => return out } {
+        let dir = "$root/projects/${e.name}"
+        let m = stamp(dir)
+        if m != (Mark {}) { all.push((m.at, move dir)) }
+    }
+    all.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    for (at, dir) in all {
+        if out.len() == most { break }
+        let .Some(p) = core.Project.read(std.sys.Fs.read_text("$dir/project.json") catch { _ => "" }) else { continue }
+        if p.objects.is_empty() || p.video.is_empty() { continue }
+        let there = try { let _ = std.sys.Fs.stat(p.video)?; true } catch { std.sys.IoError { .. } => false }
+        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), at, there })
+    }
+    out
+}
+
+/// Keeps a small picture beside the project, if there is a project: `w` x `h` pixels of red, green, blue and one more.
+pub fn Store.picture(s: Store, px: [u8], w: u64, h: u64) needs { std.sys.Fs } {
+    if stamp(s.dir) == (Mark {}) || w == 0 || h == 0 || px.len() < w * h * 4 { return }
+    // A picture that isn't worth having is no reason to bother anyone.
+    try { std.sys.Fs.write_atomic("${s.dir}/look.rgba", little(px, w, h))? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// All of a picture, made small, with black beside or above it where its shape is another.
+pub fn little(px: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled<u8>(LOOK_W * LOOK_H * 4, 0u8)
+    let k = std.num.max(w.to_f64() / LOOK_W.to_f64(), h.to_f64() / LOOK_H.to_f64())
+    let left = (LOOK_W.to_f64() - w.to_f64() / k) / 2.0
+    let top = (LOOK_H.to_f64() - h.to_f64() / k) / 2.0
+    for y in 0..LOOK_H { for x in 0..LOOK_W {
+        let o = (y * LOOK_W + x) * 4
+        out[o + 3] = 255u8
+        let sum: [u64; 3] = [0, 0, 0]
+        let n: u64 = 0
+        // Sixteen looks spread over what this pixel covers.
+        for j in 0..4u64 { for i in 0..4u64 {
+            let u = (x.to_f64() + (i.to_f64() + 0.5) / 4.0 - left) * k
+            let v = (y.to_f64() + (j.to_f64() + 0.5) / 4.0 - top) * k
+            if u < 0.0 || v < 0.0 || u >= w.to_f64() || v >= h.to_f64() { continue }
+            let p = (v.to_u64() * w + u.to_u64()) * 4
+            for c in 0..3u64 { sum[c] += px[p + c].to_u64() }
+            n += 1
+        } }
+        if n > 0 { for c in 0..3u64 { out[o + c] = (sum[c] / n).to_u8() } }
+    } }
+    out
+}
+
+/// The picture beside a project, if it has one.
+pub fn Recent.picture(r: Recent) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let px = std.sys.Fs.read("${r.dir}/look.rgba") catch { std.sys.IoError { .. } => return .None }
+    if px.len() == LOOK_W * LOOK_H * 4 { .Some(move px) } else { .None }
+}
