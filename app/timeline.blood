@@ -1,34 +1,240 @@
-/// The timeline: the cache, the ruler, the sound, and a bar for every object.
+/// The timeline: the ruler, then a track for the video, one for the sound, and one for every object. Each has its name in front.
+///
+/// `App.rows` says which object is on which row, for all of it. Names and tracks are drawn from the same numbers, so they line up.
 namespace app
+
+/// The mouse on the names, in points from the first track's corner, so `x` is below 0 there; or over the tracks with nothing held.
+pub enum Tracked { Down { x: f64, y: f64, clicks: u32 }, At { x: f64, y: f64 }, Gone }
+
+pub struct Tracks {
+    mouse: Option<(f64, f64)> = .None
+    /// How many objects have no row, being inside something folded. Kept because the picture's size depends on it, and that is asked for very often.
+    shut: u64 = 0
+    /// What was selected when the tracks last looked.
+    last: Option<u64> = .None
+    strip: Strip = Strip {}
+}
+
+fn on_film(y: f64) -> bool { y >= CACHE + RULER && y < CACHE + RULER + FILM }
+
+/// How far a name is set in for each thing it is inside of.
+priv fn App.inset(a: App, deep: u64) -> f64 { std.num.min(deep.to_f64() * 12.0, 60.0) }
+
+/// The name under the mouse, and what of it.
+fn App.name_hit(a: App, x: f64, y: f64) -> Option<(u64, Part)> {
+    if x < -NAMES || x >= 0.0 { return .None }
+    let r = a.rows()
+    let .Some(row) = r.at(y) else { return .None }
+    let id = a.h_.now.objects[r.all[row]].id
+    let l = a.inset(a.h_.now.above(id).len()) - NAMES
+    .Some((id, if x > -RIM - PRESS { Part.Eye } else if x > -RIM - 2.0 * PRESS { Part.Lock } else if x < l + 22.0 && a.holds_any(id) { Part.Fold } else { Part.Name }))
+}
+
+/// Is the mouse on the bar that scrolls the tracks?
+fn App.roll_bar(a: App, x: f64, y: f64) -> bool { let r = a.rows(); x > a.lanes() - 10.0 && y >= HEAD && r.all.len().to_f64() * r.each > a.rows_tall() }
+
+fn App.track_on(mut a: App, move what: Tracked) {
+    match what {
+        .At { x, y } => { a.tracks.mouse = .Some((x, y)) }
+        .Gone => { a.tracks.mouse = .None }
+        .Down { x, y, clicks } => {
+            a.note = ""
+            a.tracks.mouse = .Some((x, y))
+            if on_film(y) && clicks == 2 { a.enter(.None) }
+            let .Some(h) = a.name_hit(x, y) else { if y >= HEAD { a.on = .None }; return }
+            let id = h.0
+            match h.1 {
+                .Fold => a.on(.Fold { id })
+                .Eye => a.on(.Hide { id })
+                .Lock => a.on(.Lock { id })
+                _ => {
+                    if clicks == 2 { a.enter(.Some(id)); return }
+                    a.on = .Some(id)
+                    if a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].locked { return }
+                    // Its bar is held from here, but stays on its frames: names only go up and down.
+                    a.h_.hold()
+                    a.grab = .Bar { id, grip: .Body, at: a.lens.frame(0.0), y, up: false }
+                }
+            }
+        }
+    }
+}
+
+/// Every refresh: what was selected somewhere else comes into view, and a bar held near the first or last row scrolls the tracks.
+pub fn App.tracks_along(mut a: App, dt: f64) {
+    if a.on != a.tracks.last {
+        a.tracks.last = a.on
+        if a.on is .Some(id) && !(a.grab is .Bar { .. }) && a.h_.now.index(id) is .Some(i) {
+            let r = a.rows()
+            if r.row(i) is .Some(row) {
+                let y = r.y(row) - HEAD
+                if y < 0.0 { a.rolled = r.from + y } else if y + r.each > a.rows_tall() { a.rolled = r.from + y + r.each - a.rows_tall() }
+            }
+        }
+    }
+    if a.grab is .Bar { id, up: true, .. } && a.tracks.mouse is .Some(m) {
+        let by = if m.1 < HEAD + 8.0 { -200.0 * dt } else if m.1 > a.time_tall() - 8.0 { 200.0 * dt } else { 0.0 }
+        // Whole points are kept, so a slow step must not be lost.
+        if by != 0.0 { a.rolled = std.num.clamp(a.rolled + by, 0.0, std.num.max(a.rows().all.len().to_f64() * a.rows().each - a.rows_tall(), 0.0)); a.landing = a.rows().landing(a.h_.now, id, m.1) }
+    }
+}
+
+/// Takes `id` to another place in the list, inside `on` if it is given, as one step of undo.
+fn App.put_between(mut a: App, id: u64, on: Option<u64>, before: Option<u64>) {
+    let .Some(i) = a.h_.now.index(id) else { return }
+    a.h_.hold()
+    if a.h_.now.objects[i].up() != on { if on is .Some(up) { a.join(id, up) } else { a.out_of(id) } }
+    if a.h_.now.index(id) is .Some(k) && a.h_.now.objects[k].up() == on { let _ = a.do(.Row { id, to: a.h_.now.place_before(id, before) }) }
+    let _ = a.h_.let_go()
+}
+
+/// The bar the mouse is on or holds, and which part of it. Nothing while something else is held.
+priv fn App.on_bar(a: App) -> Option<(u64, core.Grip)> {
+    match a.grab {
+        .Bar { id, grip, .. } => .Some((id, grip))
+        .Nothing => if a.tracks.mouse is .Some(m) && m.0 >= 0.0 && !a.roll_bar(m.0, m.1) { a.rows().hit(a.h_.now, a.lens, m.0, m.1) } else { .None }
+        _ => .None
+    }
+}
+
+/// Is the mouse on an end that can be dragged?
+pub fn App.on_end(a: App) -> bool {
+    let .Some(h) = a.on_bar() else { return false }
+    if h.1 is .Body { return false }
+    if a.h_.now.index(h.0) is .Some(i) { !a.h_.now.objects[i].locked } else { false }
+}
+
+priv fn plank(mut c: ui.canvas.Ctx, wide: f64, y: f64, h: f64, ink: ui.Color) { c.line(pt(0.0, y + h / 2.0), pt(wide, y + h / 2.0), ui.canvas.StrokeStyle { width: h.to_f32(), ink }) }
+
+/// The surfaces of all tracks and the thin lines between them, the same for names and tracks.
+priv fn ground(a: App, mut v: ui.View<Msg>, wide: f64, light: u8) {
+    let tall = a.time_tall()
+    let r = a.rows()
+    let (from, end) = r.showing(a.rows_tall())
+    let over: Option<u64> = if a.grab is .Nothing && a.tracks.mouse is .Some(m) { r.at(m.1) } else { .None }
+    let area = ui.Size { w: wide.to_f32(), h: tall.to_f32() }
+    v.stack("ground", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+        v.canvas("rows", area) { mut c, _ =>
+            for row in from..end {
+                let id = a.h_.now.objects[r.all[row]].id
+                let y = r.y(row)
+                plank(mut c, wide, y, r.each, grey(if row % 2 == 0 { light } else { light - 3u8 }))
+                if a.on == .Some(id) { plank(mut c, wide, y, r.each, tint(id).with_alpha(0.04)) } else if over == .Some(row) { plank(mut c, wide, y, r.each, grey(255u8).with_alpha(0.012)) }
+                plank(mut c, wide, y + r.each - 1.0, 1.0, grey(12u8))
+            }
+        }
+        // Rows scroll away under these.
+        v.canvas("top", area) { mut c, _ =>
+            plank(mut c, wide, 0.0, CACHE + RULER, grey(light - 2u8))
+            plank(mut c, wide, CACHE + RULER, FILM + WAVE, grey(light))
+            for y in [CACHE + RULER, CACHE + RULER + FILM, HEAD] { plank(mut c, wide, y - 1.0, 1.0, grey(12u8)) }
+        }
+    }
+}
+
+/// The names in front of the tracks, and the sound's volume.
+priv fn names(a: App, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(grey(18u8)), clip_children: true })
+    let r = a.rows()
+    v.stack("names", ui.Box { style: back, w: .Fixed { pt: NAMES.to_f32() }, h: .Fill }) { mut v =>
+        ground(a, mut v, NAMES, 27u8)
+        v.stack("film", ui.Box { pad: at_pad(0.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", "Video", 12.0, FILM - 1.0, 100.0, grey(SOFT)) }
+        v.row("sound", ui.Box { pad: at_pad(12.0, CACHE + RULER + FILM), w: .Fixed { pt: (NAMES - 2.0).to_f32() }, h: .Fixed { pt: (CACHE + RULER + FILM + WAVE - 1.0).to_f32() }, align: .Center }) { mut v =>
+            v.text_box("name", "Sound", .Fixed { pt: 44.0 }, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), font: small() }))
+            level(a, mut v, NAMES - 68.0)
+        }
+        v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
+            v.stack("area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: NAMES.to_f32() }, h: .Fixed { pt: a.rows_tall().to_f32() } }) { mut v =>
+                let over: Option<(u64, Part)> = if a.grab is .Nothing && a.tracks.mouse is .Some(m) { a.name_hit(m.0, m.1) } else { .None }
+                let (from, end) = r.showing(a.rows_tall())
+                for row in from..end {
+                    let i = r.all[row]
+                    let id = a.h_.now.objects[i].id
+                    v.stack_ix(id, ui.Box { pad: at_pad(0.0, r.y(row) - HEAD), w: .Hug, h: .Hug }) { mut v => name_of(a, mut v, i, r.each, if over is .Some(h) && h.0 == id { .Some(h.1) } else { .None }) }
+                }
+                landing(a, mut v, NAMES)
+            }
+        }
+        v.stack("side", ui.Box { pad: at_pad(NAMES - 1.0, 0.0), w: .Hug, h: .Hug }) { mut v => v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(10u8)) }), w: .Fixed { pt: 1.0 }, h: .Fixed { pt: a.time_tall().to_f32() } }) }
+    }
+    v.on_input { move e =>
+        let x = e.x.to_f64() - NAMES
+        let y = e.y.to_f64()
+        match e.kind {
+            // The volume has the mouse to itself.
+            .Down { button: .Left, clicks } => if y >= HEAD || on_film(y) { .Send(.Track { what: .Down { x, y, clicks } }) } else { .Pass }
+            .Move => if a.grab is .Bar { .. } { .Send(.Drag { x: 0.0, y }) } else if y >= HEAD || a.tracks.mouse is .Some(_) { .Send(.Track { what: .At { x, y } }) } else { .Pass }
+            .Up { .. } | .Cancel => if a.grab is .Bar { .. } { .Send(.Drop) } else { .Pass }
+            .Leave => .Send(.Track { what: .Gone })
+            .Wheel { dy, .. } => .Send(.Roll { by: dy.to_f64() })
+            _ => .Pass
+        }
+    }
+}
+
+/// One object's name. `over`: the part of it the mouse is on.
+priv fn name_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, over: Option<Part>) {
+    let id = a.h_.now.objects[i].id
+    let above = a.h_.now.above(id)
+    let hidden = a.h_.now.objects[i].hidden
+    let locked = a.h_.now.objects[i].locked
+    let far = if a.within is .Some(w) { id != w && !above.contains(w) } else { false }
+    let l = a.inset(above.len())
+    let folds = a.holds_any(id)
+    v.canvas("shapes", ui.Size { w: NAMES.to_f32(), h: each.to_f32() }) { mut c, _ =>
+        let y = (each - 1.0) / 2.0
+        c.line(pt(l + 2.0, 1.0), pt(l + 2.0, each - 2.0), ui.canvas.StrokeStyle { width: 4.0, ink: tint(id).with_alpha(if far || hidden { 0.4 } else { 1.0 }) })
+        if folds { fold_mark(mut c, l + 14.0, y, a.folded.contains(id), grey(if over == .Some(Part.Fold) { 240u8 } else { 140u8 })) }
+        if over is .Some(_) || hidden { eye_mark(mut c, NAMES - RIM - PRESS * 0.5, y, !hidden, lit(over, .Eye)) }
+        if over is .Some(_) || locked { lock_mark(mut c, NAMES - RIM - PRESS * 1.5, y, locked, lit(over, .Lock)) }
+    }
+    let taken = if over is .Some(_) || locked { 2.0 } else if hidden { 1.0 } else { 0.0 }
+    title(mut v, "name", a.h_.now.objects[i].name, l + 24.0, each - 1.0, NAMES - RIM - taken * PRESS - l - 28.0, grey(if a.on == .Some(id) { 250u8 } else if far || hidden { 110u8 } else { 205u8 }))
+}
+
+/// Where a lifted bar would go: a line between two rows, or an outline round the one it would be in.
+priv fn landing(a: App, mut v: ui.View<Msg>, wide: f64) {
+    let r = a.rows()
+    match a.landing {
+        .Between { gap, .. } => v.canvas("landing", ui.Size { w: wide.to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
+            let y = std.num.clamp(r.y(gap) - HEAD - 0.5, 1.0, a.rows_tall() - 1.0)
+            c.line(pt(0.0, y), pt(wide, y), ui.canvas.StrokeStyle { width: 2.0, ink: grey(252u8) })
+        }
+        .Onto { id } => if a.h_.now.index(id) is .Some(i) && r.row(i) is .Some(row) {
+            let st = v.style(ui.Style { bg: .Some(grey(255u8).with_alpha(0.03)), border_w: 1.5, border: .Some(grey(252u8)), radius: 4.0 })
+            v.stack("onto", ui.Box { pad: at_pad(1.0, r.y(row) - HEAD), w: .Hug, h: .Hug }) { mut v => v.rect("rect", ui.Box { style: st, w: .Fixed { pt: (wide - 2.0).to_f32() }, h: .Fixed { pt: (r.each - 1.0).to_f32() } }) }
+        }
+        .Nowhere => {}
+    }
+}
 
 priv fn timeline(a: App, mut v: ui.View<Msg>) {
     let vw = a.lanes().to_f32()
     let tall = a.time_tall()
-    let back = v.style(ui.Style { bg: .Some(grey(18u8)), clip_children: true })
+    let back = v.style(ui.Style { bg: .Some(grey(14u8)), clip_children: true })
     let label = v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(10.5, 0u8) })
     let n = a.frames.len()
     let every = a.lens.marks(1_000_000.0 / a.frames.step(), 84.0)
     let first = std.f64.floor(a.lens.from / every)
     let ruler = CACHE + RULER
+    let full = ui.Size { w: vw, h: tall.to_f32() }
     v.stack("timeline", ui.Box { style: back, w: .Fixed { pt: vw }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+        ground(a, mut v, a.lanes(), 22u8)
         v.col("cache", ui.Box {}) { mut v => v.image("built", ui.Size { w: vw, h: CACHE.to_f32() }, ui.ImageId.external(CACHED)) }
-        v.col("sound", ui.Box { pad: at_pad(0.0, ruler) }) { mut v => v.image("wave", ui.Size { w: vw, h: WAVE.to_f32() }, ui.ImageId.external(SOUND)) }
+        v.col("sound", ui.Box { pad: at_pad(0.0, ruler + FILM) }) { mut v => v.image("wave", ui.Size { w: vw, h: (WAVE - 1.0).to_f32() }, ui.ImageId.external(SOUND)) }
         if n > 0 {
-            v.canvas("marks", ui.Size { w: vw, h: tall.to_f32() }) { mut c, _ =>
+            film_bar(a, mut v)
+            v.canvas("marks", full) { mut c, _ =>
                 let ink = ui.canvas.StrokeStyle.plain(grey(90u8))
                 for i in 0..40u64 {
                     let x = a.lens.x((first + i.to_f64()) * every)
                     if x > a.lanes() { break }
-                    if x >= 0.0 { c.line(pt(x + 0.5, ruler - 12.0), pt(x + 0.5, ruler), ink) }
+                    if x >= 0.0 { c.line(pt(x + 0.5, ruler - 12.0), pt(x + 0.5, ruler - 1.0), ink) }
                     for k in 1..5u64 {
                         let s = a.lens.x((first + i.to_f64() + k.to_f64() / 5.0) * every)
-                        if s >= 0.0 && s <= a.lanes() { c.line(pt(s + 0.5, ruler - 6.0), pt(s + 0.5, ruler), ui.canvas.StrokeStyle.plain(grey(58u8))) }
+                        if s >= 0.0 && s <= a.lanes() { c.line(pt(s + 0.5, ruler - 6.0), pt(s + 0.5, ruler - 1.0), ui.canvas.StrokeStyle.plain(grey(58u8))) }
                     }
                 }
-                // What is left out is darker.
-                let shade = ui.Color.srgb(0u8, 0u8, 0u8, 0.45)
-                if a.h_.now.in_ is .Some(f) { block(mut c, 0.0, CACHE, a.lens.x(f.to_f64()), HEAD, shade) }
-                if a.h_.now.out is .Some(f) { block(mut c, a.lens.x(f.to_f64() + 1.0), CACHE, a.lanes(), HEAD, shade) }
             }
             for i in 0..40u64 {
                 let f = (first + i.to_f64()) * every
@@ -41,7 +247,8 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
                 }
             }
             bars(a, mut v)
-            v.canvas("head", ui.Size { w: vw, h: tall.to_f32() }) { mut c, _ =>
+            v.canvas("range", full) { mut c, _ => range(a, mut c, tall) }
+            v.canvas("head", full) { mut c, _ =>
                 let red = ui.Color.from_rgb(RED, 1.0)
                 // The playhead covers its whole frame once a frame is wide enough to see.
                 let l = a.lens.x(a.player.head().to_f64())
@@ -56,9 +263,10 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
         let x = e.x.to_f64()
         let y = e.y.to_f64()
         match e.kind {
-            .Down { button, clicks } => .Send(if clicks == 2u32 { Msg.Dive { x, y } } else { Msg.Hold { x, y, button } })
-            .Move => if a.grab is .Nothing { .Pass } else { .Send(.Drag { x, y }) }
+            .Down { button, clicks } => .Send(if clicks == 2u32 && button is .Left { Msg.Dive { x, y } } else { Msg.Hold { x, y, button } })
+            .Move => if a.grab is .Nothing { .Send(.Track { what: .At { x, y } }) } else { .Send(.Drag { x, y }) }
             .Up { .. } | .Cancel => .Send(.Drop)
+            .Leave => .Send(.Track { what: .Gone })
             .Wheel { dx, dy, .. } => {
                 if e.mods.cmd { .Send(.Roll { by: dy.to_f64() }) }
                 else if e.mods.shift || dx != 0.0 { .Send(.Pan { by: (dx + (if e.mods.shift { dy } else { 0.0 })).to_f64() }) }
@@ -69,104 +277,141 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// The names in front of the tracks, one for each, and the sound's volume.
-priv fn names(a: App, mut v: ui.View<Msg>) {
-    let wide: ui.Sizing = .Fixed { pt: (NAMES - 2.0).to_f32() }
-    let back = v.style(ui.Style { bg: .Some(grey(24u8)), clip_children: true })
-    let rows = a.rows()
-    v.stack("names", ui.Box { style: back, w: .Fixed { pt: NAMES.to_f32() }, h: .Fill }) { mut v =>
-        v.stack("sound", ui.Box { pad: at_pad(8.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v =>
-            v.row("row", ui.Box { w: wide, h: .Fixed { pt: WAVE.to_f32() }, align: .Center, gap: 4.0 }) { mut v =>
-                v.text_box("name", "Sound", .Fixed { pt: 48.0 }, .Hug, v.style(ui.Style { color: .Some(grey(190u8)), font: small() }))
-                level(a, mut v, NAMES - 72.0)
-            }
-        }
-        v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
-            v.stack("area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: wide, h: .Fixed { pt: a.rows_tall().to_f32() } }) { mut v =>
-                for i in 0..a.h_.now.objects.len() {
-                    let y = rows.y(i) - HEAD
-                    if y < 0.0 || y > a.rows_tall() { continue }
-                    let id = a.h_.now.objects[i].id
-                    v.stack_ix(id, ui.Box { pad: at_pad(8.0, y), w: .Hug, h: .Hug }) { mut v =>
-                        v.button_box("name", a.h_.now.objects[i].name, wide, .Fixed { pt: (rows.each - 2.0).to_f32() }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(tint(id)), font: small(), text_align: .Some(.Left) }), .Pick { id })
-                    }
-                }
-            }
-        }
-    }
-}
-
 priv fn block(mut c: ui.canvas.Ctx, l: f64, t: f64, r: f64, b: f64, ink: ui.Color) {
     if r <= l { return }
     c.tri_solid(pt(l, t), pt(r, t), pt(l, b), ink, 0u32)
     c.tri_solid(pt(r, t), pt(r, b), pt(l, b), ink, 0u32)
 }
 
+/// What is left out is darker on every track, and what is left in has a bracket round it on the ruler.
+priv fn range(a: App, mut c: ui.canvas.Ctx, tall: f64) {
+    if a.h_.now.in_ is .None && a.h_.now.out is .None { return }
+    let wide = a.lanes()
+    let foot = CACHE + RULER - 1.0
+    let l = if a.h_.now.in_ is .Some(f) { a.lens.x(f.to_f64()) } else { a.lens.x(0.0) }
+    let r = if a.h_.now.out is .Some(f) { a.lens.x(f.to_f64() + 1.0) } else { a.lens.x(a.frames.len().to_f64()) }
+    let shade = ui.Color.srgb(0u8, 0u8, 0u8, 0.5)
+    let ink = grey(225u8)
+    let thin = ui.canvas.StrokeStyle { width: 1.0, ink: ink.with_alpha(0.55) }
+    let st = ui.canvas.StrokeStyle { width: 2.0, ink }
+    if a.h_.now.in_ is .Some(_) { block(mut c, 0.0, CACHE, std.num.min(l, wide), tall, shade); c.line(pt(l, foot), pt(l, tall), thin); c.line(pt(l + 1.0, foot - 10.0), pt(l + 1.0, foot), st); c.line(pt(l, foot - 10.0), pt(l + 5.0, foot - 10.0), st) }
+    if a.h_.now.out is .Some(_) { block(mut c, std.num.max(r, 0.0), CACHE, wide, tall, shade); c.line(pt(r, foot), pt(r, tall), thin); c.line(pt(r - 1.0, foot - 10.0), pt(r - 1.0, foot), st); c.line(pt(r - 5.0, foot - 10.0), pt(r, foot - 10.0), st) }
+    let (from, to) = (std.num.max(l, 0.0), std.num.min(r, wide))
+    if to > from { c.line(pt(from, foot - 1.0), pt(to, foot - 1.0), st) }
+}
+
+/// The video on its own track.
+priv fn film_bar(a: App, mut v: ui.View<Msg>) {
+    let l = std.num.max(a.lens.x(0.0), -20.0)
+    let r = std.num.min(a.lens.x(a.frames.len().to_f64()), a.lanes() + 20.0)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x3B4A5E, if a.within is .Some(_) { 0.45 } else { 1.0 })), radius: 4.0 })
+    v.stack("film", ui.Box { pad: at_pad(l, CACHE + RULER + 2.0), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: st, w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (FILM - 5.0).to_f32() } }) }
+    v.stack("film-name", ui.Box { pad: at_pad(0.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", a.name, std.num.max(l, 0.0) + 8.0, FILM - 1.0, std.num.min(r, a.lanes()) - std.num.max(l, 0.0) - 14.0, grey(if a.within is .Some(_) { 120u8 } else { 205u8 })) }
+}
+
+/// The left and right end of object `i`'s bar on screen. Never so far out that a number gets too big to draw.
+priv fn App.ends(a: App, i: u64) -> (f64, f64) {
+    let l = a.lens.x(a.h_.now.objects[i].first.to_f64())
+    let r = std.num.max(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), l + 6.0)
+    (std.num.clamp(l, -20.0, a.lanes() + 20.0), std.num.clamp(r, -20.0, a.lanes() + 20.0))
+}
+
 priv fn bars(a: App, mut v: ui.View<Msg>) {
     let rows = a.rows()
     let tall = a.rows_tall()
-    let area = ui.Box { w: .Fixed { pt: a.lanes().to_f32() }, h: .Fixed { pt: tall.to_f32() } }
+    let wide = a.lanes()
+    let (from, end) = rows.showing(tall)
+    let over = a.on_bar()
+    let held: Option<u64> = if a.grab is .Bar { id, up: true, .. } { .Some(id) } else { .None }
+    let area = ui.Size { w: wide.to_f32(), h: tall.to_f32() }
     let clip = v.style(ui.Style { clip_children: true })
-    let font = ui.Font.sized(11.5, 0u8)
     v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
-        v.stack("area", ui.Box { style: clip, ..area }) { mut v =>
+        v.stack("area", ui.Box { style: clip, w: .Fixed { pt: area.w }, h: .Fixed { pt: area.h } }) { mut v =>
             if a.h_.now.objects.is_empty() {
-                v.stack("empty", ui.Box { pad: at_pad(10.0, 6.0) }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(100u8)), font })) }
+                v.row("empty", ui.Box { pad: at_pad(10.0, 0.0), w: .Hug, h: .Fixed { pt: rows.each.to_f32() }, align: .Center }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
             }
-            for i in 0..a.h_.now.objects.len() {
-                let y = rows.y(i) - HEAD
-                if y < -rows.each || y > tall { continue }
+            for row in from..end {
+                let i = rows.all[row]
                 let id = a.h_.now.objects[i].id
                 let on = a.on == .Some(id)
-                let l = std.num.max(a.lens.x(a.h_.now.objects[i].first.to_f64()), -20.0)
-                let r = std.num.min(std.num.max(a.lens.x(a.h_.now.objects[i].last.to_f64() + 1.0), l + 6.0), a.lanes() + 20.0)
-                // What is inside something is set in under it. While inside, everything else steps back.
-                let above = a.h_.now.above(id)
-                let deep = above.len().to_f64()
-                let far = if a.within is .Some(w) { id != w && !above.contains(w) } else { false }
-                let aim = a.landing == core.Landing.Onto { id }
-                let st = v.style(ui.Style { bg: .Some(tint(id).with_alpha(if on { 0.62 } else if far { 0.13 } else { 0.34 })), radius: 4.0, border_w: if on || aim { 1.5 } else { 0.0 }, border: .Some(if aim { grey(255u8) } else { tint(id) }) })
-                if r > 0.0 && l < a.lanes() {
-                    v.stack_ix(id * 2, ui.Box { pad: at_pad(l, y + 1.5), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: st, w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (rows.each - 3.0).to_f32() } }) }
-                }
-                let name = a.h_.now.objects[i].name.clone()
-                if deep > 0.0 { name = "└  $name" }
+                let (l, r) = a.ends(i)
+                if r <= 0.0 || l >= wide { continue }
+                // While inside something, everything else steps back.
+                let far = if a.within is .Some(w) { id != w && !a.h_.now.above(id).contains(w) } else { false }
+                let lies = if held == .Some(id) { 0.12 } else if a.h_.now.objects[i].hidden { 0.045 } else if far { 0.07 } else if on { 0.52 } else if over is .Some(h) && h.0 == id { 0.44 } else { 0.36 }
+                v.stack_at("bar", id, ui.Box { pad: at_pad(l, rows.y(row) - HEAD + 2.0), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(tint(id).with_alpha(lies)), radius: 4.0 }), w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (rows.each - 5.0).to_f32() } }) }
+            }
+            // How fast each thing moves, and where it was found. If the timeline has moved since it was painted, it is stretched to where it belongs.
+            let s = a.tracks.strip
+            if s.each == rows.each && !s.rows.is_empty() && s.rows == a.strip_rows() {
+                let x = a.lens.x(s.lens.from)
+                let long = wide * s.lens.each / a.lens.each
+                if x > -30_000.0 && long < 60_000.0 { v.stack("strip", ui.Box { pad: at_pad(x, rows.y(from) - HEAD), w: .Hug, h: .Hug }) { mut v => v.image("strip", ui.Size { w: long.to_f32(), h: (rows.each * s.rows.len().to_f64()).to_f32() }, ui.ImageId.external(MOVES)) } }
+            }
+            for row in from..end {
+                let i = rows.all[row]
+                let id = a.h_.now.objects[i].id
+                let (l, r) = a.ends(i)
+                if r <= 0.0 || l >= wide { continue }
+                let y = rows.y(row) - HEAD
+                let on = a.on == .Some(id)
+                let far = if a.within is .Some(w) { id != w && !a.h_.now.above(id).contains(w) } else { false }
                 // The name stays in view while any of the bar is.
-                let x = if r < 0.0 { 6.0 } else { std.num.max(l, 0.0) + 7.0 } + std.num.max(deep - 1.0, 0.0) * 16.0
-                v.stack_ix(id * 2 + 1, ui.Box { pad: at_pad(std.num.min(x, a.lanes() - 120.0), y + rows.each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v =>
-                    v.text("name", name, v.style(ui.Style { color: .Some(grey(if on { 255u8 } else if far { 120u8 } else { 215u8 })), font }))
+                let x = std.num.max(l, 0.0) + 9.0
+                if std.num.min(r, wide) - x > 26.0 {
+                    v.stack_at("name", id, ui.Box { pad: at_pad(0.0, y), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", a.h_.now.objects[i].name, x, rows.each - 1.0, std.num.min(r, wide) - x - 8.0, grey(if on { 255u8 } else if far || a.h_.now.objects[i].hidden { 105u8 } else { 225u8 })) }
+                }
+                if on {
+                    v.stack_at("ring", id, ui.Box { pad: at_pad(l, y + 2.0), w: .Hug, h: .Hug }) { mut v => v.rect("ring", ui.Box { style: v.style(ui.Style { radius: 4.0, border_w: 1.5, border: .Some(grey(245u8)) }), w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (rows.each - 5.0).to_f32() } }) }
                 }
             }
-            // Under a tracked bar: white where it was found, black where it wasn't seen, nothing where it hasn't been looked for.
-            for i in 0..a.h_.now.objects.len() {
-                let y = rows.y(i) - HEAD + rows.each - 3.5
-                if !a.h_.now.objects[i].tracked() || y < 0.0 || y > tall { continue }
-                let runs = a.found(i)
-                // A canvas takes 256 strokes.
-                for n in 0..(runs.len() + 249) / 250 {
-                    v.stack_ix(1_000_000 + a.h_.now.objects[i].id * 100 + n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                        v.canvas("found", ui.Size { w: a.lanes().to_f32(), h: tall.to_f32() }) { mut c, _ =>
-                            for q in n * 250..std.num.min((n + 1) * 250, runs.len()) { let r = runs[q]; c.line(pt(r.l, y), pt(r.r, y), ui.canvas.StrokeStyle { width: 2.0, ink: if r.sure { grey(245u8).with_alpha(0.85) } else { grey(8u8) } }) }
-                        }
-                    }
-                }
+            pins(a, mut v, rows, from, end)
+            // Both ends of the bar under the mouse can be dragged; the one it is on is bright.
+            if over is .Some(h) && held is .None && a.h_.now.index(h.0) is .Some(i) && !a.h_.now.objects[i].locked && rows.row(i) is .Some(row) {
+                let (l, r) = a.ends(i)
+                let y = rows.y(row) - HEAD
+                if r - l > 20.0 { v.canvas("ends", area) { mut c, _ => for q in [(l + 3.5, core.Grip.Left), (r - 3.5, core.Grip.Right)] { c.line(pt(q.0, y + 7.0), pt(q.0, y + rows.each - 8.0), ui.canvas.StrokeStyle { width: if h.1 == q.1 { 3.0 } else { 2.0 }, ink: grey(255u8).with_alpha(if h.1 == q.1 { 1.0 } else { 0.5 }), caps: ui.CAP_ROUND }) } } }
             }
-            v.canvas("pins", ui.Size { w: a.lanes().to_f32(), h: tall.to_f32() }) { mut c, _ =>
-                for i in 0..a.h_.now.objects.len() {
-                    let y = rows.y(i) - HEAD + rows.each / 2.0
-                    if y < 0.0 || y > tall { continue }
-                    let many = a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1
-                    if many { for p in a.h_.now.objects[i].pins {
-                        let x = a.lens.x(p.frame.to_f64() + 0.5)
-                        if x < -6.0 || x > a.lanes() + 6.0 { continue }
-                        let ink = grey(245u8)
-                        c.tri_solid(pt(x - 4.0, y), pt(x, y - 4.0), pt(x + 4.0, y), ink, 0u32)
-                        c.tri_solid(pt(x - 4.0, y), pt(x, y + 4.0), pt(x + 4.0, y), ink, 0u32)
-                    } }
-                }
-                if a.landing is .Between { row } && a.grab is .Bar { id, .. } && a.h_.now.index(id) is .Some(me) {
-                    let y = rows.y(if row >= me { row + 1 } else { row }) - HEAD
-                    c.line(pt(0.0, y), pt(a.lanes(), y), ui.canvas.StrokeStyle { width: 2.0, ink: grey(255u8) })
+            landing(a, mut v, wide)
+            let all = rows.all.len().to_f64() * rows.each
+            if all > tall {
+                let long = std.num.max(tall * tall / all, 14.0)
+                let y = (tall - long) * rows.from / (all - tall)
+                v.stack("scroll-back", ui.Box { pad: at_pad(wide - 10.0, 0.0), w: .Hug, h: .Hug }) { mut v => v.rect("back", ui.Box { style: v.style(ui.Style { bg: .Some(grey(14u8).with_alpha(0.8)) }), w: .Fixed { pt: 10.0 }, h: .Fixed { pt: area.h } }) }
+                let lit = if a.grab is .Roll { .. } { true } else if a.tracks.mouse is .Some(m) { a.roll_bar(m.0, m.1) } else { false }
+                v.stack("scrolled", ui.Box { pad: at_pad(wide - (if lit { 8.0 } else { 6.0 }), y), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(grey(if lit { 190u8 } else { 120u8 })), radius: 2.0 }), w: .Fixed { pt: if lit { 6.0 } else { 4.0 } }, h: .Fixed { pt: long.to_f32() } }) }
+            }
+        }
+    }
+}
+
+priv fn App.mark(a: App, mut at: Vec<(f64, f64, f32)>, f: u64, y: f64, light: f32) {
+    let x = a.lens.x(f.to_f64() + 0.5)
+    let n = at.len()
+    // Ones that would cover each other are one.
+    if x > -6.0 && x < a.lanes() + 6.0 && !(n > 0 && at[n - 1].1 == y && std.f64.abs(x - at[n - 1].0) < 3.0) { at.push((x, y, light)) }
+}
+
+/// A diamond at every frame set by hand: pins, and the frames that were painted or boxed.
+priv fn pins(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
+    let at: Vec<(f64, f64, f32)> = []
+    for row in from..end {
+        let i = rows.all[row]
+        let y = rows.y(row) - HEAD + rows.each - 10.0
+        let light: f32 = if a.h_.now.objects[i].hidden { 0.35 } else { 1.0 }
+        match a.h_.now.objects[i].kind {
+            .Paint { strokes } => for b in strokes { a.mark(mut at, b.frame, y, light) }
+            .Pattern { looks } => for e in looks { a.mark(mut at, e.frame, y, light) }
+            _ => {}
+        }
+        // Something that never moves has one pin, which says nothing.
+        if a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1 { for p in a.h_.now.objects[i].pins { a.mark(mut at, p.frame, y, light) } }
+    }
+    for k in 0..(at.len() + 119) / 120 {
+        v.stack_at("pins", k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("pins", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
+                for q in at[k * 120..std.num.min((k + 1) * 120, at.len())] {
+                    for s in [(2.6f64, 0x101012u32), (1.7f64, 0xF6F6F8u32)] { c.line(pt(q.0 - s.0, q.1 - s.0), pt(q.0 + s.0, q.1 + s.0), ui.canvas.StrokeStyle { width: (s.0 * 2.83).to_f32(), ink: ui.Color.from_rgb(s.1, q.2) }) }
                 }
             }
         }

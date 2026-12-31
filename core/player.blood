@@ -3,8 +3,8 @@ namespace core
 
 @derive(Copy, Eq, Show) pub enum Motion { Rest, Play { rate: f64 }, Scrub }
 
-/// What the speakers should do.
-@derive(Copy, Eq, Show) pub enum Order { Quiet, Play { from: f64, rate: f64 }, Slice { from: f64, long: f64 } }
+/// What the speakers should do. `Turn`: go on playing, but at another speed.
+@derive(Copy, Eq, Show) pub enum Order { Quiet, Play { from: f64, rate: f64 }, Turn { rate: f64 }, Slice { from: f64, long: f64 } }
 
 /// What the speakers are doing. `Soon`: told to play, not heard yet.
 @derive(Copy, Eq, Show) pub enum Heard { Nothing, Soon, At { us: f64 } }
@@ -19,8 +19,6 @@ namespace core
     pub pace: Pace = .Fast
     pub order: Option<Order> = .None
     waited: f64 = 0.0
-    /// Its speed is being driven, without sound.
-    driven: bool = false
 }
 
 /// Takes the order waiting for the speakers, once.
@@ -55,7 +53,6 @@ pub fn Player.play(mut p: Player, f: Frames, rate: f64) {
     p.motion = .Play { rate }
     p.back = rate < 0.0
     p.waited = 0.0
-    p.driven = false
     p.order = .Some(.Play { from: p.at, rate })
 }
 
@@ -68,12 +65,12 @@ pub fn Player.rest(mut p: Player) {
 /// Space.
 pub fn Player.toggle(mut p: Player, f: Frames, rate: f64) { if p.motion is .Play { .. } { p.rest() } else { p.play(f, rate) } }
 
-/// Changes the speed while playing. A speed that keeps changing has no sound.
-pub fn Player.drive(mut p: Player, rate: f64) {
-    let .Play { .. } = p.motion else { return }
-    p.motion = .Play { rate }
-    if !p.driven { p.order = .Some(.Quiet) }
-    p.driven = true
+/// Changes the speed while playing, without starting again. The sound goes along.
+pub fn Player.drive(mut p: Player, to: f64) {
+    let .Play { rate } = p.motion else { return }
+    if rate == to { return }
+    p.motion = .Play { rate: to }
+    p.order = .Some(if p.order is .Some(.Play { from, .. }) { .Play { from, rate: to } } else { .Turn { rate: to } })
 }
 
 /// Where the playhead is, with how far into the frame it is while playing.

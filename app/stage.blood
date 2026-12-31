@@ -41,12 +41,17 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// Hidden isn't drawn at all. Only what is drawn and not locked can be changed with the mouse.
+pub fn App.drawn(a: App, id: u64) -> bool { if a.h_.now.index(id) is .Some(i) { !a.h_.now.objects[i].hidden } else { false } }
+pub fn App.loose(a: App, id: u64) -> bool { if a.h_.now.index(id) is .Some(i) { !a.h_.now.objects[i].hidden && !a.h_.now.objects[i].locked } else { false } }
+
 /// The images that are there on this frame, each where its object is.
 priv fn images(a: App, mut v: ui.View<Msg>) {
     let f = a.seen()
     let k = a.zoom()
     for i in 0..a.h_.now.objects.len() {
         let .Media { w, h, .. } = a.h_.now.objects[i].kind else { continue }
+        if a.h_.now.objects[i].hidden { continue }
         let id = a.h_.now.objects[i].id
         let .Some(s) = a.h_.now.place(a.paths, id, f) else { continue }
         let card = Shown { id: 0, slot: 0u32 }
@@ -77,7 +82,7 @@ priv fn images(a: App, mut v: ui.View<Msg>) {
 priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
     let f = a.seen()
     let all = ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }
-    if a.on is .Some(id) {
+    if a.on is .Some(id) && a.drawn(id) {
         v.canvas("path", all) { mut c, _ =>
             let ink = tint(id)
             let was: Option<(f64, f64)> = .None
@@ -100,6 +105,7 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
             v.stack_ix(n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 v.canvas("some", all) { mut c, _ =>
                     for k in n * each..std.num.min((n + 1) * each, a.h_.now.objects.len()) {
+                        if a.h_.now.objects[k].hidden { continue }
                         let o = a.h_.now.objects[k].clone()
                         let .Some(s) = a.h_.now.place(a.paths, o.id, f) else { continue }
                         let on = a.on == .Some(o.id)
@@ -112,7 +118,7 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
                                 let p = a.outside(q[i].0, q[i].1)
                                 let r = a.outside(q[(i + 1) % 4].0, q[(i + 1) % 4].1)
                                 c.line(pt(p.0, p.1), pt(r.0, r.1), line)
-                                if on && !o.tracked() { c.arc(pt(p.0, p.1), 4.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 2.0, ink: grey(240u8) }) }
+                                if on && !o.tracked() && !o.locked { c.arc(pt(p.0, p.1), 4.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 2.0, ink: grey(240u8) }) }
                             }
                         }
                         if !(o.kind is .Media { .. }) || on {
@@ -131,11 +137,14 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
             }
         }
     }
-    if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.place(a.paths, id, f) is .Some(s) {
+    if a.on is .Some(id) && a.drawn(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.place(a.paths, id, f) is .Some(s) {
         let p = a.outside(s.at.x - s.l, s.at.y - s.t)
-        let box = ui.Box { pad: at_pad(std.num.clamp(p.0, 4.0, std.num.max(a.wide_at() - 120.0, 4.0)), std.num.clamp(p.1 - 24.0, 4.0, std.num.max(room - 24.0, 4.0))), w: .Hug, h: .Hug }
+        // Cut short, or it would go on in a second line, and moved in from the right so all of it shows.
+        let name = shorter(mut v, a.h_.now.objects[i].name, std.num.min(a.wide_at() - 8.0, 260.0))
+        let long = v.measure_text(name, small()).to_f64()
+        let box = ui.Box { pad: at_pad(std.num.clamp(p.0, 4.0, std.num.max(a.wide_at() - long - 4.0, 4.0)), std.num.clamp(p.1 - 24.0, 4.0, std.num.max(room - 24.0, 4.0))), w: .Hug, h: .Hug }
         v.stack("name", box) { mut v =>
-            v.text("text", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: ui.Font.sized(12.5, 0u8) }))
+            v.text("text", name, v.style(ui.Style { color: .Some(tint(id)), font: small() }))
         }
     }
 }

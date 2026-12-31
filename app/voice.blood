@@ -14,6 +14,30 @@ pub struct Desk {
     /// The time of the first sample in the video.
     pub zero: f64 = 0.0
     pub stop: bool = false
+    /// What the samples are multiplied by, and how loud the last ones were after that, from 0 to 1.
+    pub loud: f64 = 1.0
+    pub peak: f64 = 0.0
+}
+
+/// Asks for something. A new speed doesn't undo a start that hasn't been taken yet.
+pub fn Desk.ask(mut d: Desk, o: core.Order) {
+    if o is .Turn { rate } {
+        d.order = .Some(if d.order is .Some(.Play { from, .. }) { .Play { from, rate } } else { o })
+        return
+    }
+    d.order = .Some(o)
+    d.heard = if o is .Play { .. } { .Soon } else { .Nothing }
+}
+
+/// What the samples are multiplied by. Squared, so that half way sounds about half as loud.
+pub fn App.loudness(a: App) -> f64 { if a.settings.mute { 0.0 } else { a.settings.loud * a.settings.loud } }
+
+/// Multiplies stereo samples, going evenly from `was` to `to`: a sudden change would click. A whole change takes four blocks. Answers with how far it got.
+pub fn swell(mut mix: [f32], was: f64, to: f64) -> f64 {
+    let end = std.num.clamp(to, was - 0.25, was + 0.25)
+    let n = mix.len / 2
+    for i in 0..n { let g = (was + (end - was) * (i + 1).to_f64() / n.to_f64()).to_f32(); mix[i * 2] *= g; mix[i * 2 + 1] *= g }
+    end
 }
 
 /// What is being heard now, in the video's own time, `now` nanoseconds on the clock.
@@ -34,48 +58,64 @@ pub fn speak(desk: std.sync.Mutex<Desk>, quiet: Option<str>) needs { win.Os, std
         defer s.close()
         let now: core.Voice = core.Voice { at: 0.0, rate: 1.0, left: 0 }
         let old = now
-        // Playing since: the sample count when it starts being heard, and where in the track.
-        let mark: Option<(u64, f64, f64)> = .None
+        // Playing: from which sample count on, where in the track that is, and how fast it goes. A new entry for every block while the speed changes.
+        let trail: Vec<(u64, f64, f64)> = []
+        let begun = false
+        let gain: f64 = 0.0
         let idle: u64 = 0
+        let then: u64 = std.sys.Clock.now()
         let mix: Vec<f32> = Vec.filled<f32>(win.BLOCK * 2, 0.0)
         while true {
-            let (order, stop, file, samples) = desk.with { mut d => let o = d.order; d.order = .None; (o, d.stop, d.file.clone(), d.samples) }
+            let (order, stop, file, samples, loud) = desk.with { mut d => let o = d.order; d.order = .None; (o, d.stop, d.file.clone(), d.samples, d.loud) }
             if stop { break }
-            if order is .Some(o) {
+            if now.left == 0 && old.left == 0 { gain = loud }
+            if order is .Some(.Turn { rate }) { now.to = .Some(rate) } else if order is .Some(o) {
                 old = now
                 old.stop()
                 idle = 0
                 match o {
-                    .Quiet => { now.left = 0; mark = .None }
-                    .Slice { from, long } => { now = core.Voice { at: from * PER_US, rate: 1.0, left: (long * PER_US).to_u64() }; mark = .None }
-                    .Play { from, rate } => { now = core.Voice { at: from * PER_US, rate, left: core.FOREVER }; mark = .Some((s.given(), from, rate)) }
+                    .Quiet => { now.left = 0; trail = [] }
+                    .Slice { from, long } => { now = core.Voice { at: from * PER_US, rate: 1.0, left: (long * PER_US).to_u64() }; trail = [] }
+                    .Play { from, rate } => { now = core.Voice { at: from * PER_US, rate, left: core.FOREVER }; trail = [(s.given(), from, rate)]; begun = false }
+                    .Turn { .. } => {}
                 }
             }
             if now.left == 0 && old.left == 0 { idle += 1 }
             // Silence is kept up for a second, so the next slice starts at once.
+            let peak: f64 = 0.0
             if idle < 400 {
                 for _ in 0..8u64 {
                     if !s.wants() { break }
                     for i in 0..mix.len() { mix[i] = 0.0 }
                     add(mut old, file, samples, mut mix)
                     add(mut now, file, samples, mut mix)
+                    let all = mix.len()
+                    gain = swell(mut mix.items.slice_mut(0, all), gain, loud)
+                    for v in mix { peak = std.num.max(peak, std.f32.abs(v).to_f64() / 32768.0) }
                     let out = std.bytes.Bytes.with_capacity(win.BLOCK * 4)
                     for v in mix { out.push_u16_le(std.num.clamp(v, -32768.0, 32767.0).to_i32().to_u16()) }
                     if !s.give(out.view_of()) { break }
+                    let n = trail.len()
+                    if n > 0 && trail[n - 1].2 != now.rate { trail.push((s.given(), now.at / PER_US, now.rate)) }
                 }
             }
             let heard = s.heard()
             let at = std.sys.Clock.now()
+            // What was passed is done with.
+            let past: u64 = 0
+            while past + 1 < trail.len() && trail[past + 1].0 <= heard { past += 1 }
+            if past > 0 { trail = trail.slice(past, trail.len()) }
+            if trail.len() > 0 && heard > trail[0].0 { begun = true }
             desk.with { mut d =>
                 if d.order is .None {
-                    d.heard = match mark {
-                        .Some(m) => if heard <= m.0 { core.Heard.Soon } else { core.Heard.At { us: m.1 + (heard - m.0).to_f64() / PER_US * m.2 } },
-                        .None => core.Heard.Nothing
-                    }
-                    d.rate = match mark { .Some(m) => m.2, .None => 0.0 }
+                    d.heard = if trail.is_empty() { .Nothing } else if !begun { .Soon } else { .At { us: trail[0].1 + (heard - trail[0].0).to_f64() / PER_US * trail[0].2 } }
+                    d.rate = if trail.is_empty() { 0.0 } else { trail[0].2 }
                     d.since = at
                 }
+                // It falls by half in a twentieth of a second.
+                d.peak = std.num.max(peak, d.peak * std.f64.exp(-14.0 * (at - std.num.min(then, at)).to_f64() / 1_000_000_000.0))
             }
+            then = at
             video.nap(2)
         }
         if quiet is .Some(file) && !file.is_empty() { try { std.sys.Fs.write_atomic(file, s.wav())? } catch { std.sys.IoError { .. } => {} } }

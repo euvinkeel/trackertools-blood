@@ -11,8 +11,11 @@ pub fn follow(at: f64, dt: f64, rate: f64, heard: Option<f64>) -> f64 {
     if rate >= 0.0 && to < at { at } else if rate < 0.0 && to > at { at } else { to }
 }
 
-/// Sound being read from the track: from `at` (in samples), at `rate`, for `left` more output samples. It fades in and out so starting and stopping never click.
-@derive(Copy, Eq, Show) pub struct Voice { pub at: f64, pub rate: f64, pub left: u64, pub level: f32 = 0.0 }
+/// Sound being read from the track: from `at` (in samples), at `rate`, for `left` more output samples. It fades in and out so starting and stopping never click, and glides to the speed `to`, so changing speed doesn't either.
+@derive(Copy, Eq, Show) pub struct Voice { pub at: f64, pub rate: f64, pub left: u64, pub level: f32 = 0.0, pub to: Option<f64> = .None }
+
+/// How much nearer to a new speed each sample gets: most of the way in 20 ms.
+priv const GLIDE: f64 = 0.001
 
 /// About 4 ms at 48 kHz.
 pub const FADE: u64 = 192
@@ -22,9 +25,11 @@ pub fn Voice.stop(mut v: Voice) { if v.left > FADE { v.left = FADE } }
 
 /// The track samples needed for the next `n` output samples: from, count. Playing backwards reads backwards.
 pub fn Voice.span(v: Voice, n: u64) -> (i64, u64) {
-    let far = v.at + v.rate * n.to_f64()
-    let lo = if far < v.at { far } else { v.at }
-    let hi = if far < v.at { v.at } else { far }
+    // On the way to another speed, it goes no further than either would.
+    let a = v.at + v.rate * n.to_f64()
+    let b = v.at + (v.to ?? v.rate) * n.to_f64()
+    let lo = std.num.min(v.at, std.num.min(a, b))
+    let hi = std.num.max(v.at, std.num.max(a, b))
     let from = std.f64.floor(lo).to_i64()
     (from, (std.f64.floor(hi).to_i64() - from + 2).to_u64())
 }
@@ -47,6 +52,7 @@ pub fn Voice.mix(mut v: Voice, src: [i16], from: i64, mut out: [f32]) {
             out[i * 2 + 1] += r * v.level
         }
         v.at += v.rate
+        if v.to is .Some(to) { v.rate += (to - v.rate) * GLIDE; if std.f64.abs(to - v.rate) < 0.0001 { v.rate = to; v.to = .None } }
         if v.left != FOREVER { v.left -= 1 }
     }
 }

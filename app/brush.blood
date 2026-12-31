@@ -31,6 +31,8 @@ pub struct Painting {
     pub done: u64 = 0
     pub total: u64 = 0
     pub rate: f64 = 0.0
+    /// Without a graphics card.
+    pub slow: bool = false
     pub spots: Vec<Spot> = []
     /// The next box starts a new pattern.
     pub fresh: bool = false
@@ -52,7 +54,7 @@ pub fn App.painted(a: App) -> Option<Painted> {
 /// The brush goes down. It adds to the selected paint. Shift starts a new one.
 pub fn App.brush_start(mut a: App, x: f64, y: f64, mods: ui.Mods) {
     if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }
-    a.paint.onto = if mods.shift { .None } else if a.painted() is .Some(p) { .Some(p.id) } else { .None }
+    a.paint.onto = if mods.shift { .None } else if a.painted() is .Some(p) && a.loose(p.id) { .Some(p.id) } else { .None }
     a.paint.stroke = .Some(core.Brush { frame: a.seen(), size: a.settings.brush * a.high, xy: [x, y] })
     a.grab = .Brush
 }
@@ -150,7 +152,7 @@ pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, sheet: std.sync
         if move (std.mem.replace(mut s.plans, .None)) is .Some(p) { a.paint.plans = move p }
         // The old path goes back. Letting go of an hour of it takes time, and that thread has it.
         for p in move std.mem.replace(mut s.paths, []) {
-            if a.paths.index(p.id) is .Some(k) { std.mem.swap(mut a.paths.all[k], mut p); s.old.push(move p) } else { a.paths.put(move p) }
+            if move a.paths.swap(move p) is .Some(q) { s.old.push(move q) }
         }
     }
     board.with { mut b =>
@@ -158,6 +160,7 @@ pub fn App.trade(mut a: App, board: std.sync.Mutex<track.Board>, sheet: std.sync
         a.paint.done = b.done
         a.paint.total = b.total
         a.paint.rate = b.rate
+        a.paint.slow = b.slow
         a.paint.sought = b.sought
         a.paint.to_seek = b.to_seek
         a.paint.seek_rate = b.seek_rate
@@ -219,7 +222,7 @@ pub fn App.tracking(a: App) -> str {
         .Installing { what } => "$what…"
         .Starting => "Starting CoTracker…"
         .Elsewhere => "Another program is tracking…"
-        .Working => "Tracking ${a.paint.done * 100 / std.num.max(a.paint.total, 1)}%, ${a.paint.rate.to_u64()} frames a second"
+        .Working => "Tracking ${a.paint.done * 100 / std.num.max(a.paint.total, 1)}%, ${a.paint.rate.to_u64()} frames a second${if a.paint.slow { ", without a graphics card" } else { "" }}"
         _ => ""
     }
 }
@@ -227,8 +230,8 @@ pub fn App.tracking(a: App) -> str {
 /// The dots, where they are on this very frame, and the brush.
 priv fn dots(a: App, mut v: ui.View<Msg>, room: f64) {
     let all = ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }
-    let spots = a.paint.spots.clone()
     let id = a.on ?? 0
+    let spots = if a.drawn(id) { a.paint.spots.clone() } else { [] }
     if a.paint.stroke is .Some(b) {
         // While painting, the dots it will lay.
         let strokes: Vec<core.Brush> = []

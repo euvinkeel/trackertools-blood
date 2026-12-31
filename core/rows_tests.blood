@@ -1,0 +1,62 @@
+namespace core
+
+priv fn sk(id: u64, up: Option<u64>) -> Object { Object { id, name: "$id", last: 9, guide: up, kind: .Sketch { strokes: [], feel: Feel {} } } }
+
+/// 1 holds 2 and 4, 2 holds 3. Then 5, which holds 6.
+priv fn nest() -> Project { Project { next: 7, objects: [sk(1, .None), sk(2, .Some(1)), sk(3, .Some(2)), sk(4, .Some(1)), sk(5, .None), sk(6, .Some(5))] } }
+
+test "rows skip what is folded away, and know what the mouse is on" {
+    let p = nest()
+    // 2 is folded: 3 has no row.
+    let r = Rows { top: 50.0, each: 20.0, from: 10.0, all: [0, 1, 3, 4, 5] }
+    assert r.at(49.0) == .None && r.at(50.0) == .Some(0) && r.at(61.0) == .Some(1) && r.at(140.0) == .None
+    assert r.hit(p, Lens {}, 5.0, 85.0) == .Some((4, Grip.Body))
+    assert r.row(3) == .Some(2) && r.row(2) == .None && r.y(2) == 80.0
+    assert r.showing(40.0) == (0, 3) && r.showing(1000.0) == (0, 5)
+}
+
+test "a row dropped between others changes places inside what it is in, or comes out of it" {
+    let p = nest()
+    let r = Rows { each: 20.0, all: [0, 1, 2, 3, 4, 5] }
+    // 4 in front of 2, both in 1.
+    assert r.landing(p, 4, 21.0) == Landing.Between { on: .Some(1), before: .Some(2), gap: 1 }
+    // Between 2 and its 3: 4 stays in 1, and there it is already behind 2.
+    assert r.landing(p, 4, 41.0) == Landing.Nowhere
+    // 3 comes out of 2, but not out of 1.
+    assert r.landing(p, 3, 79.0) == Landing.Between { on: .Some(1), before: .None, gap: 4 }
+    // 3 at the very top is in nothing.
+    assert r.landing(p, 3, 1.0) == Landing.Between { on: .None, before: .Some(1), gap: 0 }
+    // Never into what it holds, itself, or where it already is.
+    assert r.landing(p, 1, 50.0) == Landing.Nowhere && r.landing(p, 1, 10.0) == Landing.Nowhere && r.landing(p, 6, 90.0) == Landing.Nowhere
+    assert r.landing(p, 5, 30.0) == Landing.Onto { id: 2 }
+    // 5 in front of 1 takes 6 along.
+    let to = p.place_before(5, .Some(1))
+    let assert .Some(q) = p.after(.Row { id: 5, to }, 10)
+    assert q.objects[0].id == 5 && q.objects[1].id == 6 && q.objects[2].id == 1
+    assert p.place_before(1, .None) == 5 && p.place_before(1, .Some(5)) == 3
+}
+
+test "a shape grown in pieces has the same peaks as asking every frame" (seed: u64) {
+    let seen: Vec<Option<Seen>> = []
+    let x = 0.0
+    for f in 0..700u64 {
+        x += ((f * 7919 + seed % 1000 * 31) % 23).to_f64()
+        seen.push(if (f + seed % 97) % 41 == 0 { .None } else { .Some(Seen { at: Pose { x, y: 0.0 } }) })
+    }
+    let p = Path.of(1, 10, move seen)
+    let s = Shape { id: 1, first: 10 }
+    let turns: u64 = 0
+    while !s.grow(p, 60.0, 1080.0, 111) { turns += 1 }
+    assert turns == 6 && s.done() == 700
+    for w in [1u64, 5, 31] {
+        let f: u64 = 10
+        while f + w < 710 {
+            let m: u8 = 0
+            for g in f..f + w { m = std.num.max(m, s.most(g, g + 1)) }
+            assert s.most(f, f + w) == m
+            f += w
+        }
+    }
+    // Zoomed far out nothing is missed, only a little widened.
+    assert s.most(0, 800) >= s.most(300, 301) && s.most(0, 10) == 0u8
+}

@@ -1,0 +1,57 @@
+/// How fast something moves along its path, ready to be drawn at any zoom. Fast parts are the hard ones to follow.
+namespace core
+
+/// Level 0 has one value for each frame of the path, each next level the most of four of the last. 255 is as fast as it gets.
+pub struct Shape { pub id: u64, pub turn: u64 = 0, pub first: u64 = 0, levels: Vec<Vec<u8>> = [[]] }
+
+/// This many of the picture's heights each second is as fast as it gets.
+priv const FAST: f64 = 1.5
+
+pub fn Shape.done(s: Shape) -> u64 { s.levels[0].len() }
+
+/// Works out the next `most` frames: an hour is too much for one refresh. True once all of them are there.
+pub fn Shape.grow(mut s: Shape, p: Path, fps: f64, high: f64, most: u64) -> bool {
+    let n = p.seen.len()
+    let k = fps / (FAST * std.num.max(high, 1.0))
+    let to = std.num.min(s.done() + most, n)
+    // Room for all of it at once: a list that grows is copied each time, and that is slow for an hour.
+    if s.done() == 0 { s.levels = []; let m = n; while m > 0 { s.levels.push(Vec.with_capacity<u8>(m)); m /= 4 }; if n == 0 { s.levels.push([]) } }
+    for i in s.done()..to {
+        let v: f64 = 0.0
+        let (l, r) = (if i > 2 { i - 2 } else { 0 }, std.num.min(i + 2, n - 1))
+        if r > l && p.seen[l] is .Some(a) && p.seen[r] is .Some(b) {
+            let dx = b.at.x - a.at.x
+            let dy = b.at.y - a.at.y
+            // The root shows slow movement too.
+            v = std.f64.sqrt(std.f64.sqrt(dx * dx + dy * dy) / (r - l).to_f64() * k)
+        }
+        s.push(std.num.min(v * 255.0, 255.0).to_u8())
+    }
+    to == n
+}
+
+priv fn Shape.push(mut s: Shape, v: u8) {
+    s.levels[0].push(v)
+    let k: u64 = 0
+    while s.levels[k].len() % 4 == 0 {
+        let n = s.levels[k].len()
+        let m: u8 = 0
+        for i in n - 4..n { m = std.num.max(m, s.levels[k][i]) }
+        if k + 1 == s.levels.len() { s.levels.push([]) }
+        k += 1
+        s.levels[k].push(m)
+    }
+}
+
+/// The most between two frames, give or take an eighth of their distance.
+pub fn Shape.most(s: Shape, from: u64, to: u64) -> u8 {
+    if to <= s.first { return 0u8 }
+    let a = if from > s.first { from - s.first } else { 0 }
+    let b = std.num.max(to - s.first, a + 1)
+    let k: u64 = 0
+    let run: u64 = 1
+    while k + 1 < s.levels.len() && run * 32 <= b - a { run *= 4; k += 1 }
+    let m: u8 = 0
+    for i in a / run..std.num.min((b - 1) / run + 1, s.levels[k].len()) { m = std.num.max(m, s.levels[k][i]) }
+    m
+}

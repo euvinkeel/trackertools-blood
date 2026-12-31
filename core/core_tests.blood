@@ -117,6 +117,25 @@ test "sound reads the right samples forwards and backwards" {
     assert v.at == 800.5
 }
 
+test "sound glides to another speed without a jump, and reads only what it asked for" {
+    let src: Vec<i16> = []
+    for i in 0..20_000u64 { let v = (std.f64.sin(i.to_f64() * 0.05) * 20_000.0).to_i32().to_i16(); src.push(v); src.push(v) }
+    let v = Voice { at: 1000.0, rate: 1.0, left: FOREVER, level: 1.0, to: .Some(0.25) }
+    let was = 0.0f32
+    let widest = 0.0f32
+    for block in 0..60u64 {
+        if block == 30 { v.to = .Some(2.0) }
+        let (from, n) = v.span(240)
+        let out: Vec<f32> = Vec.filled<f32>(480, 0.0)
+        let a = from.to_u64() * 2
+        v.mix(src[a..a + n * 2], from, mut out.items.slice_mut(0, 480))
+        for i in 0..240u64 { if block + i > 0 { widest = std.num.max(widest, std.f32.abs(out[i * 2] - was)) }; was = out[i * 2] }
+    }
+    // The wave itself moves 1000 a sample, and twice that at double speed.
+    assert widest < 2010.0
+    assert std.f64.abs(v.rate - 2.0) < 0.01
+}
+
 test "zoom holds the frame under the pointer, and the video never leaves the timeline" {
     let l = Lens.fit(6000, 1000.0)
     assert l.each == 6.0

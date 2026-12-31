@@ -1,10 +1,40 @@
-/// The sound's mute button and volume, in front of its track.
+/// The sound's mute button, volume and level, in front of its track.
 namespace app
 
 /// `wide`: the room for it, in points.
 priv fn level(a: App, mut v: ui.View<Msg>, wide: f64) {
-    v.row("level", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-        button(mut v, "mute", "M", 24.0, a.settings.mute, .Mute)
-        slider(mut v, "volume", wide - 28.0, if a.settings.mute { 0.0 } else { a.slid(.Volume) }, .Volume)
+    let held = a.turning == .Some(Dial.Volume)
+    v.row("level", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, align: .Center }) { mut v =>
+        // While the slider is held, its value is where the button was.
+        if held { v.text_box("value", percent(a.settings.loud), .Fixed { pt: 34.0 }, .Hug, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: small(), text_align: .Some(.Center) })) }
+        else {
+            v.stack("mute", ui.Box { style: v.style(ui.Style { pad: at_pad(7.0, 2.5), ..bare() }), w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 21.0 } }) { mut v => loudspeaker(mut v, a.settings.mute) }
+            v.on_click(.Mute)
+            v.spacer("gap", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+        }
+        slider(mut v, "volume", wide - 42.0, if a.settings.mute { 0.0 } else { a.slid(.Volume) }, .Volume)
+        meter(mut v, a.peak)
+    }
+}
+
+/// A loudspeaker, crossed out when `off`.
+priv fn loudspeaker(mut v: ui.View<Msg>, off: bool) {
+    let ink = if off { ui.Color.from_rgb(RED, 1.0) } else { grey(SOFT) }
+    v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }) { mut c, _ =>
+        let thin = ui.canvas.StrokeStyle { width: 1.4, ink, caps: ui.CAP_ROUND }
+        let shape: [(f64, f64); 7] = [(2.0, 6.0), (4.6, 6.0), (8.0, 3.0), (8.0, 13.0), (4.6, 10.0), (2.0, 10.0), (2.0, 6.0)]
+        for i in 1..7u64 { c.line(pt(shape[i - 1].0, shape[i - 1].1), pt(shape[i].0, shape[i].1), thin) }
+        if off { c.line(pt(10.6, 6.0), pt(14.4, 10.0), thin); c.line(pt(14.4, 6.0), pt(10.6, 10.0), thin) }
+        else { c.arc(pt(8.4, 8.0), 2.9, 5.5, 7.07, thin); c.arc(pt(8.4, 8.0), 5.6, 5.5, 7.07, thin) }
+    }
+}
+
+/// How loud it is right now, as a thin bar: its height counts in decibels, from -48 up to full.
+priv fn meter(mut v: ui.View<Msg>, peak: f64) {
+    v.canvas("meter", ui.Size { w: 8.0, h: 20.0 }) { mut c, _ =>
+        let up = std.num.clamp(1.0 + 20.0 * std.f64.log10(std.num.max(peak, 0.000001)) / 48.0, 0.0, 1.0)
+        let x: f64 = 5.0
+        c.line(pt(x, 18.0), pt(x, 2.0), ui.canvas.StrokeStyle { width: 3.0, ink: grey(46u8) })
+        if up > 0.0 { c.line(pt(x, 18.0), pt(x, 18.0 - 16.0 * up), ui.canvas.StrokeStyle { width: 3.0, ink: if peak > 0.89 { ui.Color.from_rgb(AMBER, 1.0) } else { ui.Color.from_rgb(0x5FD38D, 1.0) } }) }
     }
 }

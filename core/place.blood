@@ -8,7 +8,10 @@ namespace core
 @derive(Copy, Eq, Show) pub struct Stay { pub from: u64, pub to: u64, pub sure: bool }
 
 /// A tracker's path, from frame `first` on. `stays` says the same in short, for drawing an hour of it at once.
-@derive(Eq) pub struct Path { pub id: u64, pub first: u64 = 0, pub seen: Vec<Option<Seen>> = [], pub stays: Vec<Stay> = [] }
+@derive(Eq) pub struct Path { pub id: u64, pub first: u64 = 0, pub seen: Vec<Option<Seen>> = [], pub stays: Vec<Stay> = []
+    /// Another number for every path that was ever put in `Paths`, so what is drawn from it knows when to draw again.
+    pub turn: u64 = 0
+}
 
 pub fn Path.of(id: u64, first: u64, move seen: Vec<Option<Seen>>) -> Path {
     let stays: Vec<Stay> = []
@@ -24,15 +27,23 @@ pub fn Path.of(id: u64, first: u64, move seen: Vec<Option<Seen>>) -> Path {
 pub fn Path.at(p: Path, f: u64) -> Option<Seen> { if f < p.first || f - p.first >= p.seen.len() { .None } else { p.seen[f - p.first] } }
 
 /// The paths of every tracked object. Nothing here is the owner's: it can all be worked out again.
-pub struct Paths { pub all: Vec<Path> = [] }
+pub struct Paths { pub all: Vec<Path> = [], pub turns: u64 = 0 }
 
 pub fn Paths.index(p: Paths, id: u64) -> Option<u64> {
     for i in 0..p.all.len() { if p.all[i].id == id { return .Some(i) } }
     .None
 }
 
-pub fn Paths.put(mut p: Paths, move path: Path) {
-    if p.index(path.id) is .Some(i) { p.all[i] = move path } else { p.all.push(move path) }
+pub fn Paths.put(mut p: Paths, move path: Path) { let _ = p.swap(move path) }
+
+/// Puts `path` in, and gives back the one it takes the place of.
+pub fn Paths.swap(mut p: Paths, move path: Path) -> Option<Path> {
+    p.turns += 1
+    path.turn = p.turns
+    let at = p.index(path.id)
+    p.all.push(move path)
+    // The new one takes the old one's place, and that one the last.
+    if at is .Some(i) { try { .Some(p.all.swap_remove(i)?) } catch { std.NotFound { .. } => .None } } else { .None }
 }
 
 pub fn Paths.at(p: Paths, id: u64, f: u64) -> Option<Seen> { if p.index(id) is .Some(i) { p.all[i].at(f) } else { .None } }

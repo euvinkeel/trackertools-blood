@@ -76,21 +76,40 @@ test "a take with nothing in it makes no path" {
     assert sketched(1, [move t], Feel {}, 60.0).seen.is_empty()
 }
 
-test "playback slows before a busy stretch and speeds up slowly after it" {
-    let seen: Vec<Option<Seen>> = []
-    for f in 0..600u64 { let busy = f >= 300 && f < 360; seen.push(.Some(Seen { at: Pose { x: if busy { f.to_f64() * 30.0 } else { 0.0 } }, l: if busy { 90.0 } else { 20.0 }, r: 20.0, t: 20.0, b: 20.0 })) }
-    let p = Path { id: 1, seen: move seen }
-    let assert .Some(u) = p.usual()
-    let assert .Some(calm) = p.busy(u, 200, 60.0)
-    let assert .Some(soon) = p.busy(u, 250, 60.0)
-    assert calm < 0.05 && soon > 0.95
-    assert p.busy(u, 5000, 60.0) is .None
+/// Still, except for a jump of `by` pixels at frame 300 that takes 6 frames.
+priv fn jumps(by: f64, f: u64) -> Option<Seen> { if f >= 600 { .None } else { .Some(Seen { at: Pose { x: by * std.num.clamp((f.to_f64() - 300.0) / 6.0, 0.0, 1.0) }, l: 20.0, r: 20.0, t: 20.0, b: 20.0 }) } }
+
+priv fn near_jump(f: u64) -> f64 { Range {}.suits(Sight { k: 0.6, whole: 0.6, fps: 60.0, boxed: true }, f) { g => jumps(400.0, g) } ?? -1.0 }
+
+test "playback slows on the way to something hard, and picks up slowly after it" {
+    let r = Range {}
+    let look = Sight { k: 0.6, whole: 0.6, fps: 60.0, boxed: true }
+    assert near_jump(200) > 1.0 && near_jump(292) == 0.25 && near_jump(303) == 0.25 && near_jump(330) > 1.0
+    // Nearer and nearer, slower and slower.
+    for f in 236..292u64 { assert near_jump(f + 1) <= near_jump(f) }
+    // Past the end nothing is known.
+    assert near_jump(900) == -1.0
+    // From inside, less of it is left, and a careful range is slower.
+    let inside = r.suits(Sight { inside: true, ..look }, 295) { g => jumps(60.0, g) } ?? 0.0
+    let outside = r.suits(look, 295) { g => jumps(60.0, g) } ?? 0.0
+    let careful = Range { keen: 1.5 }.suits(look, 295) { g => jumps(60.0, g) } ?? 0.0
+    assert inside > outside && careful < outside
+    // A box that grows says the hand had trouble there, wherever its middle was.
+    let wild = r.suits(look, 295) { g => .Some(Seen { at: Pose {}, l: if g > 300 { 200.0 } else { 20.0 }, r: 20.0, t: 20.0, b: 20.0 }) } ?? 0.0
+    assert wild < 0.9
+}
+
+test "the speed goes down quickly, up slowly, and never past what was chosen" {
     let r = Range {}
     let rate = 1.0
-    for _ in 0..60u64 { rate = r.ease(rate, 1.0, 1.0, 0.01) }
-    assert rate < 0.11
-    let after = r.ease(rate, 0.0, 1.0, 0.1)
-    assert after < 0.15
+    for _ in 0..60u64 { rate = r.ease(rate, .Some(0.1), 1.0, 0.01) }
+    assert rate >= 0.25 && rate < 0.26
+    for _ in 0..30u64 { rate = r.ease(rate, .Some(100.0), 1.0, 0.01) }
+    assert rate > 0.3 && rate < 0.65
+    for _ in 0..600u64 { rate = r.ease(rate, .Some(100.0), 0.5, 0.01) }
+    assert rate == 0.5
+    // Slower than the slowest was chosen: it stays there.
+    assert r.ease(0.125, .Some(0.25), 0.125, 0.01) == 0.125
 }
 
 test "a take that only moves keeps the box's size" {

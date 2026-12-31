@@ -1,48 +1,166 @@
 /// The pieces the window is built from, so every part looks and behaves the same.
 namespace app
 
+/// How bright words are: what counts, what explains it, and what may be overlooked.
+pub const BRIGHT: u8 = 228
+pub const SOFT: u8 = 172
+pub const FAINT: u8 = 122
+/// What is on, as a surface, and under the mouse.
+pub const LIT: u32 = 0x2F6FC4
+pub const LIT_OVER: u32 = 0x3A7FDA
+
 pub fn small() -> ui.Font { ui.Font.sized(12.0, 0u8) }
+
+priv fn face(lit: bool) -> ui.Style { ui.Style { bg: .Some(if lit { ui.Color.from_rgb(LIT, 1.0) } else { grey(44u8) }), hover_bg: .Some(if lit { ui.Color.from_rgb(LIT_OVER, 1.0) } else { grey(58u8) }), color: .Some(grey(if lit { 250u8 } else { 215u8 })), radius: 5.0, font: small(), text_align: .Some(.Center) } }
+/// Nothing to see until the mouse is on it.
+priv fn bare() -> ui.Style { ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(grey(52u8)), radius: 5.0, font: small() } }
 
 /// A button. `lit`: it is on.
 pub fn button(mut v: ui.View<Msg>, key: str, label: str, wide: f64, lit: bool, move msg: Msg) {
-    let bg = if lit { ui.Color.from_rgb(0x2F6FC4, 1.0) } else { grey(44u8) }
-    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if lit { ui.Color.from_rgb(0x3A7FDA, 1.0) } else { grey(58u8) }), color: .Some(grey(if lit { 250u8 } else { 215u8 })), radius: 5.0, font: small() })
+    let st = v.style(face(lit))
     v.button_box(key, label, if wide > 0.0 { .Fixed { pt: wide.to_f32() } } else { .Hug }, .Fixed { pt: 25.0 }, st, move msg)
 }
 
 /// A button without a box until the mouse is on it.
 pub fn quiet(mut v: ui.View<Msg>, key: str, label: str, wide: f64, lit: bool, move msg: Msg) {
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(grey(52u8)), color: .Some(grey(if lit { 225u8 } else { 120u8 })), radius: 4.0, font: small() })
+    let st = v.style(ui.Style { color: .Some(grey(if lit { BRIGHT } else { FAINT })), radius: 4.0, ..bare() })
     v.button_box(key, label, .Fixed { pt: wide.to_f32() }, .Fixed { pt: 21.0 }, st, move msg)
+}
+
+/// A button that is only an icon.
+pub fn icon_button(mut v: ui.View<Msg>, key: str, what: Icon, wide: f64, lit: bool, move msg: Msg) {
+    let st = v.style(ui.Style { pad: at_pad((wide - 16.0) / 2.0, 4.5), ..bare() })
+    v.stack(key, ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 25.0 } }) { mut v => icon(mut v, "icon", what, grey(if lit { BRIGHT } else { FAINT })) }
+    v.on_click(move msg)
+}
+
+/// A wide button with its name on the left and its key, if it has one, on the right.
+pub fn action(mut v: ui.View<Msg>, key: str, name: str, hint: str, wide: f64, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..face(false) })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 26.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, words(mut v, BRIGHT))
+        if !hint.is_empty() { v.text("hint", hint, words(mut v, FAINT)) }
+    }
+    v.on_click(move msg)
+}
+
+pub fn words(mut v: ui.View<Msg>, light: u8) -> ui.StyleId { v.style(ui.Style { color: .Some(grey(light)), font: small() }) }
+
+/// As much of a text as fits in `wide` points, with dots after it if some is left out. The package would go on in a second line.
+pub fn shorter(mut v: ui.View<Msg>, text: str, wide: f64) -> str {
+    if v.measure_text(text, small()).to_f64() <= wide { return text.clone() }
+    let all: Vec<str> = [""]
+    for c in text.chars() { let s = all[all.len() - 1].clone(); s.push_char(c); all.push(move s) }
+    // The longest that fits, by halves.
+    let lo: u64 = 0
+    let hi = all.len() - 1
+    while lo < hi { let mid = (lo + hi + 1) / 2; if v.measure_text(all[mid], small()).to_f64() + 11.0 <= wide { lo = mid } else { hi = mid - 1 } }
+    "${all[lo].trim()}…"
 }
 
 pub fn heading(mut v: ui.View<Msg>, key: str, text: str) {
     v.text(key, text, v.style(ui.Style { color: .Some(grey(128u8)), font: ui.Font.sized(11.0, 2u8), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 2.0, specified: true } }))
 }
 
-/// Everything that is set with a slider.
-@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume }
+/// A thin line between two groups.
+pub fn rule(mut v: ui.View<Msg>, key: str, wide: f64) {
+    v.stack(key, ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 13.0 }, pad: at_pad(0.0, 7.0) }) { mut v => v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(42u8)) }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 1.0 } }) }
+}
 
-/// A slider `wide` points long. `at`: from 0 to 1.
-pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
-    let part = std.num.clamp(at, 0.0, 1.0)
-    v.stack(key, ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 20.0 } }) { mut v =>
-        v.on_drag { e => match e.kind { .End | .Cancel => .Some(.Dialled), _ => .Some(.Dial { what, to: std.num.clamp(((e.x - e.rect.x).to_f64() - 6.0) / std.num.max(e.rect.w.to_f64() - 12.0, 1.0), 0.0, 1.0) }) } }
-        v.canvas("line", ui.Size { w: wide.to_f32(), h: 20.0 }) { mut c, _ =>
-            let x = 6.0 + part * (wide - 12.0)
-            c.line(pt(6.0, 10.0), pt(wide - 6.0, 10.0), ui.canvas.StrokeStyle { width: 3.0, ink: grey(62u8) })
-            c.line(pt(6.0, 10.0), pt(x, 10.0), ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0x4FA3FF, 1.0) })
-            c.line(pt(x - 0.01, 4.0), pt(x, 16.0), ui.canvas.StrokeStyle { width: 6.0, ink: grey(235u8) })
+/// A row of connected choices, one of them on. Longer names get more room.
+pub fn choice(mut v: ui.View<Msg>, key: str, names: [str], at: u64, wide: f64, send: |u64| -> Msg) {
+    let need: f64 = 0.0
+    for n in names { need += v.measure_text(n, small()).to_f64() }
+    let more = (wide - 4.0 - need) / std.num.max(names.len(), 1).to_f64()
+    let back = v.style(ui.Style { bg: .Some(grey(14u8)), radius: 6.0, pad: ui.Insets.all(2.0), clip_children: true })
+    v.row(key, ui.Box { style: back, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 27.0 } }) { mut v =>
+        for i in 0..names.len() {
+            let on = i == at
+            let st = v.style(ui.Style { pad: ui.Insets.zero(), ..(if on { face(true) } else { ui.Style { color: .Some(grey(SOFT)), text_align: .Some(.Center), ..bare() } }) })
+            v.button_box(names[i], names[i], .Fixed { pt: v.measure_text(names[i], small()) + more.to_f32() }, .Fixed { pt: 23.0 }, st, send(i))
         }
     }
 }
 
-/// An edge between two parts of the window: grab it to make one bigger.
-pub fn edge(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, which: Edge) {
-    let st = v.style(ui.Style { bg: .Some(grey(14u8)), hover_bg: .Some(ui.Color.from_rgb(0x3A7FDA, 1.0)) })
-    v.stack(key, ui.Box { style: st, w, h }) { mut v =>
-        v.on_drag { e => match e.kind { .End | .Cancel => .Some(.Dialled), _ => .Some(.Part { edge: which, to: (if which is .Timeline { e.y } else { e.x }).to_f64() }) } }
+/// Something that is on or off. The whole row can be pressed.
+pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, wide: f64, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), hover_color: .Some(grey(245u8)), inherit_hover: true, font: small() }))
+        v.canvas_static("knob", ui.Size { w: 28.0, h: 16.0 }) { mut c =>
+            c.line(pt(8.0, 8.0), pt(20.0, 8.0), ui.canvas.StrokeStyle { width: 15.0, ink: if on { ui.Color.from_rgb(LIT, 1.0) } else { grey(58u8) }, caps: ui.CAP_ROUND })
+            dot(mut c, if on { 20.0 } else { 8.0 }, 8.0, 11.0, grey(if on { 245u8 } else { 165u8 }))
+        }
     }
+    v.on_click(move msg)
+}
+
+/// Everything that is set with a slider.
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen }
+
+/// A slider `wide` points long. `at`: from 0 to 1. A press beside the knob moves it there, a press on it only takes hold of it, and a double click puts the default back.
+pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
+    let part = std.num.clamp(at, 0.0, 1.0)
+    let long = std.num.max(wide - 12.0, 1.0)
+    v.stack(key, ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 20.0 } }) { mut v =>
+        v.canvas_static("line", ui.Size { w: wide.to_f32(), h: 20.0 }) { mut c =>
+            let x = 6.0 + part * long
+            c.line(pt(6.0, 10.0), pt(wide - 6.0, 10.0), ui.canvas.StrokeStyle { width: 3.0, ink: grey(58u8), caps: ui.CAP_ROUND })
+            if x > 7.0 { c.line(pt(6.0, 10.0), pt(x, 10.0), ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0x4FA3FF, 1.0), caps: ui.CAP_ROUND }) }
+            dot(mut c, x, 10.0, 11.0, grey(232u8))
+        }
+    }
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        let to = (e.x.to_f64() - 6.0) / long
+        match e.kind {
+            .Down { button, clicks } => if !(button is .Left) { .Pass } else if clicks == 2 { .Send(.Undial { what }) } else { .Send(.Grip { what, to, slip: if std.f64.abs(part - to) * long <= 7.0 { part - to } else { 0.0 } }) }
+            // This also comes while nothing is held. `App.on` knows.
+            .Move => .Send(.Slide { what, to })
+            .Up { .. } | .Cancel => .Send(.Dialled)
+            _ => .Pass
+        }
+    }
+}
+
+/// A name, a slider and its value on one line, or on two where the sidebar is narrow. `long`: the width of it all.
+pub fn setting(a: App, mut v: ui.View<Msg>, key: str, name: str, value: str, what: Dial, long: f64) {
+    let last = v.style(ui.Style { color: .Some(grey(BRIGHT)), font: small(), text_align: .Some(.Right) })
+    if long >= 200.0 {
+        v.row(key, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+            v.text_box("name", name, .Fixed { pt: 68.0 }, .Hug, words(mut v, SOFT))
+            slider(mut v, "slider", long - 120.0, a.slid(what), what)
+            v.text_box("value", value, .Fixed { pt: 52.0 }, .Hug, last)
+        }
+    } else {
+        v.col(key, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug }) { mut v =>
+            v.row("words", ui.Box { w: .Fill, h: .Hug }) { mut v => v.text_box("name", name, .Fill, .Hug, words(mut v, SOFT)); v.text("value", value, last) }
+            slider(mut v, "slider", long, a.slid(what), what)
+        }
+    }
+}
+
+/// How thick an edge is.
+pub const EDGE: f64 = 4.0
+
+/// An edge between two parts of the window: grab it to make one bigger. A double click puts it back where it was at first.
+pub fn edge(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, which: Edge) {
+    // Not blue: the cache's line lies right under the timeline's edge.
+    let st = v.style(ui.Style { bg: .Some(grey(14u8)), hover_bg: .Some(grey(150u8)), pressed_bg: .Some(grey(205u8)) })
+    v.stack(key, ui.Box { style: st, w, h }) { mut _ => }
+    v.on_drag { e => match e.kind { .End | .Cancel => .Some(.Dialled), .Start => .None, .Move => .Some(.Part { edge: which, to: (if which is .Timeline { e.rect.y + e.dy } else { e.rect.x + e.dx }).to_f64() }) } }
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        match e.kind {
+            .Down { clicks, .. } => if clicks == 2 { .Send(.Fit { edge: which }) } else { .Pass }
+            .Move => .Send(.Over { edge: .Some(which) })
+            .Leave => .Send(.Over { edge: .None })
+            _ => .Pass
+        }
+    }
+}
+
+/// The mouse's shape: over an edge, or while one is dragged, it shows which way.
+pub fn App.pointer(a: App) -> ui.PointerCursor {
+    if a.on_end() { return .ResizeEW }
+    match if a.tugged is .Some(_) { a.tugged } else { a.over } { .Some(e) => if e is .Timeline { .ResizeNS } else { .ResizeEW }, .None => .Default }
 }
 
 /// A dial's value, its smallest and largest, and whether its slider counts in doublings.
@@ -57,6 +175,9 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         .Brush => (a.settings.brush, 0.001, 0.5, true)
         .Dots => ((if a.painted() is .Some(p) && !(a.turning == .Some(Dial.Dots)) { p.dots } else { a.settings.dots }).to_f64(), LEAST.to_f64(), MOST.to_f64(), true)
         .Volume => (a.settings.loud, 0.0, 1.0, false)
+        .Slowest => (a.settings.pacing.slowest, 0.1, 1.0, true)
+        .Fastest => (a.settings.pacing.fastest, 0.25, 2.0, true)
+        .Keen => (a.settings.pacing.keen, 0.5, 2.0, true)
     }
 }
 
@@ -80,6 +201,10 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .Brush => { a.settings.brush = at; return }
         .Dots => { a.settings.dots = std.f64.round(at).to_u64(); return }
         .Volume => { a.settings.loud = at; a.settings.mute = false; return }
+        // One pushes the other along.
+        .Slowest => { let to = std.f64.round(at * 100.0) / 100.0; a.settings.pacing.slowest = to; a.settings.pacing.fastest = std.num.max(a.settings.pacing.fastest, std.num.max(to, 0.25)); return }
+        .Fastest => { let to = std.f64.round(at * 20.0) / 20.0; a.settings.pacing.fastest = to; a.settings.pacing.slowest = std.num.min(a.settings.pacing.slowest, to); return }
+        .Keen => { a.settings.pacing.keen = std.f64.round(at * 20.0) / 20.0; return }
     }
     a.settings.feel = f
     let .Some(s) = a.sketch() else { return }
@@ -90,12 +215,44 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
     a.work()
 }
 
+/// The mouse goes down on a slider, at `to`. On the knob, `slip` keeps the knob where it is under the mouse.
+pub fn App.grip(mut a: App, what: Dial, to: f64, slip: f64) {
+    if a.painted() is .Some(p) && what is .Dots { a.settings.dots = p.dots }
+    a.from = a.slid(what)
+    a.turning = .Some(what)
+    a.slip = slip
+    if slip == 0.0 { a.dial(what, std.num.clamp(to, 0.0, 1.0)) }
+}
+
+/// The mouse moves over a slider. It counts only while that slider is held.
+pub fn App.slide(mut a: App, what: Dial, to: f64) { if a.turning == .Some(what) { a.dial(what, std.num.clamp(to + a.slip, 0.0, 1.0)) } }
+
+/// Puts a dial's default back.
+pub fn App.undial(mut a: App, what: Dial) {
+    let first = App { settings: Settings {} }
+    // For the volume that is all of it, as in Resolve.
+    a.dial(what, if what is .Volume { 1.0 } else { first.slid(what) })
+    a.dial_end()
+}
+
+/// Gives the slider in hand up. True if there was one.
+pub fn App.dial_back(mut a: App) -> bool {
+    let .Some(what) = a.turning else { return false }
+    a.dial(what, a.from)
+    a.h_.cancel()
+    a.turning = .None
+    a.dial_end()
+    true
+}
+
 /// The slider, or the edge, is let go. Dots are tracked again only now.
 pub fn App.dial_end(mut a: App) {
     if a.turning == .Some(Dial.Dots) && a.painted() is .Some(p) && a.h_.now.index(p.id) is .Some(i) {
         let _ = a.do(.Remake { id: p.id, kind: .Paint { strokes: p.strokes.clone(), dots: a.settings.dots }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() })
     }
     a.turning = .None
+    a.slip = 0.0
+    a.tugged = .None
     let _ = a.h_.let_go()
     a.work()
     a.asks.push(.Settings)

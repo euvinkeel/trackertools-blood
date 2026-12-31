@@ -49,3 +49,136 @@ pub fn paint_cache(a: App, r: video.Reel, w: u64, mut px: Vec<u8>) {
         px[x * 4 + 2] = d
     }
 }
+
+/// The picture over the bars: for each visible row, how fast the thing moves and where it was found. It is painted only when something in it changes, and drawn as one image.
+pub struct Strip {
+    /// The objects it has a row for, from the top, and what it was painted for.
+    pub rows: Vec<u64> = [], pub each: f64 = 0.0, pub lens: core.Lens = core.Lens {}
+}
+
+/// What one row was painted from.
+@derive(Copy, Eq) struct Row_ { id: u64 = 0, first: u64 = 0, last: u64 = 0, turn: u64 = 0, done: u64 = 0, faint: bool = false }
+
+pub struct Easel { shapes: Vec<core.Shape> = [], rows: Vec<Row_> = [], w: u64 = 0, h: u64 = 0, scale: f64 = 0.0, pub px: Vec<u8> = [], at: u64 = 0 }
+
+/// The objects on the rows that show, from the top.
+pub fn App.strip_rows(a: App) -> Vec<u64> {
+    let r = a.rows()
+    let (from, end) = r.showing(a.rows_tall())
+    [a.h_.now.objects[r.all[row]].id for row in from..end]
+}
+
+/// This many frames' speeds are worked out each refresh, until all are there.
+priv const PORTION: u64 = 20_000
+
+/// Paints the rows that changed. `scale`: pixels for one point; across, one pixel is two of the screen's, which also makes the shapes soft. Returns whether there is something new to show, and whether there is more to do.
+pub fn Easel.paint(mut e: Easel, mut a: App, scale: f64, now: u64) -> (bool, bool) {
+    let r = a.rows()
+    let (from, end) = r.showing(a.rows_tall())
+    let left = PORTION
+    let more = false
+    let rows: Vec<Row_> = []
+    let any = false
+    for row in from..end {
+        let i = r.all[row]
+        let id = a.h_.now.objects[i].id
+        let q = Row_ { id, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last }
+        q.faint = a.h_.now.objects[i].hidden || (if a.within is .Some(w) { id != w && !a.h_.now.above(id).contains(w) } else { false })
+        if a.h_.now.objects[i].tracked() && a.paths.index(id) is .Some(k) {
+            any = true
+            let s = e.shape(id)
+            // While a new path's speeds are worked out, the old ones stay, unless there are none.
+            if e.shapes[s].turn != a.paths.all[k].turn { e.shapes[s] = core.Shape { id, turn: a.paths.all[k].turn, first: a.paths.all[k].first } }
+            let had = e.shapes[s].done()
+            if !e.shapes[s].grow(a.paths.all[k], a.frames.rate(), a.high, left) { more = true }
+            left -= std.num.min(e.shapes[s].done() - had, left)
+            q.turn = e.shapes[s].turn
+            q.done = e.shapes[s].done()
+        }
+        rows.push(q)
+    }
+    e.shapes.retain { s => a.h_.now.index(s.id) is .Some(_) }
+    if !any { a.tracks.strip = Strip {}; e.rows = []; return (false, more) }
+    let w = std.num.max((a.lanes() * scale / 2.0).to_u64(), 1)
+    let h = std.num.max((r.each * scale).to_u64(), 4)
+    let all = w != e.w || h != e.h || scale != e.scale || a.lens != a.tracks.strip.lens || rows.len() != e.rows.len()
+    if !all && rows == e.rows { return (false, more) }
+    // While the timeline is being zoomed, the last picture is stretched, and a sharp one follows 30 times a second.
+    if all && !e.rows.is_empty() && now - e.at < 33_000_000 { return (false, true) }
+    if all { e.at = now }
+    e.w = w
+    e.h = h
+    e.scale = scale
+    // Emptied and filled at once is much faster than one by one.
+    if all { e.px.clear() }
+    e.px.resize_u8(w * h * rows.len() * 4, 0u8)
+    for k in 0..rows.len() { if all || rows[k] != e.rows[k] { e.row(a, r.all[from + k], rows[k], k * h, all) } }
+    e.rows = move rows
+    a.tracks.strip = Strip { rows: a.strip_rows(), each: r.each, lens: a.lens }
+    (true, more)
+}
+
+priv fn Easel.shape(mut e: Easel, id: u64) -> u64 {
+    for i in 0..e.shapes.len() { if e.shapes[i].id == id { return i } }
+    e.shapes.push(core.Shape { id })
+    e.shapes.len() - 1
+}
+
+/// Paints object `i`'s row from pixel row `top` on. Found: its speed as a soft hill in its colour, on a light foot. Lost: dark, on a red foot. Not looked for yet: only darker.
+priv fn Easel.row(mut e: Easel, a: App, i: u64, q: Row_, top: u64, empty: bool) {
+    let line = e.w * 4
+    if !empty { for p in top * line..(top + e.h) * line { e.px[p] = 0u8 } }
+    if q.turn == 0 { return }
+    let s = e.shape(q.id)
+    let each = a.lanes() / e.w.to_f64()
+    let hue = hue(q.id)
+    // Its own colour, half way to white.
+    let light = ((((hue & 255u32) + 255u32) / 2u32).to_u8(), (((hue >> 8 & 255u32) + 255u32) / 2u32).to_u8(), (((hue >> 16 & 255u32) + 255u32) / 2u32).to_u8())
+    let dim = if q.faint { 0.35 } else { 1.0 }
+    // Inside the bar, and its foot.
+    let t = std.f64.round(3.0 * e.scale).to_u64()
+    let foot = std.num.max(std.f64.round(2.5 * e.scale), 2.0).to_u64()
+    let b = e.h - std.num.min(std.f64.round(4.0 * e.scale).to_u64(), e.h / 3)
+    let l = std.num.max(a.lens.x(q.first.to_f64()) + 1.5, 0.0)
+    let r = std.num.min(a.lens.x(q.last.to_f64() + 1.0) - 1.5, a.lanes())
+    let from = std.f64.ceil(l / each)
+    let to = std.f64.floor(r / each)
+    if to <= from { return }
+    let (from, to) = (from.to_u64(), to.to_u64())
+    // 0: nothing there. 1: lost. From 2: found, and how fast.
+    let v: Vec<u32> = Vec.filled<u32>(to - from, 0u32)
+    for run in a.found(i) {
+        for x in std.num.max(std.f64.floor(run.l / each).to_u64(), from)..std.num.min(std.f64.ceil(run.r / each).to_u64(), to) {
+            let sure = run.sure && v[x - from] != 1u32
+            v[x - from] = if sure { 2u32 + e.shapes[s].most(std.num.max(a.lens.frame(x.to_f64() * each), 0.0).to_u64(), std.f64.ceil(a.lens.frame((x + 1).to_f64() * each)).to_u64()).to_u32() } else { 1u32 }
+        }
+    }
+    let room = (b - foot - t).to_f64()
+    let all = 255.0 * dim
+    let (hill, base, lost, blank) = ((0.26f64 * all).to_u8(), (0.85f64 * all).to_u8(), (0.86f64 * all).to_u8(), (0.7f64 * all).to_u8())
+    for k in 0..v.len() {
+        let x = from + k
+        if v[k] < 2u32 {
+            for y in t..b - foot { e.dot(x, top + y, (8u8, 8u8, 8u8), if v[k] == 1u32 { lost } else { blank }) }
+            if v[k] == 1u32 { for y in b - foot..b { e.dot(x, top + y, (0x5Au8, 0x55u8, 0xF2u8), all.to_u8()) } }
+            continue
+        }
+        // The neighbours round it off.
+        let sum: u32 = 0
+        let n: u32 = 0
+        for g in 0..5u64 { if k + g >= 2 && k + g - 2 < v.len() && v[k + g - 2] >= 2u32 { let m = [1u32, 2, 3, 2, 1][g]; sum += (v[k + g - 2] - 2u32) * m; n += m } }
+        let up = sum.to_f64() / (n * 255u32).to_f64() * room
+        let whole = std.f64.floor(up).to_u64()
+        for y in 0..std.num.min(whole, b - foot - t) { e.dot(x, top + b - foot - 1 - y, light, hill) }
+        if whole < b - foot - t { e.dot(x, top + b - foot - 1 - whole, light, (0.26 * all * (up - whole.to_f64())).to_u8()) }
+        for y in b - foot..b { e.dot(x, top + y, light, base) }
+    }
+}
+
+priv fn Easel.dot(mut e: Easel, x: u64, y: u64, ink: (u8, u8, u8), much: u8) {
+    let p = (y * e.w + x) * 4
+    e.px[p] = ink.0
+    e.px[p + 1] = ink.1
+    e.px[p + 2] = ink.2
+    e.px[p + 3] = much
+}

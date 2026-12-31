@@ -3,6 +3,7 @@ namespace app
 pub const FRAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
 pub const SOUND: ui.ExternalSlot = ui.ExternalSlot { raw: 2u32 }
 pub const CACHED: ui.ExternalSlot = ui.ExternalSlot { raw: 3u32 }
+pub const MOVES: ui.ExternalSlot = ui.ExternalSlot { raw: 4u32 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, win.Os, ui.WindowHost } {
@@ -118,7 +119,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             if busy || late { r.wake_now() }
             r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.paint.to_seek > 0 { 60 } else { 500 })
             if !puppet.turn(a, mut r, lines) { break }
-            let open = r.next(mut a, { a, mut sh => sh.window(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, 1280.0, 800.0) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut _ => a.on(move m) })
+            let open = r.next(mut a, { a, mut sh => sh.window_with(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.name} - trackertools" }, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 640.0, h: 440.0 }) } }) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => a.on(move m); a.list_cmds(mut c) })
+            let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(a.pointer()) }
             a.save(mut shop, false)
             if !open || check.part > 4 { break }
             for ask in std.mem.replace(mut a.asks, []) {
@@ -196,6 +198,7 @@ struct Stage {
     wave_at: u64 = 0
     line: Vec<u8> = []
     line_at: u64 = 0
+    easel: Easel = Easel {}
     /// The frames built when the speed was last measured, and when.
     paced_built: u64 = 0
     paced_at: u64 = 0
@@ -268,13 +271,13 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     if a.player.take_order() is .Some(o) {
         let off = zero.to_f64()
         let to: Option<core.Order> = match o {
-            .Quiet => .Some(o)
+            .Quiet | .Turn { .. } => .Some(o)
             .Play { from, rate } => .Some(.Play { from: from - off, rate })
             .Slice { from, long } => if a.settings.slices { .Some(.Slice { from: from - off, long }) } else { .Some(.Quiet) }
         }
-        desk.with { mut d => d.order = to; d.heard = if o is .Play { .. } { core.Heard.Soon } else { core.Heard.Nothing } }
+        if to is .Some(q) { desk.with { mut d => d.ask(q) } }
     }
-    desk.with { mut d => d.samples = samples; if d.file != file { d.file = file.clone() }; d.zero = zero.to_f64() }
+    desk.with { mut d => d.samples = samples; if d.file != file { d.file = file.clone() }; d.zero = zero.to_f64(); d.loud = a.loudness(); a.peak = d.peak }
 
     let took: u64 = 0
     if move up is .Some(u) {
@@ -288,6 +291,8 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         if place is .Some(i) { reel.with { mut q => q.held[i] = .Ready { frame: p.frame }; q.pictures[i] = move p; q.shown = a.player.shown } }
     }
     a.look_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
+    a.list_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
+    a.tracks_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     if a.frames.len() > 0 && !a.sharp { for _ in 0..4u64 { let _ = wake.try_send(1u8) } }
 
     // The sound's picture changes when the timeline moves, or up to ten times a second while more is ready.
@@ -296,10 +301,13 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     if of != s.wave_of && (of.lens != s.wave_of.lens || of.wide != s.wave_of.wide || now - s.wave_at > 100_000_000) && wide > 0 {
         s.wave_of = of
         s.wave_at = now
-        let high = (WAVE * scale).to_u64()
+        let high = ((WAVE - 1.0) * scale).to_u64()
         reel.with { mut q => paint_wave(a, q, wide, high, mut s.wave) }
         let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(SOUND, s.wave, wide, high, ui.PixelOrder.Bgra8) }
     }
+
+    let (fresh, more) = s.easel.paint(mut a, scale, now)
+    if fresh { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(MOVES, s.easel.px, s.easel.w, s.easel.h * a.tracks.strip.rows.len(), ui.PixelOrder.Bgra8) } }
 
     // The cache line follows the pictures in memory too, so it is painted 30 times a second.
     if a.frames.len() > 0 && wide > 0 && now - s.line_at > 33_000_000 {
@@ -321,5 +329,5 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             if heard is .At { us } { check.tally.heard += 1; let d = std.f64.abs(us - a.player.at); if check.tally.turns > 60 && d > check.tally.off_worst { check.tally.off_worst = d } }
         }
     }
-    a.gone < 1.0 || !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
+    more || a.gone < 1.0 || !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
 }

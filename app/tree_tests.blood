@@ -1,0 +1,211 @@
+namespace app
+
+/// `n` points beside each other on the first frame, and the list open.
+priv fn listed(n: u64) -> App {
+    let a = opened()
+    a.settings.tree = true
+    a.fit()
+    for i in 0..n { let _ = a.add(core.Object { id: 0, name: "Point ${i + 1}", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 100.0 * i.to_f64() + 100.0, y: 300.0 } }], kind: .Point }) }
+    a.on = .None
+    a.list_along(0.01)
+    a
+}
+
+/// The middle of the row of `id`.
+priv fn row_of(a: App, id: u64) -> f64 {
+    let open = a.open_rows()
+    for r in 0..open.len() { if a.h_.now.objects[open[r]].id == id { return a.list_top() + (r.to_f64() - a.list_first(open.len()).to_f64() + 0.5) * a.rows().each } }
+    -1.0
+}
+priv fn order(a: App) -> Vec<u64> { [o.id for o in a.h_.now.objects] }
+priv fn at_list(mut a: App, x: f64, y: f64, clicks: u32) { a.on(.List { what: .Down { x, y, clicks } }); a.on(.List { what: .Up }) }
+priv fn carry(mut a: App, id: u64, dx: f64, y: f64) {
+    a.on(.List { what: .Down { x: 80.0, y: row_of(a, id), clicks: 1u32 } })
+    a.on(.List { what: .Move { x: 80.0 + dx, y } })
+}
+priv fn let_down(mut a: App, id: u64, dx: f64, y: f64) { carry(mut a, id, dx, y); a.on(.List { what: .Up }) }
+
+test "a click on a name selects and leaves the playhead, a double click goes in, and Video leads out" {
+    let a = listed(3)
+    a.on(.Step { by: 7 })
+    let y = row_of(a, 2)
+    at_list(mut a, 80.0, y, 1u32)
+    assert a.on == .Some(2) && a.player.aim == 7 && a.within == .None && a.h_.now.objects.len() == 3
+    at_list(mut a, 80.0, y, 2u32)
+    assert a.within == .Some(2) && a.on == .None
+    at_list(mut a, 80.0, LIST + 5.0, 1u32)
+    assert a.within == .None && a.on == .None
+}
+
+test "a row dropped on another goes inside and stays where it is, never in a circle, and Video takes it out" {
+    let a = listed(3)
+    let_down(mut a, 3, 0.0, row_of(a, 1))
+    assert a.h_.now.above(3) == [1] && order(a) == [1, 3, 2]
+    let assert .Some(s) = a.h_.now.place(a.paths, 3, 0)
+    assert std.f64.abs(s.at.x - 300.0) < 0.001
+    // Onto what is inside it, or onto itself: nothing.
+    let was = a.h_.now.clone()
+    let_down(mut a, 1, 0.0, row_of(a, 3))
+    let_down(mut a, 1, 0.0, row_of(a, 1) + 5.5)
+    assert a.h_.now == was
+    carry(mut a, 3, 0.0, LIST + 5.0)
+    assert a.list.aim == .Some(Aim {})
+    a.on(.List { what: .Up })
+    assert a.h_.now.above(3).is_empty()
+    a.on(.Undo)
+    assert a.h_.now == was
+    a.on(.Undo)
+    assert a.h_.now.above(3).is_empty() && order(a) == [1, 2, 3]
+}
+
+test "between rows it keeps its level, moving sideways changes that, and both are one undo" {
+    let a = listed(4)
+    let_down(mut a, 2, 0.0, row_of(a, 1))
+    let_down(mut a, 3, 0.0, row_of(a, 1))
+    assert order(a) == [1, 2, 3, 4]
+    let each = a.rows().each
+    // 3 in front of 2, both still in 1.
+    let_down(mut a, 3, 0.0, row_of(a, 1) + each * 0.5)
+    assert order(a) == [1, 3, 2, 4] && a.h_.now.above(3) == [1]
+    // 4 up to just under 2: still beside 1, so nothing moves. A step to the right, and it is in there, last.
+    let was = a.h_.now.clone()
+    let_down(mut a, 4, 0.0, row_of(a, 2) + each * 0.45)
+    assert a.h_.now == was
+    let_down(mut a, 4, a.list_step(), row_of(a, 2) + each * 0.45)
+    assert order(a) == [1, 3, 2, 4] && a.h_.now.above(4) == [1]
+    a.on(.Undo)
+    assert a.h_.now == was
+    // 4 between 3 and 2 can only be inside.
+    let_down(mut a, 4, 0.0, row_of(a, 3) + each * 0.5)
+    assert order(a) == [1, 3, 4, 2] && a.h_.now.above(4) == [1]
+    a.on(.Undo)
+    // To the left at the end of what 1 holds, and it is out, right after 1.
+    let_down(mut a, 3, -a.list_step(), row_of(a, 2) + each * 0.5)
+    assert order(a) == [1, 2, 3, 4] && a.h_.now.above(3).is_empty()
+}
+
+test "what is folded away is skipped, and shows again once it is selected elsewhere" {
+    let a = listed(4)
+    let_down(mut a, 2, 0.0, row_of(a, 1))
+    a.list_along(0.01)
+    let x = a.list_in(0) + 4.0
+    at_list(mut a, x, row_of(a, 1), 1u32)
+    a.list_along(0.01)
+    assert a.folded == [1] && a.open_rows().len() == 3
+    // 4 between 1 and 3: after what is folded away.
+    let_down(mut a, 4, 0.0, row_of(a, 3) - a.rows().each * 0.45)
+    assert order(a) == [1, 2, 4, 3] && a.h_.now.above(4).is_empty()
+    a.list_along(0.01)
+    a.on(.Pick { id: 2 })
+    a.list_along(0.01)
+    assert a.folded.is_empty()
+}
+
+test "Escape or letting go beside the list gives a drag up, and a small slip is a click" {
+    let a = listed(2)
+    let was = a.h_.now.clone()
+    carry(mut a, 2, 0.0, row_of(a, 1))
+    assert a.list.aim is .Some(_)
+    a.on(.Escape)
+    a.on(.List { what: .Up })
+    let_down(mut a, 2, 500.0, row_of(a, 1))
+    let_down(mut a, 2, 2.0, row_of(a, 2) + 1.0)
+    assert a.h_.now == was && a.on == .Some(2) && a.grab is .Nothing
+}
+
+test "a hidden or locked object can't be taken on the picture, and new paint or sketches leave it alone" {
+    let a = listed(2)
+    let end = a.left_() - EDGE - RIM
+    let (x, y) = a.outside(200.0, 300.0)
+    at_list(mut a, end - 10.0, row_of(a, 2), 1u32)
+    assert a.h_.now.objects[1].hidden && !a.drawn(2) && a.on == .None
+    down(mut a, x, y)
+    a.on(.Let)
+    assert a.on == .None
+    a.on(.Undo)
+    at_list(mut a, end - 30.0, row_of(a, 2), 1u32)
+    assert a.h_.now.objects[1].locked && a.drawn(2)
+    down(mut a, x, y)
+    go(mut a, x + 50.0, y)
+    a.on(.Let)
+    assert a.h_.now.objects[1].pins.len() == 1 && a.on == .None
+    a.on(.Use { tool: .Paint })
+    brush(mut a, 0, 400.0, 600.0, ui.Mods {})
+    a.on(.Lock { id: 3 })
+    let was = a.h_.now.objects[2].kind.clone()
+    brush(mut a, 0, 500.0, 600.0, ui.Mods {})
+    assert a.h_.now.objects.len() == 4 && a.h_.now.objects[2].kind == was
+    a.on(.Use { tool: .Sketch })
+    a.player.shown = .Some(20)
+    hold(mut a, 900.0, 0.0, 0.5, ui.Mods {})
+    a.on(.Hide { id: 5 })
+    hold(mut a, 950.0, 0.0, 0.5, ui.Mods {})
+    assert a.h_.now.objects.len() == 6
+}
+
+test "a long list scrolls, and a selected row comes into view" {
+    let a = listed(80)
+    let fits = a.list_fits()
+    assert fits < 60 && a.list_first(80) == 0
+    a.on(.Pick { id: 70 })
+    a.list_along(0.01)
+    assert a.list_first(80) == 70 - fits
+    a.on(.List { what: .Roll { by: 100_000.0 } })
+    assert a.list_first(80) == 80 - fits
+    a.on(.List { what: .Roll { by: -100_000.0 } })
+    assert a.list_first(80) == 0
+    // Held at the bottom, the list goes on by itself.
+    carry(mut a, 1, 0.0, a.room() - 2.0)
+    for _ in 0..90u64 { a.list_along(0.1) }
+    assert a.list_first(80) == 80 - fits
+    a.on(.List { what: .Up })
+    assert a.h_.now.index(1) == .Some(79)
+}
+
+test "F2 types a name in the row: Enter keeps it, Escape doesn't, and it is one undo" {
+    let s = Bare { a: listed(2) }
+    let w = ui.Scene.open<Msg>(4096, s.a.vw.to_f32(), s.a.vh.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    s.a.on = .Some(2)
+    for keep in [true, false] {
+        w.input(mut s, .Key { key: .F { n: 2u8 }, mods: ui.Mods {} })
+        let _ = w.step(s, mut sh, ui.OutlineText {})
+        // These would sketch and play if the row didn't have the keys.
+        for ch in [115u32, 107] { w.input(mut s, .Key { key: .Char { ch }, mods: ui.Mods {} }); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        w.input(mut s, .Key { key: if keep { .Enter } else { .Escape }, mods: ui.Mods {} })
+        let _ = w.step(s, mut sh, ui.OutlineText {})
+        assert s.a.tool is .Select && s.a.within == .None && s.a.list.typing is .None && s.a.on == .Some(2)
+        assert s.a.h_.now.objects[1].name == (if keep { "sk" } else { "Point 2" })
+        if keep { s.a.on(.Undo) }
+    }
+}
+
+test "only a second, slow click on the letters opens a name" {
+    let a = listed(2)
+    let y = row_of(a, 2)
+    at_list(mut a, 60.0, y, 1u32)
+    assert !a.list.slow
+    at_list(mut a, 60.0, y, 1u32)
+    assert a.list.slow
+    let click = a.list.clicks
+    a.on(.List { what: .Slow { id: 2, click } })
+    assert a.list.typing is .Some(_)
+    a.on(.List { what: .Unnamed })
+    // Beside the letters, or followed by another click, it doesn't.
+    at_list(mut a, 125.0, y, 1u32)
+    assert !a.list.slow
+    a.on(.List { what: .Slow { id: 2, click } })
+    assert a.list.typing is .None
+}
+
+test "what can't be taken out on this frame says so, and what is out already says nothing" {
+    let a = listed(1)
+    let _ = a.add(core.Object { id: 0, name: "Paint", first: 0, last: 99, kind: .Paint { strokes: [], dots: 25 } })
+    let _ = a.add(core.Object { id: 0, name: "Image", first: 0, last: 99, follows: .Some(2), pins: [core.Pin { frame: 0, at: core.Pose { x: 1.0, y: 1.0 } }], kind: .Point })
+    a.on(.PutIn { id: 1, on: .None })
+    assert a.trouble is .None
+    // The paint was never found, so nobody knows where the image on it is.
+    let_down(mut a, 3, 0.0, LIST + 5.0)
+    assert a.h_.now.above(3) == [2] && a.trouble is .Some(_)
+}

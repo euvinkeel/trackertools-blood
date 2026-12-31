@@ -1,5 +1,49 @@
 /// The list on the left: every object, under what it is inside of.
+///
+/// It finds what the mouse is on by itself, as the timeline does, so a row can be dragged anywhere and all of it works without a window.
 namespace app
+
+/// What happens to the list. Places are in points from its corner.
+pub enum Listed {
+    Down { x: f64, y: f64, clicks: u32 }, Move { x: f64, y: f64 }, Up, Gone, Roll { by: f64 }
+    /// Click number `click` was a slow second one on the same name, unless something came after it.
+    Slow { id: u64, click: u64 }
+    /// The selected object's name is typed in its row; it is kept, or not.
+    Rename, Typed { change: ui.FieldChange }, Named, Unnamed
+}
+
+pub struct Listing {
+    /// How far it is scrolled down, in points.
+    from: f64 = 0.0
+    mouse: Option<(f64, f64)> = .None
+    /// Where the dragged row would land.
+    aim: Option<Aim> = .None
+    typing: Option<Typing> = .None
+    /// How many clicks there were, the row the last one was on, and whether a slow second click waits to be told from a double one.
+    clicks: u64 = 0
+    clicked: Option<u64> = .None
+    slow: bool = false
+    /// What was selected when the list last looked.
+    last: Option<u64> = .None
+}
+
+/// A name being typed. `fresh`: the keys don't go there yet.
+struct Typing { id: u64, field: ui.TextField, fresh: bool = true }
+
+/// A place in the tree: inside `up`, before `next` or else last. `gap`: between rows, above row `gap`, `deep` levels in. Without it, onto `up` itself.
+@derive(Copy, Eq, Show) pub struct Aim { pub up: Option<u64> = .None, pub next: Option<u64> = .None, pub gap: Option<u64> = .None, pub deep: u64 = 0 }
+
+@derive(Copy, Eq, Show) enum Part { Fold, Name, In, Lock, Eye }
+
+/// Where "Video" starts, above the rows.
+priv const LIST: f64 = 6.0
+/// Where a row's triangle starts.
+priv const LEFT: f64 = 8.0
+/// One level in, unless the list is too narrow for that.
+priv const STEP: f64 = 14.0
+/// A button at the end of a row, and the space after the last.
+priv const PRESS: f64 = 20.0
+priv const RIM: f64 = 6.0
 
 /// The rows that show, as places in the project's list: everything but what is inside something folded.
 pub fn App.open_rows(a: App) -> Vec<u64> {
@@ -17,26 +61,386 @@ pub fn App.holds_any(a: App, id: u64) -> bool {
     false
 }
 
+/// Rows are as high as the tracks.
+fn App.list_top(a: App) -> f64 { LIST + a.rows().each + 2.0 }
+fn App.list_fits(a: App) -> u64 { std.num.max(std.f64.floor((a.room() - a.list_top()) / a.rows().each), 1.0).to_u64() }
+
+/// The first of `n` rows to draw. The list scrolls by whole rows.
+fn App.list_first(a: App, n: u64) -> u64 {
+    let fits = a.list_fits()
+    if n <= fits { 0 } else { std.num.min(std.f64.round(std.num.max(a.list.from, 0.0) / a.rows().each).to_u64(), n - fits) }
+}
+
+/// How far one level is set in, and where a row's shape starts.
+fn App.list_step(a: App) -> f64 {
+    let most: u64 = 1
+    for o in a.h_.now.objects { most = std.num.max(most, a.h_.now.above(o.id).len()) }
+    std.num.clamp((a.left_() - 150.0) / most.to_f64(), 3.0, STEP)
+}
+fn App.list_in(a: App, deep: u64) -> f64 { LEFT + deep.to_f64() * a.list_step() }
+
+/// The object under the mouse, and what of its row.
+fn App.list_hit(a: App, x: f64, y: f64) -> Option<(u64, Part)> {
+    if x < 0.0 || x > (a.left_() - EDGE) || y < a.list_top() || y > a.room() { return .None }
+    let open = a.open_rows()
+    let r = a.list_first(open.len()) + std.f64.floor((y - a.list_top()) / a.rows().each).to_u64()
+    if r >= open.len() { return .None }
+    let id = a.h_.now.objects[open[r]].id
+    let l = a.list_in(a.h_.now.above(id).len())
+    let back = (a.left_() - EDGE) - RIM - x
+    .Some((id, if back < PRESS { Part.Eye } else if back < 2.0 * PRESS { Part.Lock } else if back < 3.0 * PRESS { Part.In } else if x < l + 14.0 && a.holds_any(id) { Part.Fold } else { Part.Name }))
+}
+
+pub fn App.list_on(mut a: App, move what: Listed) {
+    match move what {
+        .Down { x, y, clicks } => a.list_down(x, y, clicks)
+        .Move { x, y } => {
+            a.list.mouse = .Some((x, y))
+            let .Row { id, x: x0, y: y0, up } = a.grab else { return }
+            // A click is not a move.
+            if !up && std.f64.abs(x - x0) + std.f64.abs(y - y0) < 5.0 { return }
+            a.grab = .Row { id, x: x0, y: y0, up: true }
+            a.list.aim = a.aiming(id, x - x0, x, y)
+        }
+        .Up => {
+            let .Row { id, up, .. } = a.grab else { return }
+            a.grab = .Nothing
+            let to = a.list.aim
+            a.list.aim = .None
+            if up { a.list.slow = false; if to is .Some(t) { if t.gap is .Some(_) { a.put_between(id, t.up, t.next) } else { a.on(.PutIn { id, on: t.up }) } } }
+        }
+        .Gone => { a.list.mouse = .None }
+        .Roll { by } => {
+            let n = a.open_rows().len()
+            a.list.from = std.num.clamp(a.list.from + by, 0.0, (n - std.num.min(a.list_fits(), n)).to_f64() * a.rows().each)
+        }
+        .Slow { id, click } => if click == a.list.clicks && a.on == .Some(id) && a.grab is .Nothing && a.list.mouse is .Some(m) && a.list_hit(m.0, m.1) == .Some((id, Part.Name)) { a.name_start() }
+        .Rename => a.name_start()
+        .Typed { change } => if move std.mem.take(mut a.list.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.list.typing = .Some(move q) }
+        .Named => if move std.mem.take(mut a.list.typing) is .Some(t) { let name = t.field.value.trim().clone(); if !name.is_empty() { let _ = a.do(.Rename { id: t.id, name }) } }
+        .Unnamed => { a.list.typing = .None }
+    }
+}
+
+fn App.list_down(mut a: App, x: f64, y: f64, clicks: u32) {
+    // A click anywhere else keeps the name that was being typed.
+    a.list_on(.Named)
+    a.note = ""
+    a.list.mouse = .Some((x, y))
+    a.list.clicks += 1
+    a.list.slow = false
+    let before = a.list.clicked
+    a.list.clicked = .None
+    if y < a.list_top() { a.enter(.None); a.on = .None; return }
+    let .Some(h) = a.list_hit(x, y) else { a.on = .None; return }
+    let id = h.0
+    match h.1 {
+        .Fold => a.on(.Fold { id })
+        .In => a.enter(.Some(id))
+        .Lock => a.on(.Lock { id })
+        .Eye => a.on(.Hide { id })
+        .Name => {
+            if clicks == 2u32 { a.enter(.Some(id)); return }
+            // Only on the letters, or a click beside them would open the name for typing.
+            let long = if a.h_.now.index(id) is .Some(i) { a.h_.now.objects[i].name.len().to_f64() * 7.0 } else { 0.0 }
+            a.list.slow = before == .Some(id) && a.on == .Some(id) && x < a.list_in(a.h_.now.above(id).len()) + 34.0 + long
+            a.on = .Some(id)
+            a.list.clicked = .Some(id)
+            a.grab = .Row { id, x, y, up: false }
+        }
+    }
+}
+
+priv fn App.name_start(mut a: App) {
+    let .Some(id) = a.on else { return }
+    let .Some(i) = a.h_.now.index(id) else { return }
+    a.list_show(id)
+    let field = ui.TextField {}
+    field.set(a.h_.now.objects[i].name)
+    field.select_all()
+    a.list.typing = .Some(Typing { id, field: move field })
+}
+
+/// What the list wants from the window after a message: the keys for a name being typed, or time to tell a slow second click from a double one.
+pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
+    if a.list.slow && a.grab is .Nothing && a.on is .Some(id) { a.list.slow = false; c.after(std.time.millis(450), .List { what: .Slow { id, click: a.list.clicks } }) }
+    if move std.mem.take(mut a.list.typing) is .Some(t) {
+        let q = move t
+        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("tree").child("list").child("typing").child("name")) }
+        a.list.typing = .Some(move q)
+    }
+}
+
+/// Every refresh: what was selected somewhere else comes into view, and a row held near the top or bottom scrolls the list.
+pub fn App.list_along(mut a: App, dt: f64) {
+    if a.on != a.list.last {
+        a.list.last = a.on
+        if a.on is .Some(id) { a.list_show(id) }
+    }
+    if a.list.typing is .Some(t) && a.h_.now.index(t.id) is .None { a.list.typing = .None }
+    if a.grab is .Row { id, x, up: true, .. } && a.list.mouse is .Some(m) {
+        let by = if m.1 < a.list_top() + 14.0 { -240.0 * dt } else if m.1 > a.room() - 14.0 { 240.0 * dt } else { 0.0 }
+        if by != 0.0 { a.list_on(.Roll { by }); a.list.aim = a.aiming(id, m.0 - x, m.0, m.1) }
+    }
+}
+
+/// Opens what `id` is folded away in, and scrolls to it.
+fn App.list_show(mut a: App, id: u64) {
+    if !a.folded.is_empty() { let above = a.h_.now.above(id); a.folded.retain { q => !above.contains(q) } }
+    let open = a.open_rows()
+    let each = a.rows().each
+    let first = a.list_first(open.len())
+    for r in 0..open.len() {
+        if a.h_.now.objects[open[r]].id != id { continue }
+        if r < first { a.list.from = r.to_f64() * each } else if r >= first + a.list_fits() { a.list.from = (r + 1 - a.list_fits()).to_f64() * each }
+    }
+}
+
+/// Where `id` would land with the mouse at `x`, `y`, having moved `dx` to the side. The middle of a row means into it; near its edges, between two. Between two, it keeps its level if it can, and moving sideways changes the level. None: nowhere, or where it already is.
+fn App.aiming(a: App, id: u64, dx: f64, x: f64, y: f64) -> Option<Aim> {
+    let p = a.h_.now
+    let .Some(me) = p.index(id) else { return .None }
+    let up = p.objects[me].up()
+    if x < -40.0 || x > a.left_() + 20.0 || y < -20.0 || y > a.room() + 20.0 { return .None }
+    if y < a.list_top() { return if up is .None { .None } else { .Some(Aim {}) } }
+    let open = a.open_rows()
+    let at = (y - a.list_top()) / a.rows().each + a.list_first(open.len()).to_f64()
+    let r = std.f64.floor(at).to_u64()
+    let part = at - r.to_f64()
+    if r < open.len() && part > 0.25 && part < 0.75 {
+        let on = p.objects[open[r]].id
+        return if up == .Some(on) || p.circles(id, on) { .None } else { .Some(Aim { up: .Some(on) }) }
+    }
+    let gap = std.num.min(if part >= 0.75 { r + 1 } else { r }, open.len())
+    // The rows above and below the gap once this one is taken out, with all that is in it.
+    let over: Option<u64> = .None
+    let under: Option<u64> = .None
+    for q in 0..open.len() {
+        let o = p.objects[open[q]].id
+        if p.circles(id, o) { continue }
+        if q < gap { over = .Some(o) } else if under is .None { under = .Some(o) }
+    }
+    let lo = if under is .Some(o) { p.above(o).len() } else { 0 }
+    let hi: u64 = 0
+    let line: Vec<u64> = []
+    if over is .Some(o) {
+        line = [o]
+        for q in p.above(o) { line.push(q) }
+        // Right under what it is already in, it may stay in.
+        hi = line.len() - 1 + (if up == .Some(o) { 1 } else { 0 })
+    }
+    let deep = std.num.clamp(p.above(id).len().to_f64() + std.f64.round(dx / a.list_step()), lo.to_f64(), std.num.max(lo, hi).to_f64()).to_u64()
+    let to: Option<u64> = if deep == 0 || deep > line.len() { .None } else { .Some(line[line.len() - deep]) }
+    let next: Option<u64> = .None
+    for q in gap..open.len() { let o = p.objects[open[q]].id; if next is .None && p.objects[open[q]].up() == to && !p.circles(id, o) { next = .Some(o) } }
+    if to == up {
+        let after: Option<u64> = .None
+        for k in me + 1..p.objects.len() { if after is .None && p.objects[k].up() == up { after = .Some(p.objects[k].id) } }
+        if after == next { return .None }
+    }
+    .Some(Aim { up: to, next, gap: .Some(gap), deep })
+}
+
+/// Is the name being typed under `x`, `y`?
+priv fn App.on_name(a: App, x: f64, y: f64) -> bool {
+    let .Some(t) = a.list.typing else { return false }
+    if a.list_hit(x, y) is .Some(h) { h.0 == t.id && x > a.list_in(a.h_.now.above(t.id).len()) + 30.0 } else { false }
+}
+
 priv fn tree(a: App, mut v: ui.View<Msg>) {
     let wide = a.left_()
     if wide <= 0.0 { return }
-    let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true } })
+    let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true })
     v.row("tree", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
-        v.scroll("list", ui.Box { style: back, w: .Fixed { pt: (wide - 4.0).to_f32() }, h: .Fill, gap: 1.0 }) { mut v =>
-            heading(mut v, "title", "Video")
-            for i in a.open_rows() {
-                let id = a.h_.now.objects[i].id
-                let deep = a.h_.now.above(id).len().to_f64()
-                let on = a.on == .Some(id)
-                let st = v.style(ui.Style { bg: .Some(if on { tint(id).with_alpha(0.35) } else { ui.Color.clear() }), radius: 4.0, pad: at_pad(deep * 14.0, 0.0) })
-                v.row_ix(id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 23.0 }, align: .Center, gap: 2.0 }) { mut v =>
-                    quiet(mut v, "fold", if !a.holds_any(id) { "" } else if a.folded.contains(id) { "▸" } else { "▾" }, 16.0, true, .Fold { id })
-                    v.button_box("name", a.h_.now.objects[i].name, .Fill, .Fixed { pt: 21.0 }, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(tint(id)), font: small(), text_align: .Some(.Left) }), .Pick { id })
-                    quiet(mut v, "in", "→", 20.0, false, .Within { id: .Some(id) })
-                    quiet(mut v, "eye", if a.h_.now.objects[i].hidden { "–" } else { "●" }, 20.0, !a.h_.now.objects[i].hidden, .Hide { id })
-                }
+        v.stack("list", ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill }) { mut v => list(a, mut v, wide - EDGE) }
+        v.on_input { move e =>
+            let x = e.x.to_f64()
+            let y = e.y.to_f64()
+            match e.kind {
+                .Down { button: .Left, clicks } => if a.on_name(x, y) { .Pass } else { .Send(.List { what: .Down { x, y, clicks } }) }
+                .Move => .Send(.List { what: .Move { x, y } })
+                .Up { .. } | .Cancel => .Send(.List { what: .Up })
+                .Leave => .Send(.List { what: .Gone })
+                .Wheel { dy, .. } => .Send(.List { what: .Roll { by: dy.to_f64() } })
+                _ => .Pass
             }
         }
-        edge(mut v, "edge", .Fixed { pt: 4.0 }, .Fill, .Tree)
+        edge(mut v, "edge", .Fixed { pt: EDGE.to_f32() }, .Fill, .Tree)
     }
+    v.key(.F { n: 2u8 }, ui.Mods {}, .List { what: .Rename })
+}
+
+priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
+    let each = a.rows().each
+    let top = a.list_top()
+    let open = a.open_rows()
+    let first = a.list_first(open.len())
+    let end = std.num.min(first + a.list_fits() + 1, open.len())
+    let step = a.list_step()
+    let over: Option<(u64, Part)> = if a.grab is .Nothing && a.list.mouse is .Some(m) { a.list_hit(m.0, m.1) } else { .None }
+    let held: Option<u64> = if a.grab is .Row { id, up: true, .. } { .Some(id) } else { .None }
+    let aim: Option<Aim> = if held is .Some(_) { a.list.aim } else { .None }
+
+    // The whole picture.
+    let root = a.grab is .Nothing && a.list.mouse is .Some(m) && m.1 < top
+    plate(mut v, "video-back", LIST, wide, each, if root { grey(255u8).with_alpha(0.022) } else { ui.Color.clear() }, aim is .Some(q) && q.gap is .None && q.up is .None)
+    let ink = grey(if a.within is .None { 215u8 } else { 125u8 })
+    v.stack("video", ui.Box { pad: at_pad(0.0, LIST), w: .Hug, h: .Hug }) { mut v =>
+        v.canvas("shape", ui.Size { w: 28.0, h: each.to_f32() }) { mut c, _ => reel_mark(mut c, 16.0, each / 2.0, ink) }
+        title(mut v, "name", "Video", 30.0, each, wide - 36.0, ink)
+    }
+    if open.is_empty() && a.frames.len() > 0 {
+        v.stack("empty", ui.Box { pad: at_pad(16.0, top + 4.0), w: .Hug, h: .Hug }) { mut v => v.text("hint", "Press S to sketch something.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
+    }
+
+    // Everything in what we are inside of has its colour beside it.
+    if a.within is .Some(w) {
+        let from = end
+        let to = first
+        for r in first..end { let id = a.h_.now.objects[open[r]].id; if id == w || a.h_.now.above(id).contains(w) { from = std.num.min(from, r); to = r + 1 } }
+        if from < to {
+            v.stack("inside", ui.Box { pad: at_pad(0.0, top + (from - first).to_f64() * each), w: .Hug, h: .Hug }) { mut v =>
+                let tall: ui.Sizing = .Fixed { pt: ((to - from).to_f64() * each).to_f32() }
+                v.rect("wash", ui.Box { style: v.style(ui.Style { bg: .Some(tint(w).with_alpha(0.018)) }), w: .Fixed { pt: wide.to_f32() }, h: tall })
+                v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(tint(w)) }), w: .Fixed { pt: 2.0 }, h: tall })
+            }
+        }
+    }
+    for r in first..end {
+        let i = open[r]
+        let id = a.h_.now.objects[i].id
+        v.stack_ix(id, ui.Box { pad: at_pad(0.0, top + (r - first).to_f64() * each), w: .Hug, h: .Hug }) { mut v => line_of(a, mut v, i, each, step, wide, if over is .Some(h) && h.0 == id { .Some(h.1) } else { .None }, held == .Some(id), aim is .Some(q) && q.gap is .None && q.up == .Some(id)) }
+    }
+    if a.list.typing is .Some(t) {
+        for r in first..end {
+            if a.h_.now.objects[open[r]].id != t.id { continue }
+            let x = a.list_in(a.h_.now.above(t.id).len()) + 30.0
+            let box: ui.Sizing = .Fixed { pt: (wide - x - 6.0).to_f32() }
+            let tall: ui.Sizing = .Fixed { pt: (each - 2.0).to_f32() }
+            v.stack("typing", ui.Box { pad: at_pad(x, top + (r - first).to_f64() * each + 1.0), w: .Hug, h: .Hug }) { mut v =>
+                let st = v.style(ui.Style { bg: .Some(grey(12u8)), color: .Some(grey(240u8)), radius: 3.0, border_w: 1.0, border: .Some(tint(t.id)), font: small(), pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } })
+                v.text_field("name", "Name", t.field, ui.FieldSpec { w: box, h: tall, font: .Some(small()), style: st }) { move change => .List { what: .Typed { change: move change } } }
+                v.on_key(.Enter, ui.Mods {}, .List { what: .Named })
+                v.on_key(.Escape, ui.Mods {}, .List { what: .Unnamed })
+                v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.List { what: .Named }) }
+            }
+        }
+    }
+    if aim is .Some(q) && q.gap is .Some(g) && g >= first {
+        v.canvas("landing", ui.Size { w: wide.to_f32(), h: a.room().to_f32() }) { mut c, _ =>
+            let y = top + (g - first).to_f64() * each
+            let x = a.list_in(q.deep) + 14.0
+            let st = ui.canvas.StrokeStyle { width: 2.0, ink: grey(250u8) }
+            c.arc(pt(x + 3.0, y), 3.0, 0.0, 6.2831, st)
+            c.line(pt(x + 6.0, y), pt(wide - RIM, y), st)
+        }
+    }
+    // The name goes along with the mouse.
+    if held is .Some(id) && a.list.mouse is .Some(m) && a.h_.now.index(id) is .Some(i) {
+        v.stack("held", ui.Box { pad: at_pad(std.num.clamp(m.0 + 12.0, 0.0, wide - 40.0), std.num.clamp(m.1 + 10.0, 0.0, std.num.max(a.room() - 22.0, 0.0))), w: .Hug, h: .Hug }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(grey(48u8)), radius: 4.0, pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0, specified: true } })
+            v.row("chip", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v => v.text("name", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: small() })) }
+        }
+    }
+    if open.len() > a.list_fits() {
+        let tall = a.room() - top - 4.0
+        let long = std.num.max(tall * a.list_fits().to_f64() / open.len().to_f64(), 20.0)
+        let y = top + (tall - long) * first.to_f64() / (open.len() - a.list_fits()).to_f64()
+        v.stack("scrolled", ui.Box { pad: at_pad(wide - 4.0, y), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(grey(70u8)), radius: 1.5 }), w: .Fixed { pt: 3.0 }, h: .Fixed { pt: long.to_f32() } }) }
+    }
+}
+
+/// One object's row. `over`: the part of it the mouse is on. `held`: it is being dragged. `aim`: something would land in it.
+priv fn line_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, step: f64, wide: f64, over: Option<Part>, held: bool, aim: bool) {
+    let id = a.h_.now.objects[i].id
+    let above = a.h_.now.above(id)
+    let on = a.on == .Some(id)
+    let shut = a.folded.contains(id)
+    // With what is selected folded away in it, its row says so a little.
+    let deep_in = if shut && a.on is .Some(s) { a.h_.now.above(s).contains(id) } else { false }
+    plate(mut v, "back", 0.0, wide, each, if on { tint(id).with_alpha(0.13) } else if over is .Some(_) { grey(255u8).with_alpha(0.022) } else if deep_in { tint(id).with_alpha(0.05) } else { ui.Color.clear() }, aim)
+    let hidden = a.h_.now.objects[i].hidden
+    let locked = a.h_.now.objects[i].locked
+    let far = if a.within is .Some(w) { id != w && !above.contains(w) } else { false }
+    // Its bar says whether it is there. What the tracker sees comes and goes too fast.
+    let fade: f32 = if held { 0.35 } else if on { 1.0 } else if far { 0.42 } else if hidden || !a.h_.now.objects[i].there(a.seen()) { 0.6 } else { 1.0 }
+    let ink = tint(id).with_alpha(fade)
+    let l = LEFT + above.len().to_f64() * step
+    let typed = a.list.typing is .Some(t) && t.id == id
+    v.canvas("shapes", ui.Size { w: wide.to_f32(), h: each.to_f32() }) { mut c, _ =>
+        let y = each / 2.0
+        if a.holds_any(id) { fold_mark(mut c, l + 4.0, y, shut, grey(if over == .Some(Part.Fold) { 240u8 } else { 135u8 })) }
+        if !typed {
+            let end = wide - RIM
+            if over is .Some(_) || hidden { eye_mark(mut c, end - PRESS * 0.5, y, !hidden, lit(over, .Eye)) }
+            if over is .Some(_) || locked { lock_mark(mut c, end - PRESS * 1.5, y, locked, lit(over, .Lock)) }
+            if over is .Some(_) && a.within != .Some(id) { into_mark(mut c, end - PRESS * 2.5, y, lit(over, .In)) }
+        }
+    }
+    v.stack("kind", ui.Box { pad: at_pad(l + 12.0, each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v => icon(mut v, "shape", Icon.of(a.h_.now.objects[i].kind), ink) }
+    if typed { return }
+    let taken = if over is .Some(_) { 3.0 } else if locked { 2.0 } else if hidden { 1.0 } else { 0.0 }
+    title(mut v, "name", a.h_.now.objects[i].name, l + 34.0, each, wide - RIM - taken * PRESS - l - 36.0, ink)
+}
+
+priv fn lit(over: Option<Part>, part: Part) -> ui.Color { grey(if over == .Some(part) { 245u8 } else { 140u8 }) }
+
+/// What is behind a row: a colour, or an outline where something would land.
+priv fn plate(mut v: ui.View<Msg>, key: str, y: f64, wide: f64, each: f64, bg: ui.Color, aim: bool) {
+    let st = v.style(ui.Style { bg: .Some(bg), radius: 4.0, border_w: if aim { 1.5 } else { 0.0 }, border: .Some(grey(250u8)) })
+    v.stack(key, ui.Box { pad: at_pad(4.0, y + 1.0), w: .Hug, h: .Hug }) { mut v => v.rect("plate", ui.Box { style: st, w: .Fixed { pt: (wide - 8.0).to_f32() }, h: .Fixed { pt: (each - 2.0).to_f32() } }) }
+}
+
+/// Text in the middle of a row, cut off with dots where it doesn't fit.
+priv fn title(mut v: ui.View<Msg>, key: str, text: str, x: f64, each: f64, wide: f64, ink: ui.Color) {
+    let some = shorter(mut v, text, std.num.max(wide, 0.0))
+    v.row(key, ui.Box { pad: at_pad(x, 0.0), w: .Hug, h: .Fixed { pt: each.to_f32() }, align: .Center }) { mut v => v.text("text", some, v.style(ui.Style { color: .Some(ink), font: small() })) }
+}
+
+/// The little shapes, drawn round `x`, `y`: fonts on Windows don't have them all.
+priv fn pen(width: f64, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: width.to_f32(), ink } }
+
+priv fn box_mark(mut c: ui.canvas.Ctx, x: f64, y: f64, w: f64, h: f64, st: ui.canvas.StrokeStyle) {
+    let o = st.width.to_f64() / 2.0
+    c.line(pt(x - w - o, y - h), pt(x + w + o, y - h), st)
+    c.line(pt(x - w - o, y + h), pt(x + w + o, y + h), st)
+    c.line(pt(x - w, y - h), pt(x - w, y + h), st)
+    c.line(pt(x + w, y - h), pt(x + w, y + h), st)
+}
+
+/// A piece of film.
+priv fn reel_mark(mut c: ui.canvas.Ctx, x: f64, y: f64, ink: ui.Color) {
+    box_mark(mut c, x, y, 6.0, 4.8, pen(1.5, ink))
+    c.line(pt(x - 3.0, y - 4.8), pt(x - 3.0, y + 4.8), pen(1.2, ink))
+    c.line(pt(x + 3.0, y - 4.8), pt(x + 3.0, y + 4.8), pen(1.2, ink))
+}
+
+pub fn fold_mark(mut c: ui.canvas.Ctx, x: f64, y: f64, shut: bool, ink: ui.Color) {
+    if shut { c.tri_solid(pt(x - 2.0, y - 4.0), pt(x + 3.0, y), pt(x - 2.0, y + 4.0), ink, 0u32) } else { c.tri_solid(pt(x - 4.0, y - 2.0), pt(x + 4.0, y - 2.0), pt(x, y + 3.0), ink, 0u32) }
+}
+
+pub fn eye_mark(mut c: ui.canvas.Ctx, x: f64, y: f64, open: bool, ink: ui.Color) {
+    let st = pen(1.3, ink)
+    c.quad_bezier(pt(x - 6.0, y), pt(x, y - 8.0), pt(x + 6.0, y), st)
+    c.quad_bezier(pt(x - 6.0, y), pt(x, y + 8.0), pt(x + 6.0, y), st)
+    c.line(pt(x - 1.5, y), pt(x + 1.5, y), pen(3.0, ink))
+    if !open { c.line(pt(x - 5.0, y + 5.0), pt(x + 5.0, y - 5.0), pen(4.0, grey(26u8))); c.line(pt(x - 5.0, y + 5.0), pt(x + 5.0, y - 5.0), st) }
+}
+
+pub fn lock_mark(mut c: ui.canvas.Ctx, x: f64, y: f64, shut: bool, ink: ui.Color) {
+    let st = pen(1.4, ink)
+    c.line(pt(x - 4.5, y + 2.5), pt(x + 4.5, y + 2.5), pen(6.0, ink))
+    // Open, the bow stands beside it.
+    let q = if shut { x } else { x + 4.0 }
+    c.arc(pt(q, y - 2.6), 2.7, 3.1416, 6.2831, st)
+    c.line(pt(q - 2.7, y - 2.7), pt(q - 2.7, y), st)
+    if shut { c.line(pt(q + 2.7, y - 2.7), pt(q + 2.7, y), st) }
+}
+
+/// Into something: an arrow to a wall.
+priv fn into_mark(mut c: ui.canvas.Ctx, x: f64, y: f64, ink: ui.Color) {
+    let st = pen(1.4, ink)
+    c.line(pt(x - 6.0, y), pt(x + 1.0, y), st)
+    c.tri_solid(pt(x - 1.0, y - 3.5), pt(x + 3.0, y), pt(x - 1.0, y + 3.5), ink, 0u32)
+    c.line(pt(x + 5.0, y - 5.0), pt(x + 5.0, y + 5.0), st)
 }

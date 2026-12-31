@@ -1,0 +1,133 @@
+namespace app
+
+/// A sketch, selected, in a window with both sidebars.
+priv fn drawn() -> Bare {
+    let s = Bare { a: opened() }
+    s.a.settings.tree = true
+    s.a.settings.panel = true
+    s.a.vw = 1280.0
+    s.a.vh = 800.0
+    s.a.fit()
+    s.a.on(.Use { tool: .Sketch })
+    s.a.player.shown = .Some(20)
+    hold(mut s.a, 400.0, 0.0, 0.5, ui.Mods {})
+    s.a.on(.Use { tool: .Select })
+    s
+}
+
+priv fn mouse(mut w: ui.Scene<Msg>, mut s: Bare, e: ui.Input) { let sh = ui.FakeShell {}; let _ = w.step(s, mut sh, ui.OutlineText {}); w.input(mut s, e) }
+priv fn delay(s: Bare) -> f64 { if s.a.sketch() is .Some(q) { q.2.lag } else { -1.0 } }
+
+test "a slider held outside of itself goes on, and is one step of undo" {
+    let s = drawn()
+    let w = ui.Scene.open<Msg>(4096, 1280.0, 800.0)
+    let was = delay(s)
+    // The first slider's knob, in the sidebar 250 points wide.
+    let x = 1280.0 - 250.0 + 4.0 + 12.0 + 68.0 + 6.0 + s.a.slid(.Delay) * 90.0
+    let y: f32 = 169.0
+    mouse(mut w, mut s, .Down { x: x.to_f32() + 2.0, y })
+    // Only taken hold of.
+    assert s.a.turning == .Some(Dial.Delay) && delay(s) == was
+    mouse(mut w, mut s, .Move { x: x.to_f32() + 20.0, y: y + 200.0 })
+    let some = delay(s)
+    mouse(mut w, mut s, .Move { x: x.to_f32() + 900.0, y: y + 300.0 })
+    assert some > was && some < 1.0 && delay(s) == 1.0
+    mouse(mut w, mut s, .Up { x: x.to_f32() + 900.0, y: y + 300.0 })
+    assert s.a.turning is .None && s.a.settings.feel.lag == 1.0
+    // The mouse alone changes nothing, and Space still plays.
+    mouse(mut w, mut s, .Move { x: x.to_f32(), y })
+    assert delay(s) == 1.0
+    mouse(mut w, mut s, .Key { key: .Space, mods: ui.Mods {} })
+    assert s.a.player.motion is .Play { .. }
+    s.a.on(.Undo)
+    assert delay(s) == was
+}
+
+test "a double click puts a slider's default back, and Escape gives a drag up" {
+    let s = drawn()
+    let was = delay(s)
+    s.a.on(.Dial { what: .Delay, to: 0.8 })
+    s.a.on(.Dialled)
+    s.a.on(.Undial { what: .Delay })
+    assert delay(s) == was && s.a.turning is .None
+    s.a.on(.Undo)
+    assert delay(s) == 0.8
+    s.a.on(.Grip { what: .Delay, to: 0.1, slip: 0.0 })
+    s.a.on(.Slide { what: .Delay, to: 0.4 })
+    assert delay(s) == 0.4
+    s.a.on(.Escape)
+    s.a.on(.Slide { what: .Delay, to: 0.6 })
+    assert delay(s) == 0.8 && s.a.settings.feel.lag == 0.8 && s.a.on is .Some(_)
+}
+
+test "taking hold of a paint's dots without moving them changes nothing" {
+    let a = opened()
+    a.on(.Use { tool: .Paint })
+    brush(mut a, 40, 400.0, 300.0, ui.Mods {})
+    a.settings.dots = 1000
+    let was = a.h_.now.clone()
+    a.on(.Grip { what: .Dots, to: 0.0, slip: 0.01 })
+    a.on(.Dialled)
+    assert a.h_.now == was
+}
+
+test "the parts always fill the window, and stop where the others are smallest" (seed: u64, mut t: std.Tape) {
+    let a = opened()
+    a.settings.tree = true
+    a.settings.panel = true
+    for _ in 0..20u64 {
+        a.vw = 640.0 + t.pick(2000).to_f64()
+        a.vh = 440.0 + t.pick(1200).to_f64()
+        for e in [Edge.Tree, Edge.Panel, Edge.Timeline] { a.on(.Part { edge: e, to: t.pick(2600).to_f64() }); assert a.tugged == .Some(e); a.on(.Dialled) }
+        assert std.f64.abs(TOP + a.room() + PLAY + a.time_tall() - a.vh) < 0.001 && a.room() >= 79.0
+        assert std.f64.abs(a.left_() + a.wide_at() + a.right() - a.vw) < 0.001 && a.wide_at() >= 360.0
+        assert a.right() >= 200.0 && a.play_at() >= 92.0 && a.play_at() + 156.0 + 380.0 <= a.vw
+    }
+    a.on(.Fit { edge: .Timeline })
+    a.on(.Fit { edge: .Panel })
+    assert a.settings.low == 0.0 && a.settings.right == Settings {}.right
+}
+
+test "in a small window the list's switch shows the list in place of the settings" {
+    let a = opened()
+    a.settings.tree = true
+    a.settings.panel = true
+    a.vw = 700.0
+    assert a.right() == 250.0 && a.left_() == 0.0
+    a.on(.Tree)
+    assert a.left_() == 210.0 && a.right() == 0.0
+    a.on(.Panel)
+    assert a.right() == 250.0
+    a.on(.Panel)
+    assert a.right() == 0.0
+}
+
+test "the mouse shows which way an edge goes, also while it is dragged off it" {
+    let a = opened()
+    assert a.pointer() is .Default
+    a.on(.Over { edge: .Some(.Panel) })
+    assert a.pointer() is .ResizeEW
+    a.on(.Part { edge: .Timeline, to: 500.0 })
+    a.on(.Over { edge: .None })
+    assert a.pointer() is .ResizeNS
+    a.on(.Dialled)
+    assert a.pointer() is .Default
+}
+
+test "choosing a proxy opens the video again, but only if it is another" {
+    let a = opened()
+    a.name = "x.mp4"
+    a.on(.Size { to: .Auto })
+    assert a.asks.is_empty()
+    a.on(.Size { to: .P720 })
+    assert a.settings.size is .P720 && a.asks.contains(Ask.Reopen)
+}
+
+test "a text is cut to the room there is" {
+    let v = ui.View.new<Msg>(64, 800.0, 600.0)
+    for wide in [40.0f64, 90.0, 200.0] {
+        let s = shorter(mut v, "Copied for Blender: 300 frames of é, 12 not seen", wide)
+        assert s.ends_with("…") && v.measure_text(s, small()).to_f64() <= wide + 1.0
+    }
+    assert shorter(mut v, "short", 200.0) == "short" && shorter(mut v, "", 0.0) == ""
+}

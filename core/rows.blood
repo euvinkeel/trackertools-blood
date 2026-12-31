@@ -1,25 +1,36 @@
-/// The bars under the ruler: where each one is, and what the mouse is on.
+/// The rows under the ruler: which object each one is, where it is, and what the mouse is on.
 namespace core
 
 @derive(Copy, Eq, Show) pub enum Grip { Left, Body, Right }
 
-/// Where a lifted bar would land.
-@derive(Copy, Eq, Show) pub enum Landing { Onto { id: u64 }, Between { row: u64 }, Nowhere }
+/// Where a lifted bar would land: inside object `id`, or at a gap between rows. `gap`: the row below it. There it is inside `on`, in front of object `before`, or last.
+@derive(Copy, Eq, Show) pub enum Landing { Onto { id: u64 }, Between { on: Option<u64>, before: Option<u64>, gap: u64 }, Nowhere }
 
-/// Bars from `top` down, `each` tall, moved up by `from`.
-@derive(Copy, Eq, Show) pub struct Rows { pub top: f64 = 0.0, pub each: f64 = 26.0, pub from: f64 = 0.0 }
+/// Rows from `top` down, `each` tall, moved up by `from`. `all`: the place in the project's list of the object on each row. What is inside something folded has none.
+pub struct Rows { pub top: f64 = 0.0, pub each: f64 = 26.0, pub from: f64 = 0.0, pub all: Vec<u64> = [] }
 
-pub fn Rows.y(r: Rows, i: u64) -> f64 { r.top + i.to_f64() * r.each - r.from }
+pub fn Rows.y(r: Rows, row: u64) -> f64 { r.top + row.to_f64() * r.each - r.from }
 
-pub fn Rows.at(r: Rows, y: f64, count: u64) -> Option<u64> {
+/// The row at `y`.
+pub fn Rows.at(r: Rows, y: f64) -> Option<u64> {
     if y < r.top { return .None }
     let i = std.f64.floor((y - r.top + r.from) / r.each)
-    if i < 0.0 || i >= count.to_f64() { .None } else { .Some(i.to_u64()) }
+    if i < 0.0 || i >= r.all.len().to_f64() { .None } else { .Some(i.to_u64()) }
 }
+
+/// The first row that shows in `tall` points, and the one after the last.
+pub fn Rows.showing(r: Rows, tall: f64) -> (u64, u64) {
+    let n = r.all.len().to_f64()
+    (std.num.clamp(std.f64.floor(r.from / r.each), 0.0, n).to_u64(), std.num.clamp(std.f64.ceil((r.from + tall) / r.each), 0.0, n).to_u64())
+}
+
+/// The row of the object at place `i` of the list.
+pub fn Rows.row(r: Rows, i: u64) -> Option<u64> { r.all.find_index { x => x == i } }
 
 /// The bar under the mouse, and which part of it. An end is 6 pixels wide, inside a bar with room for it.
 pub fn Rows.hit(r: Rows, p: Project, l: Lens, x: f64, y: f64) -> Option<(u64, Grip)> {
-    let .Some(i) = r.at(y, p.objects.len()) else { return .None }
+    let .Some(row) = r.at(y) else { return .None }
+    let i = r.all[row]
     let a = l.x(p.objects[i].first.to_f64())
     let b = std.num.max(l.x(p.objects[i].last.to_f64() + 1.0), a + 6.0)
     if x < a - 4.0 || x > b + 4.0 { return .None }
@@ -27,22 +38,50 @@ pub fn Rows.hit(r: Rows, p: Project, l: Lens, x: f64, y: f64) -> Option<(u64, Gr
     .Some((p.objects[i].id, if x < a + edge { Grip.Left } else if x > b - edge { Grip.Right } else { Grip.Body }))
 }
 
-/// Dropping in the middle of a bar means onto it; near its edges, between two.
+/// Dropping in the middle of a row means into it; near its edges, between two. Between rows nothing goes deeper: it changes places with its neighbours, or comes out of what it is in when the gap is outside that.
 pub fn Rows.landing(r: Rows, p: Project, id: u64, y: f64) -> Landing {
-    let n = p.objects.len()
+    let n = r.all.len()
     let v = (y - r.top + r.from) / r.each
-    if v < -0.5 { return .Nowhere }
-    let i = std.f64.floor(v)
-    let part = v - i
     let .Some(me) = p.index(id) else { return .Nowhere }
-    if i >= 0.0 && i < n.to_f64() && part > 0.25 && part < 0.75 {
-        let on = p.objects[i.to_u64()].id
-        return if on == id { .Nowhere } else { .Onto { id: on } }
+    if v < -0.5 { return .Nowhere }
+    let up = p.objects[me].up()
+    let i = std.f64.floor(v)
+    if i >= 0.0 && i < n.to_f64() && v - i > 0.25 && v - i < 0.75 {
+        let on = p.objects[r.all[i.to_u64()]].id
+        return if on == id || up == .Some(on) || p.above(on).contains(id) { .Nowhere } else { .Onto { id: on } }
     }
-    // The gap's number, then the row once this bar is taken out.
-    let gap = std.num.clamp(if part >= 0.75 { i + 1.0 } else { i }, 0.0, n.to_f64()).to_u64()
-    let row = if gap > me { gap - 1 } else { gap }
-    if row == me { .Nowhere } else { .Between { row } }
+    let gap = std.num.clamp(std.f64.round(v), 0.0, n.to_f64()).to_u64()
+    // The nearest thing it is in that still holds the gap.
+    let on: Option<u64> = .None
+    let end = n
+    for a in p.above(id) {
+        let .Some(at) = p.index(a) else { continue }
+        let .Some(top) = r.row(at) else { continue }
+        let to = top + 1
+        while to < n && p.above(p.objects[r.all[to]].id).contains(a) { to += 1 }
+        if gap > top && gap <= to { on = .Some(a); end = to; break }
+    }
+    // In front of the first one there that starts below the gap.
+    let mine: Option<u64> = .None
+    let next: Option<u64> = .None
+    let before: Option<u64> = .None
+    let at = end
+    for row in 0..end {
+        let k = p.objects[r.all[row]].id
+        if k == id { mine = .Some(row); continue }
+        if p.objects[r.all[row]].up() != on { continue }
+        if mine is .Some(_) && next is .None { next = .Some(k) }
+        if row >= gap && before is .None { before = .Some(k); at = row }
+    }
+    if on == up && before == next { .Nowhere } else { .Between { on, before, gap: at } }
+}
+
+/// The place in the list that puts `id` in front of `before`, or last.
+pub fn Project.place_before(p: Project, id: u64, before: Option<u64>) -> u64 {
+    let n = std.num.max(p.objects.len(), 1) - 1
+    let .Some(b) = before else { return n }
+    let .Some(at) = p.index(b) else { return n }
+    if (p.index(id) ?? n) < at { at - 1 } else { at }
 }
 
 /// `frame`, pulled to the nearest of `marks` within `reach` frames.

@@ -133,6 +133,18 @@ priv fn hour() -> App {
     }
 }
 
+@tag("slow") test "one hour: what the picture over the bars costs" {
+    provide { std.sys.Host } {
+        let a = hour()
+        let e = Easel {}
+        let t: u64 = 0
+        took("work out how fast eight things move, one refresh of it", 100) { => t += 1; let _ = e.paint(mut a, 1.0, t).0.black_box() }
+        took("the picture over the bars, nothing changed", 100) { => assert !e.paint(mut a, 1.0, t).0 }
+        took("the same, zoomed", 20) { => t += 100_000_000; a.on(.Zoom { x: 900.0, by: if t % 200_000_000 < 100_000_000 { 0.8 } else { 1.25 } }); let _ = e.paint(mut a, 1.0, t).0.black_box() }
+        took("the same, one bar trimmed", 20) { => t += 1; let _ = a.do(.Trim { id: 1, first: t % 7, last: HOUR - 1 }); let _ = e.paint(mut a, 1.0, t).0.black_box() }
+    }
+}
+
 test "a bar shows what was found the same way as asking every frame does" (seed: u64) {
     let a = opened()
     let seen: Vec<Option<core.Seen>> = []

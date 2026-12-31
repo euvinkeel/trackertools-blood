@@ -1,0 +1,145 @@
+namespace app
+
+/// A film with a rough sketch in it that jumps at frame 150, seen from inside it.
+priv fn jumpy() -> App {
+    let a = film()
+    trace(mut a, { f => (400.0 + 800.0 * std.num.clamp((f - 150.0) / 6.0, 0.0, 1.0), 500.0) }, 0.0)
+    a.on = .Some(1)
+    a.on(.Into)
+    a.look_along(1.0)
+    a.tool = .Sketch
+    a
+}
+
+/// Holds the mouse still while playing from frame `from` to `to`. Answers with the slowest and the last speed.
+priv fn held(mut a: App, from: u64, to: u64) -> (f64, f64) {
+    a.player.scrub(a.frames, from)
+    a.player.release()
+    a.player.shown = .Some(from)
+    a.on(.Press { x: 480.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods { shift: true } })
+    a.player.play(a.frames, a.speed)
+    let slowest = 9.0
+    let last = 0.0
+    let now: u64 = 1_000_000_000
+    for _ in 0..4000u64 {
+        if a.player.aim >= to { break }
+        a.player.shown = .Some(a.player.aim)
+        a.follow_on(now)
+        a.follow_pace(0.006)
+        a.player.tick(a.frames, 6_000.0, .Nothing)
+        now += 6_000_000
+        if a.player.motion is .Play { rate } { last = rate; slowest = std.num.min(slowest, rate) }
+    }
+    (slowest, last)
+}
+
+test "inside a sketch, playback slows before it jumps, and the chosen speed comes back on letting go" {
+    let a = jumpy()
+    let early = held(mut a, 20, 60)
+    assert early.0 > 0.9
+    a.on(.Let)
+    let before = held(mut a, 60, 146)
+    assert before.1 < 0.6 && a.paced() is .Some(_)
+    let _ = a.player.take_order()
+    a.on(.Let)
+    // The sound goes on, only faster.
+    assert a.player.motion == .Play { rate: 1.0 } && a.player.take_order() == .Some(.Turn { rate: 1.0 }) && a.paced() is .None
+    // Given up, it comes back too.
+    let _ = held(mut a, 100, 146)
+    a.on(.Escape)
+    assert a.player.motion == .Play { rate: 1.0 }
+    // Switched off in the middle.
+    let _ = held(mut a, 100, 146)
+    a.on(.Drive)
+    assert a.player.motion == .Play { rate: 1.0 }
+    assert held(mut a, 100, 200).0 == 1.0
+}
+
+test "auto speed leaves playing alone, and a first sketch, of which nothing is known" {
+    let a = jumpy()
+    a.player.play(a.frames, 1.0)
+    for _ in 0..200u64 { a.follow_pace(0.006); a.player.shown = .Some(a.player.aim); a.player.tick(a.frames, 6_000.0, .Nothing) }
+    assert a.player.motion == .Play { rate: 1.0 }
+    a.on(.Within { id: .None })
+    a.look_along(1.0)
+    a.on = .None
+    assert held(mut a, 100, 200).0 == 1.0 && a.paced() is .None
+}
+
+test "a slower speed that was chosen is the fastest auto speed goes" {
+    let a = jumpy()
+    a.on(.Speed { up: false })
+    let r = held(mut a, 20, 60)
+    assert r.1 <= 0.5 && r.0 > 0.45
+    // Changed while it works, playing doesn't start again.
+    let _ = a.player.take_order()
+    a.on(.Speed { up: true })
+    assert a.speed == 1.0 && a.player.take_order() is .None
+}
+
+test "auto speed's settings are kept, old files are read, and its sliders push each other" {
+    let old = Settings.parse("proxy original\npictures fast\nslow-down off\nvolume 0.5\n")
+    assert !old.drive && old.pacing == core.Range {} && old.loud == 0.5
+    let a = opened()
+    a.on(.Dial { what: .Slowest, to: 1.0 })
+    a.on(.Dial { what: .Fastest, to: 0.0 })
+    a.on(.Dialled)
+    assert a.settings.pacing.slowest == 0.25 && a.settings.pacing.fastest == 0.25
+    a.on(.Dial { what: .Keen, to: 1.0 })
+    assert Settings.parse(a.settings.text()) == a.settings
+    a.on(.Undial { what: .Keen })
+    assert a.settings.pacing.keen == 1.0
+}
+
+test "the volume feels even, mute keeps it, and a double click is all of it" {
+    let a = opened()
+    a.on(.Dial { what: .Volume, to: 0.5 })
+    assert a.loudness() == 0.25
+    a.on(.Mute)
+    assert a.loudness() == 0.0 && a.settings.loud == 0.5
+    a.on(.Undial { what: .Volume })
+    assert a.loudness() == 1.0
+}
+
+test "a change of volume is spread over the samples" {
+    let mix: Vec<f32> = Vec.filled<f32>(480, 10_000.0)
+    let gain = 1.0
+    let was = 10_000.0f32
+    let widest = 0.0f32
+    for _ in 0..5u64 {
+        for i in 0..480u64 { mix[i] = 10_000.0 }
+        gain = swell(mut mix.items.slice_mut(0, 480), gain, 0.0)
+        for i in 0..240u64 { widest = std.num.max(widest, std.f32.abs(mix[i * 2] - was)); was = mix[i * 2] }
+    }
+    assert gain == 0.0 && was == 0.0 && widest < 11.0
+}
+
+test "a new speed doesn't undo a start the speakers haven't seen yet" {
+    let d = Desk {}
+    d.ask(.Play { from: 5.0, rate: 1.0 })
+    d.ask(.Turn { rate: 0.5 })
+    assert d.order == .Some(.Play { from: 5.0, rate: 0.5 }) && d.heard is .Soon
+    d.order = .None
+    d.heard = .At { us: 7.0 }
+    d.ask(.Turn { rate: 0.25 })
+    assert d.order == .Some(.Turn { rate: 0.25 }) && d.heard is .At { .. }
+}
+
+/// `tools/blood test app -k "how long auto speed" --release --show-output`
+@tag("slow") test "how long auto speed takes for each new frame" {
+    provide { std.sys.Host } {
+        let a = jumpy()
+        a.on(.Within { id: .None })
+        a.on = .Some(1)
+        a.live = Live { on: true, id: .Some(1) }
+        took("followed again", 200) { => let _ = (a.suits(100) is .Some(_)).black_box() }
+        a.enter(.Some(1))
+        a.live = Live { on: true }
+        took("inside a sketch", 200) { => let _ = (a.suits(100) is .Some(_)).black_box() }
+        // The same again, inside.
+        let _ = a.add(core.Object { id: 0, name: "in", first: 0, last: 290, kind: .Sketch { strokes: [], feel: core.Feel {} } })
+        a.paths.put(core.Path.of(2, 0, a.paths.all[0].seen.clone()))
+        a.live = Live { on: true, id: .Some(2) }
+        took("followed again inside a sketch", 200) { => let _ = (a.suits(100) is .Some(_)).black_box() }
+    }
+}

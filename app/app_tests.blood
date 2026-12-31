@@ -4,7 +4,7 @@ namespace app
 struct Bare { a: App }
 impl ui.App<Msg> for Bare {
     fn draw(s: Bare, mut v: ui.View<Msg>) { draw(s.a, mut v) }
-    fn on(mut s: Bare, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.a.on(msg.clone()) }
+    fn on(mut s: Bare, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.a.on(msg.clone()); s.a.list_cmds(mut cmds) }
 }
 
 priv fn press(mut s: Bare, key: ui.KeyIn, mods: ui.Mods) {
@@ -35,11 +35,11 @@ test "the player's keys work with Caps Lock on or off" {
     assert s.a.player.aim == 10
 }
 
-/// 100 frames of a 1920 x 1080 video, drawn at half size in a window with 28 points for bars.
+/// 100 frames of a 1920 x 1080 video, drawn at half size in a window with room for one track.
 priv fn opened() -> App {
     let at: Vec<i64> = []
     for i in 0..100i64 { at.push(i * 20_000) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES, vh: 736.0 }
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES, vh: TOP + PLAY + HEAD + ROW + 540.0 }
     a.settings.tree = false
     a.settings.panel = false
     a.fit()

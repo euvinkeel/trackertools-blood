@@ -2,10 +2,13 @@
 namespace app
 
 /// The take being made.
-pub struct Live { pub on: bool = false, id: Option<u64> = .None, take: core.Take = core.Take {}, began: u64 = 0, sx: f64 = 0.0, sy: f64 = 0.0 }
+pub struct Live { pub on: bool = false, id: Option<u64> = .None, take: core.Take = core.Take {}, began: u64 = 0, sx: f64 = 0.0, sy: f64 = 0.0
+    /// The speed that suits what comes after frame `of`, and whether auto speed sets the speed now.
+    suits: Option<f64> = .None, of: Option<u64> = .None, pub paced: bool = false
+}
 
-/// What an object's path was last worked out from, and how big its box usually is.
-pub struct Made { id: u64, kind: core.Kind, usual: Option<(f64, f64)> = .None }
+/// What an object's path was last worked out from.
+pub struct Made { id: u64, kind: core.Kind }
 
 @derive(Copy, Eq) pub enum Knob { Delay, Steady, Jiggle, Pad, Brush, Dots }
 
@@ -18,7 +21,7 @@ pub fn App.sketch(a: App) -> Option<(u64, Vec<u64>, core.Feel)> {
 
 /// The mouse goes down with the Sketch tool. It follows the selected sketch again; inside that one, it makes a new sketch in it. Shift always starts a new one; Ctrl moves the point and leaves the box's size.
 pub fn App.follow_start(mut a: App, x: f64, y: f64, mods: ui.Mods) {
-    let id: Option<u64> = if mods.shift { .None } else if a.sketch() is .Some(s) && a.within != .Some(s.0) { .Some(s.0) } else { .None }
+    let id: Option<u64> = if mods.shift { .None } else if a.sketch() is .Some(s) && a.within != .Some(s.0) && a.loose(s.0) { .Some(s.0) } else { .None }
     a.mouse = .Some((x, y))
     a.grab = .Follow
     a.live = Live { on: true, id, take: core.Take { sized: !(mods.cmd && id is .Some(_)), zoom: if a.within is .Some(_) { a.zoom() / a.fitted() } else { 1.0 } }, sx: x, sy: y }
@@ -36,24 +39,47 @@ pub fn App.follow_on(mut a: App, now: u64) {
     a.live.take.show(t, a.player.spot(a.frames), a.player.motion is .Play { .. })
 }
 
-/// While something is followed again, playback slows down before the parts that were hard last time.
+/// While something is followed, playback slows down before what will be hard. With nothing known of what comes, the speed stays as it was chosen.
 pub fn App.follow_pace(mut a: App, dt: f64) {
     if !a.live.on || !a.settings.drive { return }
     let .Play { rate } = a.player.motion else { return }
-    let .Some(id) = a.live.id else { return }
     if rate <= 0.0 { return }
-    let usual: Option<(f64, f64)> = .None
-    for m in a.made { if m.id == id { usual = m.usual } }
-    let .Some(u) = usual else { return }
-    let .Some(k) = a.paths.index(id) else { return }
-    if a.paths.all[k].busy(u, a.seen(), a.frames.rate()) is .Some(b) { a.player.drive(core.Range {}.ease(rate, b, a.speed, dt)) }
+    let f = a.seen()
+    if a.live.of != .Some(f) { a.live.of = .Some(f); a.live.suits = a.suits(f) }
+    if a.live.suits is .None && !a.live.paced { return }
+    a.live.paced = true
+    a.player.drive(a.settings.pacing.ease(rate, a.live.suits, a.speed, dt))
+}
+
+/// The speed that suits what comes after frame `f`, going by what the hand is inside of, and by the sketch that is followed again. The harder one counts.
+pub fn App.suits(a: App, f: u64) -> Option<f64> {
+    let look = core.Sight { k: a.zoom(), whole: a.fitted(), fps: a.frames.rate() }
+    let best: Option<f64> = .None
+    if a.within is .Some(up) && a.h_.now.index(up) is .Some(i) {
+        best = a.settings.pacing.suits(core.Sight { inside: true, boxed: a.h_.now.objects[i].kind is .Sketch { .. }, ..look }, f) { g => a.h_.now.path(a.paths, up, g) }
+    }
+    let .Some(id) = a.live.id else { return best }
+    let again = a.settings.pacing.suits(core.Sight { boxed: a.within is .None, ..look }, f) { g =>
+        let .Some(s) = a.h_.now.path(a.paths, id, g) else { return .None }
+        // In there, only what it does in the riding picture counts.
+        let .Some(up) = a.within else { return .Some(s) }
+        let .Some(on) = a.h_.now.ride(a.paths, up, g, a.frames.rate()) else { return .None }
+        .Some(core.Seen { at: core.Pose { x: s.at.x - on.0, y: s.at.y - on.1 }, ..s })
+    }
+    if best is .Some(x) && again is .Some(y) { .Some(std.num.min(x, y)) } else if again is .Some(_) { again } else { best }
+}
+
+/// Back to the speed that was chosen, without starting the sound again.
+pub fn App.own_pace(mut a: App) {
+    if a.live.paced { a.player.drive(a.speed) }
+    a.live.paced = false
 }
 
 /// The mouse lets go: the take becomes a sketch, or part of one. A quick click selects instead.
 pub fn App.follow_end(mut a: App) {
+    a.own_pace()
     let live = std.mem.replace(mut a.live, Live {})
     let end = if live.take.hand.len() >= 3 { live.take.hand[live.take.hand.len() - 3] } else { 0.0 }
-    if a.player.motion is .Play { rate } && rate > 0.0 && rate != a.speed { a.player.play(a.frames, a.speed) }
     let (mx, my) = a.mouse ?? (live.sx, live.sy)
     if end < 0.2 && std.f64.abs(mx - live.sx) + std.f64.abs(my - live.sy) < 4.0 {
         let (x, y) = a.inside(live.sx, live.sy)
@@ -104,7 +130,7 @@ priv fn App.sketches(mut a: App) {
         let takes: Vec<core.Take> = []
         for n in strokes { for t in a.takes { if t.0 == n { takes.push(t.1.clone()) } } }
         let p = core.sketched(id, takes, feel, a.frames.rate())
-        let m = Made { id, kind: a.h_.now.objects[i].kind.clone(), usual: p.usual() }
+        let m = Made { id, kind: a.h_.now.objects[i].kind.clone() }
         a.paths.put(move p)
         if at is .Some(k) { a.made[k] = move m } else { a.made.push(move m) }
     }
@@ -135,6 +161,7 @@ pub fn App.turn_knob(mut a: App, what: Knob, up: bool) {
 /// The box and trail under the hand while something is followed.
 priv fn hand(a: App, mut v: ui.View<Msg>, room: f64) {
     if !a.live.on { return }
+    drive_note(a, mut v)
     let .Some(own) = a.live.take.now(if a.sketch() is .Some(q) { q.2 } else { a.settings.feel }) else { return }
     let mid = a.mid()
     let s = core.Seen { at: core.Pose { x: own.at.x + mid.0, y: own.at.y + mid.1 }, ..own }

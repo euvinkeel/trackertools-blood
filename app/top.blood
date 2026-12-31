@@ -1,28 +1,46 @@
-/// The toolbar along the top: the tools, and how to use the one in hand.
+/// The toolbar along the top: the list's switch, the tools and how to use the one in hand, and the settings' switch.
 namespace app
 
 priv fn top(a: App, mut v: ui.View<Msg>) {
-    let back = v.style(ui.Style { bg: .Some(grey(30u8)), pad: ui.Insets.all(8.0) })
-    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font: small() })
+    let back = v.style(ui.Style { bg: .Some(grey(28u8)), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
+    // Small windows lose the keys first.
+    let keys = a.vw >= 860.0
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
-        button(mut v, "tree", "List", 44.0, a.settings.tree, .Tree)
-        button(mut v, "open", "Open", 52.0, false, .Open)
-        v.spacer("gap", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
-        button(mut v, "select", "Select", 58.0, a.tool is .Select, .Use { tool: .Select })
-        button(mut v, "sketch", "Sketch", 60.0, a.tool is .Sketch, .Use { tool: .Sketch })
-        button(mut v, "paint", "Paint", 54.0, a.tool is .Paint, .Use { tool: .Paint })
-        button(mut v, "pattern", "Pattern", 64.0, a.tool is .Pattern, .Use { tool: .Pattern })
-        button(mut v, "point", "Point", 54.0, a.tool is .Point, .Use { tool: .Point })
-        button(mut v, "media", "Media", 56.0, false, .Media)
-        v.spacer("gap2", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
-        v.text("how", match a.tool {
-            .Sketch => "Hold the mouse on something and follow it. Space plays. Hold while paused to set one frame."
-            .Paint => "Paint over something to track it. Paint again on another frame to correct it."
-            .Pattern => "Drag a box round something that looks the same each time, like a cursor or a logo."
-            .Point => "Click the picture to place a point."
-            .Select => ""
-        }, dim)
-        v.space()
-        button(mut v, "panel", "Settings", 66.0, a.settings.panel, .Panel)
+        icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Tree)
+        tool(mut v, "open", .Open, "Open", "", false, .Open)
+        v.spacer("gap", .Fixed { pt: if keys { 8.0 } else { 0.0 } }, .Fixed { pt: 1.0 })
+        v.row("tools", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 8.0, pad: ui.Insets.all(2.0) }), w: .Hug, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
+            tool(mut v, "select", .Select, "Select", if keys { "V" } else { "" }, a.tool is .Select, .Use { tool: .Select })
+            tool(mut v, "sketch", .Sketch, "Sketch", if keys { "S" } else { "" }, a.tool is .Sketch, .Use { tool: .Sketch })
+            tool(mut v, "paint", .Paint, "Paint", if keys { "P" } else { "" }, a.tool is .Paint, .Use { tool: .Paint })
+            tool(mut v, "pattern", .Pattern, "Pattern", if keys { "T" } else { "" }, a.tool is .Pattern, .Use { tool: .Pattern })
+            tool(mut v, "point", .Point, "Point", if keys { "D" } else { "" }, a.tool is .Point, .Use { tool: .Point })
+            tool(mut v, "media", .Media, "Media", if keys { "M" } else { "" }, false, .Media)
+        }
+        v.text_box("how", if a.vw >= 960.0 { a.how() } else { "" }, .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
+        icon_button(mut v, "panel", .Right, 30.0, a.right() > 0.0, .Panel)
+    }
+}
+
+/// An icon, a name, and the key that does the same.
+priv fn tool(mut v: ui.View<Msg>, key: str, what: Icon, name: str, hint: str, lit: bool, move msg: Msg) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), radius: 6.0, ..(if lit { face(true) } else { bare() }) })
+    let ink: u8 = if lit { 250u8 } else { 200u8 }
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        icon(mut v, "icon", what, grey(ink))
+        v.text("name", name, words(mut v, ink))
+        if !hint.is_empty() { v.text("key", hint, v.style(ui.Style { color: .Some(if lit { ui.Color.srgb(200u8, 222u8, 250u8, 1.0) } else { grey(105u8) }), font: ui.Font.sized(10.5, 0u8) })) }
+    }
+    v.on_click(move msg)
+}
+
+/// What the mouse does with the tool in hand.
+pub fn App.how(a: App) -> str {
+    match a.tool {
+        .Sketch => if a.sketch() is .Some(s) && a.within != .Some(s.0) { "Follow it again to redo a part. Shift starts another." } else { "Hold the mouse on something and follow it. Space plays." }
+        .Paint => if a.painted() is .Some(_) { "Paint again where it drifts. Shift starts another." } else { "Paint over something to track it." }
+        .Pattern => if a.pattern() is .Some(_) { "Where it looks different, box it again. Shift starts another." } else { "Drag a box round something that always looks the same." }
+        .Point => "Click the picture to place a point."
+        .Select => if a.on is .Some(_) { "Drag it to put it right on this frame." } else { "" }
     }
 }

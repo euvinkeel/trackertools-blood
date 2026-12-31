@@ -1,0 +1,152 @@
+namespace app
+
+/// Point 1 to `n`, all as long as the video.
+priv fn tracks(n: u64) -> App {
+    let a = opened()
+    for i in 0..n { let _ = a.add(core.Object { id: 0, name: "Point ${i + 1}", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 100.0 * i.to_f64() + 100.0, y: 300.0 } }], kind: .Point }) }
+    a.on = .None
+    a.fit()
+    a
+}
+priv fn ids(a: App) -> Vec<u64> { [o.id for o in a.h_.now.objects] }
+/// The middle of the track of `id`.
+priv fn mid(a: App, id: u64) -> f64 { let r = a.rows(); r.y(r.row(a.h_.now.index(id) ?? 0) ?? 99) + r.each / 2.0 }
+priv fn press_name(mut a: App, x: f64, y: f64) { a.on(.Track { what: .Down { x, y, clicks: 1u32 } }) }
+
+test "a name dragged onto another goes inside it, and between two it changes places or comes out again, each as one undo" {
+    let a = tracks(4)
+    press_name(mut a, -100.0, mid(a, 3))
+    assert a.on == .Some(3)
+    a.on(.Drag { x: 0.0, y: mid(a, 1) })
+    assert a.landing == core.Landing.Onto { id: 1 }
+    a.on(.Drop)
+    assert ids(a) == [1, 3, 2, 4] && a.h_.now.above(3) == [1]
+    // The bar stayed on its frames.
+    assert a.h_.now.objects[1].first == 0 && a.h_.now.objects[1].last == 99
+    // Below 2 it is in nothing.
+    press_name(mut a, -100.0, mid(a, 3))
+    a.on(.Drag { x: 0.0, y: mid(a, 4) - a.rows().each * 0.5 })
+    a.on(.Drop)
+    assert ids(a) == [1, 2, 3, 4] && a.h_.now.above(3).is_empty()
+    a.on(.Undo)
+    assert ids(a) == [1, 3, 2, 4] && a.h_.now.above(3) == [1]
+    a.on(.Undo)
+    assert ids(a) == [1, 2, 3, 4]
+}
+
+test "what is folded away has no track, not for the mouse either, and the picture gets the room" {
+    let a = tracks(4)
+    let room = a.room()
+    a.on(.PutIn { id: 2, on: .Some(1) })
+    a.on(.PutIn { id: 3, on: .Some(2) })
+    press_name(mut a, 10.0 - NAMES, mid(a, 1))
+    assert a.folded == [1] && a.rows().all == [0, 3] && a.room() > room
+    let y = HEAD + a.rows().each * 1.5
+    a.on(.Hold { x: 500.0, y, button: .Left })
+    a.on(.Drop)
+    assert a.on == .Some(4)
+    // In front of 1, 4 doesn't end up among what 1 holds.
+    a.on(.Hold { x: 500.0, y, button: .Left })
+    a.on(.Drag { x: 500.0, y: HEAD + 1.0 })
+    a.on(.Drop)
+    assert ids(a) == [4, 1, 2, 3]
+    a.on(.Undo)
+    a.on(.Fold { id: 1 })
+    assert a.rows().all.len() == 4 && a.room() == room
+}
+
+test "the switches on a name hide and lock, and what is locked can't be moved or trimmed" {
+    let a = tracks(2)
+    let y = mid(a, 2)
+    press_name(mut a, -16.0, y)
+    press_name(mut a, -36.0, y)
+    assert a.h_.now.objects[1].hidden && a.h_.now.objects[1].locked && a.on is .None
+    for x in [2.0f64, 500.0] {
+        a.on(.Track { what: .At { x, y } })
+        assert !a.on_end()
+        a.on(.Hold { x, y, button: .Left })
+        a.on(.Drag { x: x + 200.0, y: mid(a, 1) })
+        a.on(.Drop)
+    }
+    assert a.on == .Some(2) && a.h_.now.objects[1].first == 0 && a.h_.now.objects[1].follows is .None
+    a.on(.Track { what: .At { x: 2.0, y: mid(a, 1) } })
+    assert a.on_end()
+}
+
+test "many tracks scroll, with the wheel and the bar, and what is selected elsewhere comes into view" {
+    let a = tracks(40)
+    let most = a.rows().each * 40.0 - a.rows_tall()
+    assert a.rows().each == THIN && most > 0.0
+    a.on(.Roll { by: 10_000.0 })
+    assert a.rows().from == most
+    a.on(.Pick { id: 3 })
+    a.tracks_along(0.01)
+    assert a.rows().from == THIN * 2.0
+    a.on(.Pick { id: 40 })
+    a.tracks_along(0.01)
+    assert a.rows().from == most
+    // The scroll bar isn't a place on a track.
+    a.on(.Hold { x: a.lanes() - 3.0, y: HEAD + 50.0, button: .Left })
+    a.on(.Drag { x: 0.0, y: HEAD - 900.0 })
+    a.on(.Drop)
+    assert a.rows().from == 0.0 && a.on == .Some(40) && a.player.aim == 0
+    // Held at the bottom, the tracks go on by themselves.
+    a.on(.Hold { x: 500.0, y: mid(a, 1), button: .Left })
+    a.on(.Drag { x: 500.0, y: a.time_tall() - 2.0 })
+    for _ in 0..90u64 { a.tracks_along(0.1) }
+    a.on(.Drop)
+    assert a.rows().from == most && ids(a)[39] == 1
+}
+
+test "the picture over the bars is painted when something changes, and only the rows that did" {
+    let a = tracks(1)
+    for id in [2u64, 3] {
+        let _ = a.add(core.Object { id: 0, name: "x", first: 10, last: 89, kind: .Pattern { looks: [] } })
+        let seen: Vec<Option<core.Seen>> = []
+        for f in 0..50u64 { seen.push(.Some(there(f * id, f < 30))) }
+        a.paths.put(core.Path.of(id, 10, move seen))
+    }
+    let e = Easel {}
+    assert e.paint(mut a, 1.0, 1_000_000_000) == (true, false) && a.tracks.strip.rows == [1, 2, 3]
+    assert e.w == 500 && e.px.len() == 500 * 34 * 3 * 4
+    // Row 2 at its foot: nothing before the bar, light where it was found, red where it was lost, dark where nobody looked.
+    let foot: u64 = (34 + 28) * 500
+    for q in [(20u64, 0u8), (100, 216), (250, 255), (400, 0)] { assert e.px[(foot + q.0) * 4 + 3] == q.1 }
+    let body: u64 = (34 + 5) * 500
+    assert e.px[(body + 250) * 4 + 3] > e.px[(body + 400) * 4 + 3] && e.px[(body + 400) * 4 + 3] > 0u8
+    assert e.paint(mut a, 1.0, 2_000_000_000) == (false, false)
+    a.on(.Hide { id: 2 })
+    assert e.paint(mut a, 1.0, 2_000_000_000) == (true, false) && e.px[(foot + 100) * 4 + 3] < 100u8 && e.px[(foot + 34 * 500 + 100) * 4 + 3] == 216u8
+    // Zoomed again right after, it waits.
+    a.on(.Zoom { x: 500.0, by: 0.5 })
+    assert e.paint(mut a, 1.0, 2_100_000_000) == (true, false)
+    a.on(.Zoom { x: 500.0, by: 0.5 })
+    assert e.paint(mut a, 1.0, 2_101_000_000) == (false, true) && e.paint(mut a, 1.0, 2_200_000_000) == (true, false)
+}
+
+test "a second quick press where there is nothing to go into scrubs like the first" {
+    let a = tracks(2)
+    a.on(.Dive { x: a.lens.x(20.0) + 0.1, y: CACHE + 4.0 })
+    assert a.player.head() == 20 && a.within is .None
+    a.on(.Drag { x: a.lens.x(60.0) + 0.1, y: CACHE + 4.0 })
+    a.on(.Drop)
+    assert a.player.head() == 60
+    a.on(.Dive { x: a.lens.x(20.0), y: mid(a, 2) })
+    assert a.within == .Some(2) && a.player.head() == 60
+}
+
+test "a timeline with everything on it can be drawn" {
+    let s = Bare { a: tracks(3) }
+    s.a.on(.PutIn { id: 2, on: .Some(1) })
+    for i in 0..200u64 { let _ = s.a.do(.SetPin { id: 3, pin: core.Pin { frame: i % 100, at: core.Pose { x: i.to_f64() } } }) }
+    s.a.on(.In)
+    s.a.on(.Track { what: .At { x: 500.0, y: mid(s.a, 1) } })
+    let w = ui.Scene.open<Msg>(4096, 1190.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    s.a.on(.Hold { x: 500.0, y: mid(s.a, 3), button: .Left })
+    s.a.on(.Drag { x: 500.0, y: mid(s.a, 1) })
+    w.invalidate()
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    assert s.a.landing == core.Landing.Onto { id: 1 }
+}

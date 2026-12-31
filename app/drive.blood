@@ -1,7 +1,63 @@
-/// Auto speed: its button beside the speed, and its settings in the sidebar.
+/// Auto speed: its button beside the speed, its settings in the sidebar, and the speed on the picture while it works.
 namespace app
 
-priv fn drive_button(a: App, mut v: ui.View<Msg>) { button(mut v, "drive", if a.settings.drive { "Auto speed: On" } else { "Auto speed: Off" }, 104.0, a.settings.drive, .Drive) }
+/// The speed being set right now, or None while auto speed has nothing to do.
+pub fn App.paced(a: App) -> Option<f64> { if a.live.paced && a.player.motion is .Play { rate } { .Some(rate) } else { .None } }
+
+/// Where a speed is on a dial from the slowest to the fastest, 0 to 1.
+priv fn App.on_dial(a: App, rate: f64) -> f64 {
+    let r = a.settings.pacing
+    let top = r.fastest * a.speed
+    let low = std.num.min(r.slowest, top)
+    if top <= low { 1.0 } else { std.num.clamp(std.f64.ln(rate / low) / std.f64.ln(top / low), 0.0, 1.0) }
+}
+
+/// A little speedometer, 16 points in size. `at`: from 0 to 1.
+priv fn speedometer(mut v: ui.View<Msg>, at: f64, ink: ui.Color) {
+    v.canvas("dial", ui.Size { w: 16.0, h: 16.0 }) { mut c, _ =>
+        // From the left over the top to the right.
+        c.arc(pt(8.0, 10.0), 6.0, 2.88, 6.54, ui.canvas.StrokeStyle { width: 1.4, ink })
+        let turn = 3.1416 * (1.1 + 0.8 * at)
+        c.line(pt(8.0, 10.0), pt(8.0 + 4.6 * std.f64.cos(turn), 10.0 + 4.6 * std.f64.sin(turn)), ui.canvas.StrokeStyle { width: 1.8, ink, caps: ui.CAP_ROUND })
+    }
+}
+
+/// On or off. Its needle shows the speed while it works.
+priv fn drive_button(a: App, mut v: ui.View<Msg>) {
+    let on = a.settings.drive
+    let ink = grey(if on { 250u8 } else { SOFT })
+    v.row("drive", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..face(on) }), w: .Fixed { pt: 104.0 }, h: .Fixed { pt: 25.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        speedometer(mut v, if a.paced() is .Some(rate) { a.on_dial(rate) } else if on { 1.0 } else { 0.0 }, ink)
+        v.text("name", "Auto speed", v.style(ui.Style { color: .Some(ink), font: small() }))
+    }
+    v.on_click(.Drive)
+}
 
 /// `long`: the width of a setting, in points.
-priv fn drive_settings(a: App, mut v: ui.View<Msg>, long: f64) {}
+priv fn drive_settings(a: App, mut v: ui.View<Msg>, long: f64) {
+    switch(mut v, "auto", "Auto speed", a.settings.drive, long, .Drive)
+    if !a.settings.drive { return }
+    let r = a.settings.pacing
+    setting(a, mut v, "slowest", "Slowest", percent(r.slowest), .Slowest, long)
+    setting(a, mut v, "fastest", "Fastest", percent(r.fastest), .Fastest, long)
+    setting(a, mut v, "keen", "Sensitivity", percent(r.keen), .Keen, long)
+}
+
+priv fn percent(x: f64) -> str { "${std.f64.round(x * 100.0).to_i64()}%" }
+
+/// The speed, at the top right of the picture, while auto speed sets it.
+priv fn drive_note(a: App, mut v: ui.View<Msg>) {
+    let .Some(rate) = a.paced() else { return }
+    let at = a.on_dial(rate)
+    let slow = ui.Color.from_rgb(AMBER, 1.0)
+    let ink = if at > 0.9 { grey(225u8) } else { slow }
+    // Above the shade that is round the thing.
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("speed", ui.Box { style: over, pad: at_pad(std.num.max(a.wide_at() - 84.0, 0.0), 10.0), w: .Hug, h: .Hug }) { mut v =>
+        v.decorative()
+        v.row("note", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 16u8, 0.86)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Fixed { pt: 74.0 }, h: .Fixed { pt: 31.0 }, align: .Center, gap: 6.0 }) { mut v =>
+            speedometer(mut v, at, ink)
+            v.text_box("rate", percent(rate), .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(12.5, 0u8), text_align: .Some(.Right) }))
+        }
+    }
+}

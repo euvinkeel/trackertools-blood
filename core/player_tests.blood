@@ -93,6 +93,22 @@ test "J and L speed up, and turn round" {
     assert p.aim <= 441 && p.aim >= 439
 }
 
+test "a new speed while playing goes on from where it is, and a start not yet taken keeps its place" {
+    let f = sixty(1000)
+    let p = Player { aim: 100 }
+    p.play(f, 1.0)
+    p.drive(0.5)
+    assert p.take_order() == .Some(.Play { from: f.time(100).to_f64(), rate: 0.5 })
+    p.drive(0.5)
+    assert p.take_order() == .None
+    p.drive(0.25)
+    assert p.take_order() == .Some(.Turn { rate: 0.25 }) && p.motion == .Play { rate: 0.25 }
+    p.rest()
+    let _ = p.take_order()
+    p.drive(1.0)
+    assert p.motion is .Rest && p.take_order() == .None
+}
+
 test "stepping counts from the playhead and stops at the ends" {
     let f = sixty(10)
     let p = Player {}

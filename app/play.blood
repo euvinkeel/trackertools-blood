@@ -1,32 +1,95 @@
-/// The row under the picture: playing, speed, and what is going on.
+/// The row under the picture: the time, playing, speed, and what is going on. The timeline's edge is its lowest part.
 namespace app
 
-priv fn play(a: App, mut v: ui.View<Msg>) {
-    let back = v.style(ui.Style { bg: .Some(grey(26u8)), pad: ui.Insets { left: 10.0, top: 5.0, right: 12.0, bottom: 5.0, specified: true } })
+/// How wide the buttons in the middle are, and the time and frame before them.
+priv const MIDDLE: f64 = 156.0
+priv const CLOCK: f64 = 80.0
+priv const FRAMES: f64 = 136.0
+priv const SPEED: f64 = 94.0
+
+/// What the speed, auto speed and a short message need after the play buttons.
+priv const AFTER: f64 = 380.0
+
+/// Where the play buttons start: in the middle under the picture, if the time fits before them and the rest after them.
+pub fn App.play_at(a: App) -> f64 { std.num.max(std.num.min(a.left_() + (a.wide_at() - MIDDLE) / 2.0, a.vw - MIDDLE - AFTER), 12.0 + CLOCK) }
+
+/// Answers with a message that was cut and has the mouse on it, to be shown whole.
+priv fn play(a: App, mut v: ui.View<Msg>) -> Option<str> {
     let time = v.style(ui.Style { color: .Some(grey(235u8)), font: ui.Font.sized(15.0, 0u8) })
-    let dim = v.style(ui.Style { color: .Some(grey(140u8)), font: small() })
-    let amber = v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })
-    let head = a.player.head()
-    v.row("play", ui.Box { style: back, w: .Fill, h: .Fixed { pt: PLAY.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
-        button(mut v, "toggle", if a.player.motion is .Play { .. } { "Pause" } else { "Play" }, 56.0, false, .Toggle)
-        v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: 76.0 }, .Hug, time)
-        v.text_box("frame", if a.frames.len() == 0 { "" } else { "frame $head of ${a.frames.len()}" }, .Fixed { pt: 130.0 }, .Hug, dim)
-        let rate = if a.player.motion is .Play { rate } { rate } else { a.speed }
-        button(mut v, "slower", "−", 24.0, false, .Speed { up: false })
-        v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 44.0 }, .Hug, if rate == 1.0 { dim } else { amber })
-        button(mut v, "faster", "+", 24.0, false, .Speed { up: true })
-        drive_button(a, mut v)
-        v.space()
-        if !a.note.is_empty() { v.text("note", a.note, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x5FD38D, 1.0)), font: small() })) }
-        if a.unsaved is .Some(why) { v.text("unsaved", why, amber) } else if a.trouble is .Some(why) && a.w > 0 { v.text("trouble", why, amber) }
-        match a.paint.state {
-            .Missing => { v.text("need", "Paint needs CoTracker.", dim); button(mut v, "install", "Set it up (2.8 GB download)", 0.0, true, .Install) }
-            .Broken { why } => { v.text("broken", why, amber); button(mut v, "retry", "Try again", 0.0, false, .Retry) }
-            _ => {}
+    let mid = a.play_at()
+    let whole: Option<str> = .None
+    let tall: ui.Sizing = .Fixed { pt: (PLAY - EDGE).to_f32() }
+    v.col("play", ui.Box { style: v.style(ui.Style { bg: .Some(grey(28u8)) }), w: .Fill, h: .Fixed { pt: PLAY.to_f32() } }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: tall, align: .Center }) { mut v =>
+            v.row("where", ui.Box { w: .Fixed { pt: mid.to_f32() }, h: .Hug, align: .Center, pad: at_pad(12.0, 0.0) }) { mut v =>
+                let head = a.player.head()
+                v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: CLOCK.to_f32() }, .Hug, time)
+                if a.frames.len() > 0 && mid >= 12.0 + CLOCK + FRAMES { v.text_box("frame", "frame $head of ${a.frames.len()}", .Fixed { pt: FRAMES.to_f32() }, .Hug, words(mut v, 135u8)) }
+            }
+            v.row("buttons", ui.Box { w: .Fixed { pt: MIDDLE.to_f32() }, h: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+                icon_button(mut v, "first", .First, 26.0, true, .Edge { end: false })
+                icon_button(mut v, "back", .Back, 26.0, true, .Step { by: -1 })
+                v.stack("toggle", ui.Box { style: v.style(ui.Style { pad: at_pad(14.0, 5.0), ..face(false) }), w: .Fixed { pt: 44.0 }, h: .Fixed { pt: 26.0 } }) { mut v => icon(mut v, "icon", if a.player.motion is .Play { .. } { .Pause } else { .Play }, grey(240u8)) }
+                v.on_click(.Toggle)
+                icon_button(mut v, "on", .On, 26.0, true, .Step { by: 1 })
+                icon_button(mut v, "last", .Last, 26.0, true, .Edge { end: true })
+            }
+            let left = std.num.max(a.vw - mid - MIDDLE, 0.0)
+            v.row("rest", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: left.to_f32() }, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 12.0 } }) { mut v =>
+                let rate = if a.player.motion is .Play { rate } { rate } else { a.speed }
+                v.row("speed", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 6.0 }), w: .Fixed { pt: SPEED.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+                    icon_button(mut v, "slower", .Less, 24.0, true, .Speed { up: false })
+                    v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 46.0 }, .Hug, v.style(ui.Style { color: .Some(if rate == 1.0 { grey(SOFT) } else { ui.Color.from_rgb(AMBER, 1.0) }), font: small(), text_align: .Some(.Center) }))
+                    icon_button(mut v, "faster", .More, 24.0, true, .Speed { up: true })
+                }
+                drive_button(a, mut v)
+                whole = says(a, mut v, left - 26.0 - SPEED - 104.0 - 16.0)
+            }
         }
-        v.text("tracking", a.tracking(), v.style(ui.Style { color: .Some(grey(205u8)), font: small() }))
-        v.text("doing", a.doing(), dim)
+        edge(mut v, "edge", .Fill, .Fixed { pt: EDGE.to_f32() }, .Timeline)
     }
+    whole
+}
+
+/// What there is to say, in `room` points at the right. What matters most comes first and gets the room it needs; what is left out then didn't matter much.
+priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
+    let amber = ui.Color.from_rgb(AMBER, 1.0)
+    let all: Vec<(str, ui.Color, Option<(str, Msg)>)> = []
+    if a.unsaved is .Some(why) { all.push((why.clone(), amber, .None)) }
+    else if a.trouble is .Some(why) && a.w > 0 { all.push((why.clone(), amber, .None)) }
+    if !a.note.is_empty() { all.push((a.note.clone(), ui.Color.from_rgb(0x5FD38D, 1.0), .None)) }
+    match a.paint.state {
+        .Missing { size } => all.push(("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install))))
+        .Broken { why } => all.push((why.clone(), amber, .Some(("Try again", .Retry))))
+        _ => {}
+    }
+    if !a.tracking().is_empty() { all.push((a.tracking(), grey(205u8), .None)) }
+    if !a.doing().is_empty() { all.push((a.doing(), grey(FAINT), .None)) }
+    let whole: Option<str> = .None
+    v.row("says", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 14.0 }) { mut v =>
+        let left = room
+        for i in 0..all.len() {
+            let (text, ink, does) = all[i].clone()
+            let press: f64 = if does is .Some(d) { v.measure_text(d.0, small()).to_f64() + 26.0 } else { 0.0 }
+            let need = v.measure_text(text, small()).to_f64() + 2.0
+            // Only the first may be cut. One with a button may be the button alone.
+            if i > 0 && need + press > left { continue }
+            let wide = std.num.max(std.num.min(need, left - press), 0.0)
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                if wide >= std.num.min(need, 60.0) {
+                    v.text_box("text", if wide < need { shorter(mut v, text, wide) } else { text.clone() }, .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(ink), font: small() }))
+                    if ink == amber || wide < need {
+                        let me = v.last_id()
+                        v.on_click(.Hush)
+                        if wide < need && v.is_hovered(me) { whole = .Some(text.clone()) }
+                    }
+                }
+                if does is .Some(d) { button(mut v, "press", d.0, press - 8.0, true, d.1.clone()) }
+            }
+            left -= wide + press + 14.0
+        }
+    }
+    whole
 }
 
 /// What the cache is doing, in a few words.
@@ -34,7 +97,7 @@ pub fn App.doing(a: App) -> str {
     if a.frames.len() == 0 { return "" }
     if a.built < 1.0 {
         let left = (1.0 - a.built) * a.frames.len().to_f64() / std.num.max(a.pace, 1.0)
-        let speed = if a.pace >= 1.0 { ", ${a.pace.to_u64()} frames a second, ${std.f64.ceil(left).to_u64()} s left" } else { "" }
+        let speed = if a.pace >= 1.0 { ", ${std.f64.ceil(left).to_u64()} s left" } else { "" }
         return "Caching ${a.tall}p: ${(a.built * 100.0).to_u64()}%$speed"
     }
     "Cached at ${a.tall}p"
