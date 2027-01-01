@@ -4,6 +4,7 @@ Package {
     version: "0.12.0"
     entry: "app.main"
     caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
+    windows: Windows { icon: "trackertools.ico", product: "trackertools", description: "trackertools" }
     // A window only, no terminal.
     ffi: Ffi { windows: Link { libs: ["libvcruntime"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
