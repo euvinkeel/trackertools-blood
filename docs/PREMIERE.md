@@ -230,8 +230,8 @@ What we have that these mostly don't: small things that vanish and come back, sk
 - Locked in the middle or soft, and how much zoom, differs from case to case: these are settings in the panel, not questions.
 - Only one input clip at a time. A timeline cut into pieces is not a goal.
 
-## The one question for them
-Which Premiere version (Help > About), and Windows or Mac? It needs 25.6 or newer, and our app is only for Windows.
+## The one question for the friend
+Which Premiere version (Help > About)? It needs 25.6 or newer. The friend uses Windows, so our app runs there.
 
 ## Sources
 - Adobe: [changelog](https://developer.adobe.com/premiere-pro/uxp/changelog/), [ComponentParam](https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/componentparam), [manifest](https://developer.adobe.com/premiere-pro/uxp/plugins/concepts/manifest/), [network](https://developer.adobe.com/premiere-pro/uxp/resources/recipes/network), [clipboard](https://developer.adobe.com/premiere-pro/uxp/resources/recipes/clipboard/), [starting programs](https://developer.adobe.com/premiere-pro/uxp/resources/recipes/external-process), [installing](https://developer.adobe.com/premiere-pro/uxp/plugins/distribution/install/), [samples](https://github.com/AdobeDocs/uxp-premiere-pro-samples) (`keyframe.ts`), [types on npm](https://www.npmjs.com/package/@adobe/premierepro) (27.0.0, 2026-11-05), [end of CEP](https://blog.developer.adobe.com/en/publish/2026/09/investing-in-the-future-of-creative-cloud-extensibility-uxp-comes-to-our-flagship-applications), [Premiere 27.0](https://community.adobe.com/announcements-727/welcome-to-adobe-premiere-27-0-1655028), [C++ SDK](https://ppro-plugins.docsforadobe.dev/)
