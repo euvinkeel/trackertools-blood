@@ -18,6 +18,7 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
             tool(mut v, "media", .Media, if names { "Media" } else { "" }, if keys { "M" } else { "" }, false, .Media)
         }
         v.text_box("how", if a.vw >= 960.0 { a.how() } else { "" }, .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
+        if names { quiet(mut v, "version", version(), 38.0, false, .About { to: .News }) }
         icon_button(mut v, "panel", .Right, 30.0, a.right() > 0.0, .Panel)
     }
 }

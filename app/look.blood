@@ -34,6 +34,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         if whole is .Some(text) { all_of(a, mut v, text) }
+        if !(a.about is .Shut) { about(a, mut v) }
     }
     keys(mut v)
 }
@@ -63,6 +64,7 @@ priv fn keys(mut v: ui.View<Msg>) {
     v.key(.Delete, none, .Delete)
     v.key(.Backspace, none, .Delete)
     v.key(.Escape, none, .Escape)
+    v.key(.F { n: 1u8 }, none, .About { to: .News })
     v.key(.Enter, none, .Into)
     v.key(.Enter, shift, .Up)
     v.key(.Tab, none, .Into)

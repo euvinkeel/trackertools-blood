@@ -53,7 +53,7 @@ priv fn say(line: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(s
 /// What one line does.
 @derive(Eq, Show) pub enum Pull { Event { kind: u32, mods: u32, a: i32, b: i32 }, Shot { file: str }, State, Size { w: u32, h: u32 }, Pick { file: str }, Quit }
 
-priv const KEYS: [(str, i32); 13] = [("F2", 0xF705), ("Tab", 9), ("Enter", 13), ("Escape", 27), ("Space", 32), ("Backspace", 127), ("Up", 0xF700), ("Down", 0xF701), ("Left", 0xF702), ("Right", 0xF703), ("Delete", 0xF728), ("Home", 0xF729), ("End", 0xF72B)]
+priv const KEYS: [(str, i32); 14] = [("F1", 0xF704), ("F2", 0xF705), ("Tab", 9), ("Enter", 13), ("Escape", 27), ("Space", 32), ("Backspace", 127), ("Up", 0xF700), ("Down", 0xF701), ("Left", 0xF702), ("Right", 0xF703), ("Delete", 0xF728), ("Home", 0xF729), ("End", 0xF72B)]
 
 /// Nothing if the line can't be understood.
 pub fn pulls(line: str) -> Vec<Pull> {

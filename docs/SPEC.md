@@ -160,6 +160,9 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | Ctrl+C | Copy the selected object's motion for Blender |
 | Ctrl+S / Ctrl+Shift+S | Save the project file / save as another one |
 | Delete | Delete the selected object |
+| F1, or a click on the version at the top right | The card with the version, what's new, and all the keys |
+
+What's new comes from `CHANGELOG.md`. `tools/news` puts it into the app, and its newest version into the exe.
 
 ---
 

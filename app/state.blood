@@ -6,6 +6,8 @@ namespace app
 pub enum Msg {
     /// The start screen, or back from it; and going on with one of what is on it.
     Home, GoOn { i: u64 }
+    /// The card with the version, what's new and the keys.
+    About { to: About }
     Open
     /// Saves the project's file, or asks for a new one.
     Keep, KeepAs
@@ -178,6 +180,7 @@ pub struct App {
     pub made: Vec<Made> = []
     pub paint: Painting = Painting {}
     pub jev: Oracle = Oracle {}
+    pub about: About = .Shut
 }
 
 /// An object's image on the graphics card. `w`, `h`: its size there against the image's own, larger when it is turned.
@@ -360,6 +363,12 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64, long: i64) {
 }
 
 pub fn App.on(mut a: App, move msg: Msg) {
+    // The card about the app holds everything else back.
+    match msg {
+        .About { to } => { if a.idle() { a.about = to }; return }
+        .Escape => if !(a.about is .Shut) { a.about = .Shut; return }
+        _ => if !(a.about is .Shut) { return }
+    }
     // Under the start screen nothing is changed that can't be seen.
     if a.home {
         match msg {
@@ -378,6 +387,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     match move msg {
         .Home => if a.home { if !a.name.is_empty() { a.home = false } } else { a.player.rest(); a.asks.push(.Home) }
         .GoOn { i } => a.go_on(i)
+        .About { .. } => {}
         .Open => a.asks.push(.Open)
         .Keep => if !a.name.is_empty() { a.asks.push(.Keep) }
         .KeepAs => if !a.name.is_empty() { a.asks.push(.KeepAs) }

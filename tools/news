@@ -1,0 +1,15 @@
+#!/bin/sh
+# Puts CHANGELOG.md into the app, and its version into the exe. Run it after changing the changelog.
+cd "$(dirname "$0")/.." || exit 1
+version=$(sed -n 's/^## \([0-9.]*\),.*/\1/p' CHANGELOG.md | head -1)
+[ -n "$version" ] || { echo "CHANGELOG.md has no version"; exit 1; }
+{
+    echo '/// Made by tools/news from CHANGELOG.md. Change that, not this.'
+    echo 'namespace app'
+    echo
+    printf 'pub const NEWS: str = "'
+    tr -d '\r' < CHANGELOG.md | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/{/\\{/g' | awk '{ printf "%s\\n", $0 }'
+    echo '"'
+} > app/news.blood
+sed -i "s/^    version: \".*\"/    version: \"$version.0\"/" app/package.blood
+echo "version $version"

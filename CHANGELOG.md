@@ -1,0 +1,47 @@
+# Changelog
+
+The version is at the top right of the window. A click on it shows this list.
+The numbers go on from 0.5, the last one of the old app.
+
+## 0.11, 2026-12-31
+
+- Jev sees how a small thing moves: it gets the moments before and after each frame too. In a rough sketch it finds more, and takes fewer wrong things for it.
+- Jev's answers come in all along the timeline at once, 24 questions at a time.
+- Jev has to be 60% sure from the start, not 50%.
+- Bars glow where the thing moves fast. How much is Contrast, in the video's settings.
+- F1, or a click on the version, shows what's new and all the keys.
+
+## 0.10, 2026-12-31
+
+- New tool: Jev (G). A rough sketch says where to look, a few boxes say what, and an AI model finds it. What it costs is shown before you ask.
+- A sketch's padding can be much larger.
+
+## 0.9, 2026-12-31
+
+- Save and Save as: a whole project in one file.
+- CoTracker runs back, forward or both, and only when you ask.
+- CoTracker leaves part of the graphics card free, so the computer doesn't stutter.
+- The view stays where it is when something is added.
+
+## 0.8, 2026-12-31
+
+- A start screen with your recent projects.
+- Pull a sketch right, and the frames beside it come along.
+- Q and E change the speed. Tab goes inside something, Shift+Tab out.
+- The picture can be moved far past its edges.
+- CoTracker without Python: 127 MB to download, not 2.8 GB.
+
+## 0.7, 2026-12-31
+
+- A new window: tools on top, the list on the left, settings on the right, real tracks below.
+- Sketches inside sketches.
+- Auto speed slows down before hard parts.
+- AI agents can use the app, through MCP.
+- Videos can be placed on top, and long videos open.
+
+## 0.6, 2026-12-31
+
+- All of it written again, in Blood.
+- Video with exact frames, and sound while scrubbing.
+- Motion sketch, paint, pattern and point.
+- Copy for Blender, and Save JSON.

@@ -1,0 +1,33 @@
+namespace app
+
+test "the app's list of news is CHANGELOG.md, and the exe has its version" {
+    // Run tools/news if this fails.
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("CHANGELOG.md")?.replace("\r", "") == NEWS
+        assert std.sys.Fs.read_text("app/package.blood")?.contains("version: \"${version()}.0\"")
+    }
+}
+
+test "the card about the app holds everything else back until it is shut" {
+    let a = opened()
+    a.on(.About { to: .Keys })
+    a.on(.Toggle)
+    a.on(.Use { tool: .Paint })
+    assert a.about is .Keys && a.tool is .Select && !(a.player.motion is .Play { .. })
+    a.on(.Escape)
+    assert a.about is .Shut
+    a.on(.Use { tool: .Paint })
+    assert a.tool is .Paint
+    // Not over something the mouse is holding.
+    let (sx, sy) = a.outside(400.0, 300.0)
+    down(mut a, sx, sy)
+    a.on(.About { to: .News })
+    assert a.about is .Shut
+    a.on(.Let)
+    // Also on the start screen, without leaving it.
+    let b = App { settings: Settings.parse("") }
+    b.home = true
+    b.on(.About { to: .News })
+    b.on(.Escape)
+    assert b.about is .Shut && b.home
+}

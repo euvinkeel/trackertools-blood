@@ -1,7 +1,7 @@
 /// The window.
 Package {
     name: "app"
-    version: "0.1.0"
+    version: "0.11.0"
     entry: "app.main"
     caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
     // A window only, no terminal.
