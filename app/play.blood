@@ -61,7 +61,7 @@ priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
     if !a.note.is_empty() { all.push((a.note.clone(), ui.Color.from_rgb(0x5FD38D, 1.0), .None)) }
     // The settings on the right say this too, in more words.
     if a.right() == 0.0 || a.home { match a.paint.state {
-        .Missing { size } => if a.tool is .Paint || a.painted() is .Some(_) { all.push(if a.kit.dots.busy() { ("CoTracker: ${step_words(a.kit.dots, .Dots)}", grey(SOFT), .None) } else { ("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install))) }) }
+        .Missing { size } => if a.tool is .Paint || a.painted() is .Some(_) { all.push(if a.kit.dots.busy() { ("CoTracker: ${step_words(a.kit.dots, .Dots)}", grey(SOFT), .None) } else if !track.made() { (track.NOT_MADE, grey(SOFT), .None) } else { ("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install))) }) }
         .Broken { why } => all.push((why.clone(), amber, .Some(("Try again", .Retry))))
         _ => if a.on is .Some(id) && a.painted() is .Some(_) && !a.under_way(id) && !a.paint.got.all() { all.push((a.tracked_words(), grey(SOFT), .Some(("Track both ways", .Along { back: true, on: true })))) }
     } }

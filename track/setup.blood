@@ -1,6 +1,10 @@
 /// Finds CoTracker, all in one folder of the app. `kit` puts it there. There are two that do the same: one in Blood, on Microsoft's ONNX Runtime and DirectML, and one in Python with PyTorch. Both read Meta's own file of weights.
 namespace track
 
+/// Is there a CoTracker for this computer at all? On a Mac there isn't yet.
+pub fn made() -> bool { !core.on_mac() }
+pub const NOT_MADE: str = "Paint can't be followed on a Mac yet, because CoTracker doesn't run there."
+
 /// Meta's file, in bytes.
 pub const WEIGHTS_SIZE: u64 = 101_695_610
 
@@ -14,21 +18,24 @@ pub const WEIGHTS_SIZE: u64 = 101_695_610
 pub fn home(root: str, own: str) -> Home needs { std.sys.Fs, std.sys.Env } {
     let dir = "$root/cotracker"
     // What runs the model lies beside the app, or, while developing, in the repo above it.
-    let cut: u64 = 0
-    for i in 0..own.len() { if own.byte(i) == 47u8 { cut = i + 1 } }
-    let near = own[0..cut].clone()
-    if !video.there("${near}tt-brain.exe") && video.there("$root/program/tt-brain.exe") { near = "$root/program/" }
+    let near = beside(root, own, core.program("tt-brain"))
     let up = if video.there("${near}track/worker.py") || video.there("${near}track/brain/solve.onnx") { near.clone() } else { "${near}../" }
-    // Windows' own tar and curl. Another program's, such as Git's, may come first on PATH, and its tar can't read a zip.
-    let sys = "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32"
+    // The system's own tar and curl. Another program's, such as Git's, may come first on PATH, and its tar can't read a zip.
+    let sys = if core.on_mac() { "/usr/bin" } else { "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32" }
     Home {
-        python: std.sys.Env.var("TT_PYTHON") ?? "$dir/env/Scripts/python.exe"
+        python: std.sys.Env.var("TT_PYTHON") ?? "$dir/env/${if core.on_mac() { "bin/python" } else { "Scripts/python.exe" }}"
         weights: std.sys.Env.var("TT_WEIGHTS") ?? "$dir/scaled_online.pth"
         runtime: std.sys.Env.var("TT_RUNTIME") ?? "$dir/runtime"
         force: match std.sys.Env.var("TT_BRAIN") ?? "" { "python" => .Some(.Python), "blood" => .Some(.Blood), _ => .None }
-        own: "${near}tt-brain.exe", graphs: "${up}track/brain", worker: "${up}track/worker.py"
+        own: "${near}${core.program("tt-brain")}", graphs: "${up}track/brain", worker: "${up}track/worker.py"
         size: WEIGHTS_SIZE, sys, dir
     }
+}
+
+/// The folder another `program` of ours is in: the one of the running program `own`, or the data folder's `program`.
+pub fn beside(root: str, own: str, program: str) -> str needs { std.sys.Fs } {
+    let near = core.folder(own)
+    if !video.there("$near$program") && video.there("$root/program/$program") { "$root/program/" } else { near }
 }
 
 /// The program and its graphs come with the app, or don't.

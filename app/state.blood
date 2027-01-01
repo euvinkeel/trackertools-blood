@@ -14,7 +14,7 @@ pub enum Msg {
     Size { to: core.Size }, Pace { to: core.Pace }, Slices
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     // The mouse on the picture and on the timeline, in points from that area's corner.
-    Press { x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods }, Move { x: f64, y: f64, mods: ui.Mods }, Let, Look { x: f64, y: f64, by: f64, mods: ui.Mods }
+    Press { x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods }, Move { x: f64, y: f64, mods: ui.Mods }, Let, Look { x: f64, y: f64, by: f64, mods: ui.Mods }, Glide { x: f64, y: f64 }
     Hold { x: f64, y: f64, button: ui.Button }, Drag { x: f64, y: f64 }, Drop
     Zoom { x: f64, by: f64 }, Pan { by: f64 }, Roll { by: f64 }
     Use { tool: Tool }, Media, Name { text: str }, Delete, Unpin
@@ -389,7 +389,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         }
     }
     let ready = a.frames.len() > 0
-    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } => {}, _ => a.note = "" }
+    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Glide { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
     if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
     if a.stuck(msg) { a.note = "It is locked."; return }
@@ -440,6 +440,10 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Roll { by } => { let r = a.rows(); a.rolled = std.num.max(r.from + by, 0.0); a.rolled = a.rows().from }
         // While something is followed the picture holds still.
         .Look { x, y, by, mods } => if a.pulling() is .Some(_) { a.reach_by(by) } else if a.live.on { return } else if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else if a.within is .Some(_) { a.lean_in(x, y, by) } else { let at = a.place(); a.look = a.look.zoom(x - at.0, y - at.1, by).settle(at, a.wide_at(), a.room()) }
+        .Glide { x, y } => if a.idle() && !a.live.on {
+            if a.within is .Some(_) { a.lean = core.Look { scale: a.lean.scale, x: a.lean.x - x, y: a.lean.y - y } }
+            else { a.look = core.Look { scale: a.look.scale, x: a.look.x - x, y: a.look.y - y }.settle(a.place(), a.wide_at(), a.room()) }
+        }
         .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
         .Move { x, y, mods } => a.move_to(x, y, mods)
         .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else if was is .Box { x, y } { a.box_end(x, y) } else { let _ = a.h_.let_go(); if was is .Tug { .. } { a.work() } } }

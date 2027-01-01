@@ -7,17 +7,16 @@ pub struct Place { pub root: str, pub dots: track.Home, pub mcp: str, user: str,
 /// `TT_KIT_URL` gets every file from another server, by its name, for tests.
 pub fn place(root: str, own: str) -> Place needs { std.sys.Fs, std.sys.Env } {
     let dots = track.home(root, own)
-    let cut: u64 = 0
-    for i in 0..dots.own.len() { if dots.own.byte(i) == 47u8 { cut = i } }
+    let mcp = core.program("tt-mcp")
     let env: Vec<str> = []
-    for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
-    Place { root: root.clone(), mcp: "${dots.own[0..cut]}/tt-mcp.exe", dots, user: (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/"), from: std.sys.Env.var("TT_KIT_URL") ?? "", env, film: video.find_tools(root) is .Some(_) }
+    for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "TMPDIR", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+    Place { root: root.clone(), mcp: "${track.beside(root, own, mcp)}$mcp", dots, user: core.ours(std.sys.Env.var(if core.on_mac() { "HOME" } else { "USERPROFILE" }) ?? ""), from: std.sys.Env.var("TT_KIT_URL") ?? "", env, film: video.find_tools(root) is .Some(_) }
 }
 
 priv fn Place.film_dir(p: Place) -> str { "${p.root}/ffmpeg" }
 /// FFmpeg was there at the start, or is where this puts it.
 priv fn Place.has(p: Place, what: Part) -> bool needs { std.sys.Fs } {
-    match what { .Film => p.film || video.there("${p.film_dir()}/bin/ffmpeg.exe") && video.there("${p.film_dir()}/bin/ffprobe.exe"), .Dots => p.dots.there() }
+    match what { .Film => p.film || video.there("${p.film_dir()}/bin/${core.program("ffmpeg")}") && video.there("${p.film_dir()}/bin/${core.program("ffprobe")}"), .Dots => p.dots.there() }
 }
 
 /// Works until the board says stop.
@@ -65,16 +64,23 @@ pub fn run(board: std.sync.Mutex<Board>, p: Place) needs { std.sys.Fs, std.sys.P
 priv fn Place.get_film(p: Place, board: std.sync.Mutex<Board>) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let dir = p.film_dir()
     let work = "$dir/work"
-    let f = ffmpeg()
-    let zip = "$work/${f.called()}"
-    if p.fetch(board, .Film, f, zip, 0) is .Some(why) { return .Some(why) }
+    drop_tree("$work/new")
+    let before: u64 = 0
+    for f in film() {
+        if p.fetch(board, .Film, f, "$work/${f.called()}", before) is .Some(why) { return .Some(why) }
+        before += f.size
+    }
     board.with { mut b => b.put(.Film, .Unpacking) }
-    let top = "ffmpeg-9.1-essentials_build"
-    if p.unpack(board, zip, "$work/new", 1, ["$top/bin/ffmpeg.exe", "$top/bin/ffprobe.exe", "$top/LICENSE"]) is .Some(why) { return .Some(why) }
-    if p.step(board, ["$work/new/bin/ffmpeg.exe", "-version"]) is .Some(why) { return .Some("FFmpeg doesn't start: $why") }
+    if core.on_mac() {
+        for name in ["ffmpeg", "ffprobe"] { if p.unpack(board, "$work/$name.zip", "$work/new/bin", 0, [name.clone()]) is .Some(why) { return .Some(why) } }
+    } else {
+        let top = "ffmpeg-9.1-essentials_build"
+        if p.unpack(board, "$work/$top.zip", "$work/new", 1, ["$top/bin/ffmpeg.exe", "$top/bin/ffprobe.exe", "$top/LICENSE"]) is .Some(why) { return .Some(why) }
+    }
+    if p.step(board, ["$work/new/bin/${core.program("ffmpeg")}", "-version"]) is .Some(why) { return .Some("FFmpeg doesn't start: $why") }
     drop_tree("$dir/bin")
     if !moved("$work/new/bin", "$dir/bin") { return .Some("Can't write to $dir. A virus scanner may hold it. Try again.") }
-    let _ = moved("$work/new/LICENSE", "$dir/LICENSE")
+    if !core.on_mac() { let _ = moved("$work/new/LICENSE", "$dir/LICENSE") }
     drop_tree(work)
     .None
 }
@@ -93,6 +99,7 @@ priv fn Place.get_dots(p: Place, board: std.sync.Mutex<Board>) -> Option<str> ne
     if !have {
         // All of it beside its place first, and moved there when it is complete.
         let new = "$work/new"
+        drop_tree(new)
         let zip = "$work/${runtime().called()}"
         if p.unpack(board, zip, new, 2, ["onnxruntime/capi/onnxruntime.dll", "onnxruntime/capi/DirectML.dll"]) is .Some(why) { return .Some(why) }
         if p.step(board, [p.tar(), "-xf", zip, "-C", new.clone(), "--strip-components", "1", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]) is .Some(why) { return .Some(why) }
@@ -118,7 +125,7 @@ priv fn Place.fetch(p: Place, board: std.sync.Mutex<Board>, part: Part, f: File,
     if length(half) < f.size {
         let url = if p.from.is_empty() { f.url.clone() } else { "${p.from}/${f.called()}" }
         let only = if p.from.is_empty() { "=https" } else { "=http" }
-        let args: Vec<str> = ["${p.dots.sys}/curl.exe", "-q", "--fail", "--location", "--silent", "--show-error", "--proto", only.clone(), "--proto-redir", only, "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "45", "--retry", "3", "--continue-at", "-", "--output", half.clone(), url]
+        let args: Vec<str> = ["${p.dots.sys}/${core.program("curl")}", "-q", "--fail", "--location", "--silent", "--show-error", "--proto", only.clone(), "--proto-redir", only, "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "45", "--retry", "3", "--continue-at", "-", "--output", half.clone(), url]
         let why = p.watched(board, args) { board.with { mut b => b.put(part, .Getting { got: before + std.num.min(length(half), f.size), of }) } }
         if why is .Some(w) { return .Some("The download stopped. Is the internet there? What is here already is kept. ($w)") }
     }
@@ -160,11 +167,10 @@ priv fn summed(path: str) -> Option<str> needs { std.sys.Fs } {
     .Some(std.enc.hex_32(h.finish()))
 }
 
-/// Windows' own: Git's tar, which may come first on PATH, can't read a zip.
-priv fn Place.tar(p: Place) -> str { "${p.dots.sys}/tar.exe" }
+/// The system's own, which reads zips on a Mac too: Git's tar, which may come first on PATH, can't read a zip.
+priv fn Place.tar(p: Place) -> str { "${p.dots.sys}/${core.program("tar")}" }
 
 priv fn Place.unpack(p: Place, board: std.sync.Mutex<Board>, zip: str, to: str, strip: u64, files: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
-    drop_tree(to)
     try { std.sys.Fs.make_dir_all(to)? } catch { std.sys.IoError { .. } => return .Some("Can't write to $to.") }
     let args: Vec<str> = [p.tar(), "-xf", zip.clone(), "-C", to.clone(), "--strip-components", "$strip"]
     for f in files { args.push(f.clone()) }

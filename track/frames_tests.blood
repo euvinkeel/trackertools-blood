@@ -25,10 +25,15 @@ test "when FFmpeg dies, the frames it didn't give never come, instead of copies 
         let assert .Some(frames) = video.times(t, path)
         let part = all(video.raw(t, path, info, 0, 320, 180))
         std.sys.Fs.write_atomic("$dir/part.bin", part.view_range(0, part.len() / 3))?
-        std.sys.Fs.write_atomic("$dir/dying.cs", std.bytes.of_str(DYING))?
-        let low = dir.replace("/", "\\")
-        let _ = all(["C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", "/nologo", "/out:$low\\dying.exe", "$low\\dying.cs"])
-        for (tools, from, to, least, most) in [(t.clone(), 0u64, 29u64, 30u64, 30u64), (t.clone(), 29, 0, 30, 30), (video.Tools { ffmpeg: "$dir/dying.exe", ffprobe: "" }, 0, 29, 5, 12), (video.Tools { ffmpeg: "$dir/dying.exe", ffprobe: "" }, 29, 0, 0, 0)] {
+        if core.on_mac() {
+            std.sys.Fs.write("$dir/dying", std.bytes.of_str("#!/bin/sh\ncat '$dir/part.bin'\nexit 1\n"))?
+            let _ = all(["/bin/chmod", "755", "$dir/dying"])
+        } else {
+            std.sys.Fs.write_atomic("$dir/dying.cs", std.bytes.of_str(DYING))?
+            let low = dir.replace("/", "\\")
+            let _ = all(["C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", "/nologo", "/out:$low\\dying.exe", "$low\\dying.cs"])
+        }
+        for (tools, from, to, least, most) in [(t.clone(), 0u64, 29u64, 30u64, 30u64), (t.clone(), 29, 0, 30, 30), (video.Tools { ffmpeg: "$dir/${core.program("dying")}", ffprobe: "" }, 0, 29, 5, 12), (video.Tools { ffmpeg: "$dir/${core.program("dying")}", ffprobe: "" }, 29, 0, 0, 0)] {
             let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", info, frames: frames.clone() })
             let line = std.sync.Channel.new<Raw>(0)
             source(reel, tools, from, to, 320, 180, line)

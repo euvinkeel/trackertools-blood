@@ -5,6 +5,12 @@ struct File { url: str, size: u64, sum: str }
 
 /// FFmpeg 9.1 as gyan.dev builds it, where ffmpeg.org sends Windows users.
 fn ffmpeg() -> File { File { url: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip", size: 119_467_219, sum: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd" } }
+/// The same for a Mac with Apple's chip, as Martin Riedl builds and signs it: each program in a zip of its own.
+fn ffmpeg_mac() -> Vec<File> { [
+    File { url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip", size: 28_623_086, sum: "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1" }
+    File { url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip", size: 28_541_295, sum: "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd" }
+] }
+fn film() -> Vec<File> { if core.on_mac() { ffmpeg_mac() } else { [ffmpeg()] } }
 /// ONNX Runtime with DirectML, as Microsoft puts it out for Python: a zip with two DLLs inside. No Python is needed for them.
 fn runtime() -> File { File { url: "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl", size: 25_111_930, sum: "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614" } }
 /// Microsoft's C++ runtime, which ONNX Runtime needs. Beside it, nothing has to be installed in Windows.
@@ -17,4 +23,4 @@ fn File.called(f: File) -> str { let all = f.url.split("/"); all[all.len() - 1].
 
 /// Megabytes, as shown to people.
 pub fn mb(bytes: u64) -> u64 { (bytes + 500_000) / 1_000_000 }
-pub fn part_size(p: Part) -> u64 { match p { .Film => ffmpeg().size, .Dots => runtime().size + cpp().size + weights().size } }
+pub fn part_size(p: Part) -> u64 { match p { .Film => { let all: u64 = 0; for f in film() { all += f.size }; all }, .Dots => runtime().size + cpp().size + weights().size } }

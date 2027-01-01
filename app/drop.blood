@@ -11,7 +11,7 @@ pub fn App.takes_in(a: App) -> str {
 pub fn App.dropped(mut a: App, file: str) {
     if !win.fits(a.takes_in(), file) || !a.idle() { return }
     a.about = .Shut
-    let path = file.replace("\\", "/")
+    let path = core.ours(file)
     if win.fits(win.IMAGES, path) { a.extra = path; a.asks.push(.Extra); return }
     a.to = .Some(path)
     a.trouble = .None
@@ -26,7 +26,7 @@ pub fn App.dropped(mut a: App, file: str) {
 
 /// Over everything while a file is held over the window: what letting go will do.
 priv fn held_over(a: App, mut v: ui.View<Msg>, file: str) {
-    let name = store.name_of(file.replace("\\", "/"))
+    let name = store.name_of(core.ours(file))
     let what = if win.fits(win.IMAGES, file) { "Drop to put it on the video" } else if a.setup && !(a.kit.film is .Ready) { "Drop it, and it opens when you press Start" } else { "Drop to open" }
     let dark = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)), pad: at_pad(10.0, 10.0) })
     v.stack("held", ui.Box { style: dark, w: .Fill, h: .Fill }) { mut v =>

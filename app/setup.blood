@@ -91,7 +91,8 @@ priv fn setup_screen(a: App, mut v: ui.View<Msg>) {
     let long = std.num.min(a.vw - 40.0, 540.0)
     let left = (a.vw - long) / 2.0
     let (film, dots) = (a.kit.film.clone(), a.kit.dots.clone())
-    let all = film is .Ready && dots is .Ready
+    // On a Mac there is nothing to get for paint yet.
+    let all = film is .Ready && (dots is .Ready || !track.made())
     let wide: ui.Sizing = .Fixed { pt: long.to_f32() }
     // In the middle while there is room.
     let tall = 410.0 + a.kit.agents.len().to_f64() * 38.0
@@ -103,7 +104,8 @@ priv fn setup_screen(a: App, mut v: ui.View<Msg>) {
         if a.to is .Some(file) { v.text_box("waits", "${store.name_of(file)} opens when you press Start.", wide, .Hug, v.style(ui.Style { color: .Some(green()), font: ui.Font.sized(13.0, 0u8) })) }
         v.spacer("g1", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
         need(a, mut v, "film", "FFmpeg", "Reads your videos. Nothing opens without it.", film, .Film, long)
-        need(a, mut v, "dots", "CoTracker", "Follows what you paint over, on your graphics card. Free for non-commercial use.", dots, .Dots, long)
+        if track.made() || dots is .Ready { need(a, mut v, "dots", "CoTracker", "Follows what you paint over, on your graphics card. Free for non-commercial use.", dots, .Dots, long) }
+        else { v.text_box("no-dots", "${track.NOT_MADE} Sketch, Pattern, Point, Jev and Media work.", wide, .Hug, words(mut v, FAINT + 18u8)) }
         v.spacer("g2", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
         main_button(mut v, a, film, dots, wide)
         v.spacer("g3", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
@@ -130,7 +132,7 @@ priv fn agent_row(mut v: ui.View<Msg>, name: str, more: str, done: str, press: s
 /// The one button that matters, and a small one for who wants less.
 priv fn main_button(mut v: ui.View<Msg>, a: App, film: kit.Step, dots: kit.Step, wide: ui.Sizing) {
     let big = ui.Style { radius: 10.0, pad: ui.Insets.xy(16.0, 14.0), text_align: .Some(.Center), font: ui.Font.sized(16.0, 2u8), ..face(true) }
-    let open: bool = dots is .Ready || dots.busy()
+    let open: bool = dots is .Ready || dots.busy() || !track.made()
     if film is .Ready && open {
         v.button_box("go", "Start", wide, .Fixed { pt: 50.0 }, v.style(big), .Kit { what: .Done })
         if dots.busy() { v.text_box("note", "CoTracker goes on in the background.", wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT + 18u8)), font: small(), text_align: .Some(.Center) })) }
@@ -141,7 +143,7 @@ priv fn main_button(mut v: ui.View<Msg>, a: App, film: kit.Step, dots: kit.Step,
         v.text_box("note", "You can start as soon as FFmpeg is ready.", wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT + 18u8)), font: small(), text_align: .Some(.Center) }))
         return
     }
-    let size = (if film is .Ready { 0u64 } else { kit.part_size(.Film) }) + (if dots is .Ready { 0u64 } else { kit.part_size(.Dots) })
+    let size = (if film is .Ready { 0u64 } else { kit.part_size(.Film) }) + (if dots is .Ready || !track.made() { 0u64 } else { kit.part_size(.Dots) })
     v.button_box("all", "Do everything for me  ·  ${kit.mb(size)} MB", wide, .Fixed { pt: 50.0 }, v.style(big), .Kit { what: .All })
     v.row("less", ui.Box { w: wide, h: .Hug, justify: .Center }) { mut v =>
         if film is .Ready { less(mut v, "without", "Start without CoTracker", .Kit { what: .Done }) } else if !open { less(mut v, "only", "Only FFmpeg", .Kit { what: .Get { part: .Film } }) }

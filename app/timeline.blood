@@ -272,10 +272,12 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
             .Move => if a.grab is .Nothing { .Send(.Track { what: .At { x, y } }) } else { .Send(.Drag { x, y }) }
             .Up { .. } | .Cancel => .Send(.Drop)
             .Leave => .Send(.Track { what: .Gone })
-            .Wheel { dx, dy, .. } => {
+            .Wheel { dx, dy, precise } => {
+                // Fingers never go quite straight.
+                let aside = if precise && core.on_mac() { std.f32.abs(dx) > std.f32.abs(dy) } else { dx != 0.0 }
                 if e.mods.cmd { .Send(.Roll { by: dy.to_f64() }) }
-                else if e.mods.shift || dx != 0.0 { .Send(.Pan { by: (dx + (if e.mods.shift { dy } else { 0.0 })).to_f64() }) }
-                else { .Send(.Zoom { x, by: if dy > 0.0 { 1.25 } else { 0.8 } }) }
+                else if e.mods.shift || aside { .Send(.Pan { by: (dx + (if e.mods.shift { dy } else { 0.0 })).to_f64() }) }
+                else { .Send(.Zoom { x, by: if precise && core.on_mac() { fingers(dy) } else if dy > 0.0 { 1.25 } else { 0.8 } }) }
             }
             _ => .Pass
         }

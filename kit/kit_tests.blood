@@ -27,17 +27,21 @@ test "the parts are written once, and again when the app is a newer one" {
         let temp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move temp)
         let dir = temp.path().replace("\\", "/")
-        let own = "$dir/trackertools.exe"
-        std.sys.Fs.write(own, std.bytes.of_str(bundle("one", [("tt-mcp.exe", "first"), ("track/brain/look.onnx", "graph")])))?
+        let own = if core.on_mac() { "$dir/App.app/Contents/MacOS/trackertools" } else { "$dir/trackertools.exe" }
+        let box = parts_of(own)
+        if core.on_mac() { std.sys.Fs.make_dir_all("$dir/App.app/Contents/MacOS")?; std.sys.Fs.make_dir_all("$dir/App.app/Contents/Resources")? }
+        std.sys.Fs.write(box, std.bytes.of_str(bundle("one", [("tt-mcp.exe", "first"), ("track/brain/look.onnx", "graph")])))?
         assert unfold(own, "$dir/data") is .None
         assert text_of("$dir/data/program/tt-mcp.exe") == "first" && text_of("$dir/data/program/track/brain/look.onnx") == "graph" && text_of("$dir/data/program/window.txt") == own
+        // A Mac runs only what is marked as a program.
+        if core.on_mac() { assert std.sys.Fs.stat("$dir/data/program/tt-mcp.exe")?.mode % 512 == 0o755 }
         // Something missing comes back.
         std.sys.Fs.remove("$dir/data/program/track/brain/look.onnx")?
         assert unfold(own, "$dir/data") is .None && text_of("$dir/data/program/track/brain/look.onnx") == "graph"
-        std.sys.Fs.write(own, std.bytes.of_str(bundle("two", [("tt-mcp.exe", "second"), ("track/brain/look.onnx", "graph")])))?
+        std.sys.Fs.write(box, std.bytes.of_str(bundle("two", [("tt-mcp.exe", "second"), ("track/brain/look.onnx", "graph")])))?
         assert unfold(own, "$dir/data") is .None && text_of("$dir/data/program/tt-mcp.exe") == "second"
         // A damaged one says so and changes nothing.
-        std.sys.Fs.write(own, std.bytes.of_str(bundle("two", [("tt-mcp.exe", "third!")]).replace("third!", "thirst")))?
+        std.sys.Fs.write(box, std.bytes.of_str(bundle("two", [("tt-mcp.exe", "third!")]).replace("third!", "thirst")))?
         assert unfold(own, "$dir/data") is .Some(_) && text_of("$dir/data/program/tt-mcp.exe") == "second"
     }
 }
@@ -45,7 +49,7 @@ test "the parts are written once, and again when the app is a newer one" {
 test "a server is added to TOML, and only once" {
     let was = "model = \"x\"\n\n[mcp_servers.other]\ncommand = 'a'"
     let now = with_toml(was, "C:/Us er/tt-mcp.exe")
-    assert now.starts_with(was) && now.ends_with("\n\n[mcp_servers.trackertools]\ncommand = \"C:\\\\Us er\\\\tt-mcp.exe\"\n")
+    assert now.starts_with(was) && now.ends_with("\n\n[mcp_servers.trackertools]\ncommand = ${std.json.encode(core.theirs("C:/Us er/tt-mcp.exe"))}\n")
     assert !listed(true, was) && listed(true, now) && with_toml("", "a").starts_with("[mcp_servers")
 }
 
@@ -55,7 +59,7 @@ test "a server is added to JSON, and all else stays as it was" {
         let .Some(now) = with_json(was, p) else { assert false; return }
         assert listed(false, now)
         let v = std.json.Value.parse(now)?
-        assert v.get("mcpServers")?.get("trackertools")?.get("command")?.as_str() == .Some("C:\\tt-mcp.exe")
+        assert v.get("mcpServers")?.get("trackertools")?.get("command")?.as_str() == .Some(core.theirs(p))
         if was.contains("\"q\"") { assert v.get("mcpServers")?.get("q")?.get("command")?.as_str() == .Some("c}{\"") && v.get("b")?.get("mcpServers")?.len() == 1 }
         if was.contains("theme") { assert v.get("theme")?.len() == 2 }
     }
@@ -81,12 +85,14 @@ test "only agents that are here are found, and joining keeps a copy" {
         assert std.sys.Fs.read_text("$dir/.codex/config.toml.before-trackertools")? == "model = 1\n"
         assert listed(false, std.sys.Fs.read_text("$dir/.gemini/antigravity/mcp_config.json")?)
         let words = words_for_agents("C:/a b/tt-mcp.exe")
-        assert words.contains("codex mcp add trackertools -- \"C:\\a b\\tt-mcp.exe\"") && words.contains("C:\\a b\\AGENTS.md")
+        assert words.contains("codex mcp add trackertools -- \"${core.theirs("C:/a b/tt-mcp.exe")}\"") && words.contains(core.theirs("C:/a b/AGENTS.md"))
     }
 }
 
 test "a part is asked for once" {
     let b = Board {}
+    // What isn't made for this computer is never got.
+    if !track.made() { b.want(.Dots); assert b.ask.is_empty() && b.dots is .Missing; b.want(.Film); b.want(.Film); assert b.ask == [Part.Film] && b.film is .Waiting; return }
     b.want(.Dots); b.want(.Dots); b.want(.Film)
     assert b.ask == [Part.Dots, Part.Film] && b.dots is .Waiting
     b.asked(); b.put(.Dots, .Ready); b.want(.Dots)

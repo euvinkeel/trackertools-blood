@@ -100,7 +100,7 @@ fn Desk.add_point(mut d: Desk, a: NewPoint) -> str fails { No } {
 
 fn Desk.add_image(mut d: Desk, a: NewImage, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process } fails { No } {
     let pins = d.places(a.pins)?
-    let file = a.file.replace("\\", "/")
+    let file = core.ours(a.file)
     if !video.there(file) { fail No.No { why: "There is no file $file. Give the whole path." } }
     let .Some(info) = (video.probe(tools, file) { false }) else { fail No.No { why: "$file isn't an image or video FFmpeg can read." } }
     let f = pins[0].frame

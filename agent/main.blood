@@ -93,7 +93,7 @@ enum Opening { Failed { why: str }, Same, Opened { desk: Desk } }
 /// Reads what the video is, and its project. `now`, `now_file`: the video and the project file that are open already.
 priv fn open(call: mcp.Tool.Call, now: str, now_file: str, tools: video.Tools, root: str) -> Opening needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let a: File = call.decode<File>() catch { bad => return .Failed { why: bad.format() } }
-    let path = a.path.replace("\\", "/")
+    let path = core.ours(a.path)
     let file = if store.is_file(path) { path.clone() } else { "" }
     if !file.is_empty() {
         match store.look_at(root, file) {

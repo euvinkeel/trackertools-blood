@@ -27,8 +27,9 @@ pub enum Kept {
 
 /// Where the app keeps its things: `TT_DATA_DIR`, or its own folder in the user's local data.
 pub fn home() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("TT_DATA_DIR") is .Some(d) { return d.replace("\\", "/") }
-    "${(std.sys.Env.var("LOCALAPPDATA") ?? ".").replace("\\", "/")}/trackertools-blood"
+    if std.sys.Env.var("TT_DATA_DIR") is .Some(d) { return core.ours(d) }
+    if core.on_mac() { return "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/trackertools-blood" }
+    "${core.ours(std.sys.Env.var("LOCALAPPDATA") ?? ".")}/trackertools-blood"
 }
 
 priv fn Store.file(s: Store) -> str { "${s.dir}/project.json" }

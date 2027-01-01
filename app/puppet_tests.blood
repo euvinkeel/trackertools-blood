@@ -7,3 +7,17 @@ test "a line does what a person would" {
     assert pulls("text é b").len() == 3 && pulls("size 800 600") == [.Size { w: 800, h: 600 }]
     for bad in ["", "jump", "key", "key Nothing", "shot", "size 1 1"] { assert pulls(bad).is_empty() }
 }
+
+test "two fingers move the picture as far as they went, and not while something is held" {
+    let a = opened()
+    a.on(.Look { x: 300.0, y: 200.0, by: 4.0, mods: ui.Mods {} })
+    let was = a.look
+    a.on(.Glide { x: 10.0, y: -6.0 })
+    assert a.look == core.Look { scale: was.scale, x: was.x - 10.0, y: was.y + 6.0 }
+    a.grab = .Pan { x: 0.0, y: 0.0 }
+    a.on(.Glide { x: 10.0, y: 0.0 })
+    assert a.look.x == was.x - 10.0
+    // There and back is where it was, and no stroke is too much.
+    assert std.f64.abs(fingers(7.0) * fingers(-7.0) - 1.0) < 0.000001 && fingers(0.0) == 1.0 && fingers(9000.0) < 1.7
+    assert pulls("fingers 1 2 3 -4 ctrl")[1] == .Event { kind: 6, mods: 0x400001, a: 48, b: -64 }
+}

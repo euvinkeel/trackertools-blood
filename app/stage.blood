@@ -19,7 +19,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             reach_note(a, mut v, room)
         } else {
             v.stack("hello", ui.Box { pad: at_pad(24.0, 20.0), ..all }) { mut v =>
-                v.text("hint", if a.trouble is .Some(why) { why.clone() } else if a.name.is_empty() { "Open a video: Ctrl+O" } else { "Opening ${a.name}" }, v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(15.0, 0u8) }))
+                v.text("hint", if a.trouble is .Some(why) { why.clone() } else if a.name.is_empty() { "Open a video: ${core.with_key("O")}" } else { "Opening ${a.name}" }, v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(15.0, 0u8) }))
             }
         }
     }
@@ -27,6 +27,8 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
         let x = e.x.to_f64()
         let y = e.y.to_f64()
         match e.kind {
+            // Two fingers on a Mac's trackpad: they move the picture, or zoom it with Cmd, as far as they went.
+            .Wheel { dx, dy, precise } if precise && core.on_mac() => if e.mods.cmd || a.pulling() is .Some(_) { .Send(.Look { x, y, by: fingers(-dy), mods: ui.Mods {} }) } else { .Send(.Glide { x: dx.to_f64(), y: dy.to_f64() }) }
             .Wheel { dy, .. } => .Send(.Look { x, y, by: if dy < 0.0 { 1.2 } else { 1.0 / 1.2 }, mods: e.mods })
             .Down { button, clicks } => .Send(.Press { x, y, button, clicks, mods: e.mods })
             .Move => if a.tool is .Select && a.grab is .Nothing { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
@@ -35,6 +37,9 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
         }
     }
 }
+
+/// How much two fingers zoom that went `by` points.
+pub fn fingers(by: f32) -> f64 { std.f64.exp(std.num.clamp(by.to_f64() * 0.01, -0.5, 0.5)) }
 
 /// What is behind the picture: dots that move and grow with it, and a thin line round it, so its edges show on dark footage too.
 priv fn around(a: App, mut v: ui.View<Msg>, room: f64) {

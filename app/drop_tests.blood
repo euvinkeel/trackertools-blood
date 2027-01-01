@@ -4,16 +4,16 @@ test "a video let go over the window is opened, and a picture goes on the video"
     let a = opened()
     a.name = "now.mp4"
     a.about = .News
-    a.dropped("C:\\v\\Next one.MP4")
+    a.dropped(core.theirs("C:/v/Next one.MP4"))
     assert a.to == .Some("C:/v/Next one.MP4") && a.asks.contains(Ask.Go) && a.about is .Shut
     a.asks = []
     a.to = .None
-    a.dropped("C:\\v\\hat.png")
+    a.dropped(core.theirs("C:/v/hat.png"))
     assert a.to is .None && a.extra == "C:/v/hat.png" && a.asks.contains(Ask.Extra)
     a.asks = []
-    a.dropped("C:\\v\\notes.txt")
+    a.dropped(core.theirs("C:/v/notes.txt"))
     assert a.asks.is_empty()
-    a.dropped("C:\\v\\Cut.trackertools")
+    a.dropped(core.theirs("C:/v/Cut.trackertools"))
     assert a.to == .Some("C:/v/Cut.trackertools") && a.asks.contains(Ask.Go)
 }
 

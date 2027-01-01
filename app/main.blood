@@ -28,9 +28,9 @@ pub fn main() -> u8 {
         let door = win.Door {}
         let lines = std.sync.Channel.new<str>(1024)
         defer std.sync.Channel.release(move lines)
-        let first = if args.len() > 0 && !args[0].starts_with("--") { args[0].replace("\\", "/") } else { "" }
+        let first = if args.len() > 0 && !args[0].starts_with("--") { core.ours(args[0]) } else { "" }
         // The path is kept, so it has to be a whole one.
-        if !first.is_empty() && !first.contains(":") && !first.starts_with("/") { first = "${(std.sys.cwd() catch { std.sys.IoError { .. } => "." }).replace("\\", "/")}/$first" }
+        if !first.is_empty() && !first.contains(":") && !first.starts_with("/") { first = "${core.ours(std.sys.cwd() catch { std.sys.IoError { .. } => "." })}/$first" }
         let next: Option<Going> = .Some(if store.is_file(first) { Going {} } else { Going { video: first.clone() } })
         let none = video.Tools { ffmpeg: "", ffprobe: "" }
         let tools = video.find_tools(root) ?? none
@@ -167,7 +167,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                         if a.motion(path) is .Some(m) {
                             let ok = false
                             if puppet.on { puppet.copied = m.0.clone(); ok = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(m.0) } }
-                            if ok { a.note = "Copied for Blender: ${m.1}" } else { a.trouble = .Some("Windows didn't let the motion be copied. Try again.") }
+                            if ok { a.note = "Copied for Blender: ${m.1}" } else { a.trouble = .Some("The motion couldn't be copied. Try again.") }
                         } else { a.trouble = .Some("There is no motion to copy yet.") }
                     }
                     .Save => save_json(mut a, path, false)
@@ -179,9 +179,9 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     .Go => if std.mem.replace(mut a.to, .None) is .Some(to) { next = a.way_to(mut puppet, shop.held, root, to); a.again = false }
                     .Open => {
                         match puppet.pick("Videos and projects", "*${store.ENDING};${win.VIDEOS}") {
-                            .Chosen { path: p } => { next = a.way_to(mut puppet, shop.held, root, p.replace("\\", "/")); a.again = false }
+                            .Chosen { path: p } => { next = a.way_to(mut puppet, shop.held, root, core.ours(p)); a.again = false }
                             .Cancelled => {}
-                            .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+                            .Failed { code } => { a.trouble = .Some("The file picker couldn't be opened (error $code).") }
                         }
                     }
                     .Extra => {
@@ -192,12 +192,12 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     .Media => {
                         match puppet.pick("Image or video", "${win.IMAGES};${win.VIDEOS}") {
                             .Chosen { path: p } => {
-                                let file = p.replace("\\", "/")
+                                let file = core.ours(p)
                                 films.with { mut q => q.pick(file) }
                                 a.note = "Opening ${video.name(file)}"
                             }
                             .Cancelled => {}
-                            .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+                            .Failed { code } => { a.trouble = .Some("The file picker couldn't be opened (error $code).") }
                         }
                     }
                 }
