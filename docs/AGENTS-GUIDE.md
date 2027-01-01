@@ -18,9 +18,9 @@ Reload your servers, or start again.
 2. `open_video` with the whole path of a video, or of a project file (`.trackertools`).
 3. `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger.
 4. Add the thing to follow:
-   - `add_paint` for something with texture that moves, turns or grows. Paint only the thing, a little inside its edge.
+   - `add_paint` for something with texture that moves, turns or grows, and is larger than about 15 pixels. Paint only the thing, a little inside its edge.
    - `add_pattern` for something small that always looks the same, such as a cursor or an icon. Draw the box closely.
-   - `add_point` for a place you know on some frames. It goes smoothly between them.
+   - `add_point` to track by hand. It goes smoothly between the frames you pin. Best for something tiny, or often hidden: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, and tell your owner which places are guesses.
    - `add_image` to put a picture on the video. `put_inside` makes it stick to something.
 5. `status` with `wait_seconds: 45`, again and again until nothing is left to follow.
 6. Check: `look` with `object` on 8 to 16 frames spread over the clip. Never say it worked before you looked.
