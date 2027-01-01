@@ -14,7 +14,9 @@ priv fn export_pane(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
     let long = wide - 24.0
     let st = v.style(ui.Style { clip_children: true, pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 12.0, specified: true } })
     v.scroll("export", ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: std.num.max(tall - foot, 40.0).to_f32() }, gap: 5.0 }) { mut v =>
-        camera_part(a, mut v, long)
+        choice(mut v, "mode", ["Video", "Demo of the tracking"], if a.demos() { 1 } else { 0 }, long) { i => .Out_ { what: .Demo { on: i == 1 } } }
+        rule(mut v, "r0", long)
+        if a.demos() { demo_part(a, mut v, long) } else { camera_part(a, mut v, long) }
         rule(mut v, "r1", long)
         picture_part(a, mut v, long)
         rule(mut v, "r2", long)
@@ -76,6 +78,7 @@ priv fn picture_part(a: App, mut v: ui.View<Msg>, long: f64) {
         sheet(a, mut v, "own", Sheet { of: .Measure, hint: "Width x height", wide: long })
         v.on_key(.Enter, ui.Mods {}, .Named)
     }
+    if w.demo { return }
     setting(a, mut v, "zoom", "Zoom", percent(if w.look.edges is .Zoom && a.out.way is .Some(y) { y.zoom } else { w.look.zoom }), .Zoom, long)
     setting(a, mut v, "x", "Move X", percent(w.look.x), .MoveX, long)
     setting(a, mut v, "y", "Move Y", percent(w.look.y), .MoveY, long)
@@ -99,7 +102,7 @@ priv fn picture_part(a: App, mut v: ui.View<Msg>, long: f64) {
 
 priv fn marker_part(a: App, mut v: ui.View<Msg>, long: f64) {
     let w = a.settings.wish
-    if a.out_of_() is .Some(id) {
+    if !w.demo && a.out_of_() is .Some(id) {
         named(mut v, "marker", "Marker on it", "", long)
         let all: [Marker; 6] = [.None, .Dot, .Ring, .Cross, .Box, .Target]
         let on: u64 = 0
@@ -151,7 +154,7 @@ priv fn file_part(a: App, mut v: ui.View<Msg>, long: f64) {
     }
     if w.format.has_sound() && w.ground is .Video && a.info.sound { switch(mut v, "sound", "Sound", w.sound, long, .Out_ { what: .Sound }) }
     if w.format.has_card() { switch(mut v, "card", "Use the graphics card", w.card, long, .Out_ { what: .Card }) }
-    if a.covers().len() > 1 { rule(mut v, "r4", long); named(mut v, "frames", "Frames", "", long); cover_choice(a, mut v, long) }
+    if a.covers().len() > 1 { rule(mut v, "r4", long); named(mut v, "frames", "Frames", "", long); cover_choice(a, mut v, long, true) }
     rule(mut v, "r5", long)
     let path = a.out_path("") { _ => false }
     named(mut v, "where", "Goes to", if a.out.path.is_empty() { "beside the video" } else { shorter(mut v, folder_of(path), long - 70.0) }, long)
@@ -161,7 +164,7 @@ priv fn file_part(a: App, mut v: ui.View<Msg>, long: f64) {
         if back { quiet(mut v, "beside", "Undo", 44.0, false, .Out_ { what: .Beside }) }
         button(mut v, "where", "Change…", 70.0, false, .Out_ { what: .Where })
     }
-    if a.cover() is .Each { hint(mut v, "each", "Each range's name goes after it.", long) }
+    if a.cover_out() is .Each { hint(mut v, "each", "Each range's name goes after it.", long) }
 }
 
 priv fn folder_of(path: str) -> str { let n = store.name_of(path); let p = path[0..path.len() - n.len()].clone(); if p.len() > 1 && p.ends_with("/") { p[0..p.len() - 1].clone() } else { p } }

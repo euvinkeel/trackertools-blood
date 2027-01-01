@@ -59,6 +59,7 @@ pub fn commands() -> Vec<Command> {
     com(mut all, "time.before", "Range before", "previous range", "Timeline", "Up", .Clip { what: .Beside { back: true } })
 
     com(mut all, "out.video", "Export a video", "render, save video, stabilize, lock on, deliver, mp4, gif", "Export", "Ctrl+E", .Out_ { what: .Open })
+    com(mut all, "out.demo", "Export a demo of the tracking", "show off, boxes, names, labels, trails, overlay, presentation, video with boxes", "Export", "", .Out_ { what: .Demo { on: true } })
     com(mut all, "out.blender", "Copy the motion for Blender", "export, clipboard", "Export", "Ctrl+C", .Copy)
     com(mut all, "out.premiere", "Save the motion for Premiere", "export, adobe, after effects", "Export", "", .Premiere)
     com(mut all, "out.json", "Save the motion as JSON", "export, data, file", "Export", "", .Save)

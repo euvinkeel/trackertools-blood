@@ -1,0 +1,107 @@
+namespace app
+
+/// Two subjects, one of them with two things that are there at once, and something in no subject.
+priv fn staged() -> App {
+    let a = opened()
+    a.paned = Paned {}
+    a.vw = 1400.0
+    a.vh = 900.0
+    a.h_.now.video = "C:/v/clip.mp4"
+    a.info = video.Info { width: 1920, height: 1080, sound: true, fps: (50, 1) }
+    for n in ["Car", "Left eye", "Right eye", "Tree"] { let _ = a.add(core.Object { id: 0, name: n.clone(), first: 10, last: 49, pins: [core.Pin { frame: 10, at: core.Pose { x: 500.0, y: 350.0 } }, core.Pin { frame: 40, at: core.Pose { x: 900.0, y: 350.0, scale: 20.0 }, guess: true }], kind: .Point }) }
+    let id = [o.id for o in a.h_.now.objects]
+    a.h_.now.subjects = [core.Subject { id: 91, name: "green car", uses: [id[0]] }, core.Subject { id: 92, name: "Face", uses: [id[1], id[2]] }, core.Subject { id: 93, name: "Nothing yet" }]
+    a.on(.Out_ { what: .Demo { on: true } })
+    a.out_along(1)
+    a.demo_along(1)
+    a
+}
+priv fn now_out(mut a: App, move what: Outing) { a.on(.Out_ { what: move what }); a.out_along(1); a.demo_along(1) }
+
+test "a demo shows every subject by its name, and only what is chosen" {
+    let a = staged()
+    assert a.results() && a.demos()
+    let d = a.out.staged.demo
+    assert d.rows.len() == 2 && d.rows[0].0 == "green car" && d.rows[1].0 == "Face"
+    // Two at once have their own names.
+    assert d.things.len() == 3 && d.things[0].name == "green car" && d.things[1].name == "Left eye"
+    now_out(mut a, .Who { id: 91 })
+    assert a.out.staged.demo.rows.len() == 1 && a.out.staged.demo.rows[0].0 == "Face"
+    // What is in no subject can be put in.
+    let tree = a.cast()[2].id
+    now_out(mut a, .Who { id: tree })
+    assert a.out.staged.demo.rows.len() == 2 && a.out.staged.demo.rows[1].0 == "Tree"
+    now_out(mut a, .Everyone { on: false })
+    assert a.out.staged.demo.rows.is_empty() && a.out_wrong() is .Some(_)
+    now_out(mut a, .Everyone { on: true })
+    assert a.out.staged.demo.rows.len() == 3 && a.out_wrong() is .None
+}
+
+test "without subjects the objects are shown, and hidden ones never" {
+    let a = staged()
+    a.h_.now.subjects = []
+    a.h_.now.objects[3].hidden = true
+    a.demo_along(2)
+    assert a.out.staged.demo.rows.len() == 3 && a.out.staged.demo.rows[0].0 == "Car"
+}
+
+test "it is of the whole video, even with In and Out, unless that is asked for" {
+    let a = staged()
+    a.h_.now.in_ = .Some(20)
+    a.h_.now.out = .Some(30)
+    assert a.cover_out() is .All && a.pieces()[0].0 == (0u64, 99u64)
+    now_out(mut a, .Whole { to: .InOut })
+    assert a.pieces()[0].0 == (20u64, 30u64)
+    now_out(mut a, .Demo { on: false })
+    assert a.cover_out() is .InOut
+    assert a.out_path("") { _ => false } != "C:/v/clip - demo.mp4"
+    now_out(mut a, .Demo { on: true })
+    assert a.out_path("") { _ => false } == "C:/v/clip - demo.mp4"
+}
+
+test "the video isn't moved or held, and what goes out is what is on screen" {
+    let a = staged()
+    a.settings.wish.look = render.Look { hold: .Middle, zoom: 2.0 }
+    a.settings.wish.marker = .Ring
+    a.out_along(3)
+    assert a.out_shift() == core.Shift {}
+    assert a.marker_at(20) is .None
+    let p = a.out_plan((0, 99), "x.mp4", false, video.Films {})
+    assert p.poses.is_empty()
+    let .Some(d) = p.demo else { assert false; return }
+    assert d.things.len() == a.out.staged.demo.things.len()
+    for f in [0u64, 10, 25, 40, 49, 50] { assert d.things[0].at(f) == a.out.staged.demo.things[0].at(f) }
+    assert d.things[0].at(9) is .None && d.things[0].at(50) is .None && (d.things[0].at(10) ?? render.Spot {}).is == 2u8 && (d.things[0].at(40) ?? render.Spot {}).is == 1u8
+}
+
+test "something placed by hand gets a size, and growing twentyfold still fits the picture" {
+    let d = staged().out.staged.demo
+    let (small, big) = (d.things[0].at(10) ?? render.Spot {}, d.things[0].at(40) ?? render.Spot {})
+    assert small.r > 0.0f32 && big.r > small.r * 15.0f32 && big.r < 220.0f32
+}
+
+test "the looks: a ready-made one keeps the colour, every slider counts, and all of it is kept" {
+    let a = staged()
+    now_out(mut a, .Flair { to: render.Flair { ink: 0xFF3B30, ..a.settings.wish.flair } })
+    now_out(mut a, .Ready { k: 2 })
+    assert a.settings.wish.flair.ink == 0xFF3B30u32 && a.settings.wish.flair.glow == 1.0
+    for d in [Dial.ShowSize, .ShowThick, .ShowRound, .ShowFill, .ShowGlow, .ShowLetters, .ShowLong, .ShowDim] {
+        for to in [0.0f64, 1.0, 0.5] { a.grip(d, to, 0.0); a.dial_end(); assert std.f64.abs(a.slid(d) - to) < 0.06 }
+    }
+    let round = a.out.staged.round
+    a.demo_along(4)
+    assert a.out.staged.round == round + 1 && a.out.staged.demo.flair == a.settings.wish.flair
+    assert Settings.parse(a.settings.text()).wish == a.settings.wish
+    // A look kept before there were demos stays as it was.
+    let old = Settings.parse("export {\"ground\":\"Black\",\"quality\":0.9}")
+    assert old.wish.ground is .Black && old.wish.quality == 0.9 && !old.wish.demo && old.wish.flair == render.Flair {}
+}
+
+test "dragging and the wheel leave a demo alone" {
+    let a = staged()
+    a.on(.Press { x: 300.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods {} })
+    a.on(.Move { x: 400.0, y: 240.0, mods: ui.Mods {} })
+    a.on(.Let)
+    a.on(.Look { x: 300.0, y: 200.0, by: 1.2, mods: ui.Mods {} })
+    assert a.settings.wish.look.x == 0.0 && a.settings.wish.look.zoom == 1.0
+}

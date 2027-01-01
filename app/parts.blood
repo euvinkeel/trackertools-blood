@@ -96,7 +96,7 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, wide: f64, mov
 }
 
 /// Everything that is set with a slider.
-@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Glow, Sure, Hold, HoldTurn, Zoom, MoveX, MoveY, Quality, Mark }
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Glow, Sure, Hold, HoldTurn, Zoom, MoveX, MoveY, Quality, Mark, ShowSize, ShowThick, ShowRound, ShowFill, ShowGlow, ShowLetters, ShowLong, ShowDim }
 
 /// A slider `wide` points long. `at`: from 0 to 1. A press beside the knob moves it there, a press on it only takes hold of it, and a double click puts the default back.
 pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
@@ -166,6 +166,14 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         .MoveY => (a.settings.wish.look.y, -0.5, 0.5, false)
         .Quality => (a.settings.wish.quality, 0.0, 1.0, false)
         .Mark => (a.settings.wish.reach, 0.003, 0.3, true)
+        .ShowSize => (a.settings.wish.flair.size, 0.4, 3.0, true)
+        .ShowThick => (a.settings.wish.flair.thick, 1.0, 14.0, true)
+        .ShowRound => (a.settings.wish.flair.round, 0.0, 1.0, false)
+        .ShowFill => (a.settings.wish.flair.fill, 0.0, 1.0, false)
+        .ShowGlow => (a.settings.wish.flair.glow, 0.0, 1.0, false)
+        .ShowLetters => (a.settings.wish.flair.letters, 10.0, 72.0, true)
+        .ShowLong => (a.settings.wish.flair.long, 0.1, 10.0, true)
+        .ShowDim => (a.settings.wish.flair.dim, 0.0, 0.95, false)
         .Sure => (if a.jevved() is .Some(p) { p.2.sure } else { core.Asking {}.sure }, 0.0, 1.0, false)
     }
 }
@@ -204,6 +212,14 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .MoveY => { a.settings.wish.look.y = std.f64.round(at * 200.0) / 200.0; return }
         .Quality => { a.settings.wish.quality = std.f64.round(at * 100.0) / 100.0; return }
         .Mark => { a.settings.wish.reach = at; return }
+        .ShowSize => { a.settings.wish.flair.size = std.f64.round(at * 20.0) / 20.0; return }
+        .ShowThick => { a.settings.wish.flair.thick = std.f64.round(at * 2.0) / 2.0; return }
+        .ShowRound => { a.settings.wish.flair.round = std.f64.round(at * 20.0) / 20.0; return }
+        .ShowFill => { a.settings.wish.flair.fill = std.f64.round(at * 50.0) / 50.0; return }
+        .ShowGlow => { a.settings.wish.flair.glow = std.f64.round(at * 20.0) / 20.0; return }
+        .ShowLetters => { a.settings.wish.flair.letters = std.f64.round(at); return }
+        .ShowLong => { a.settings.wish.flair.long = std.f64.round(at * 10.0) / 10.0; return }
+        .ShowDim => { a.settings.wish.flair.dim = std.f64.round(at * 20.0) / 20.0; return }
         .Sure => { a.sure_at(std.f64.round(at * 100.0) / 100.0); return }
     }
     a.settings.feel = f

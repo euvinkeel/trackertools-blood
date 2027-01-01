@@ -27,6 +27,10 @@ namespace app
     pub sound: bool = true
     /// Frames a second. 0: as the video.
     pub rate: u64 = 0
+    /// Show what was tracked, over the whole video or the frames of `whole`.
+    pub demo: bool = false
+    pub flair: render.Flair = render.Flair {}
+    pub whole: Cover = .All
 }
 
 /// The colours a marker can have, besides the thing's own.
@@ -49,6 +53,8 @@ pub enum Outing {
     Live { on: bool }, Centre
     /// Asks for a file, or goes back to the one beside the video.
     Where, Beside
+    /// A demo instead of a plain video, all of its look, a ready-made one, who is in it, and its frames.
+    Demo { on: bool }, Flair { to: render.Flair }, Ready { k: u64 }, Who { id: u64 }, Everyone { on: bool }, Whole { to: Cover }
     Go, Cancel { id: u64 }, Show { id: u64 }, Forget
 }
 
@@ -79,6 +85,9 @@ pub struct Out {
     card_w: f64 = 1.0
     card_h: f64 = 1.0
     wayed: Option<Wayed> = .None
+    /// Who is in the demo, or not, other than it would be by itself.
+    flipped: Vec<u64> = []
+    staged: Staged = Staged {}
 }
 @derive(Copy, Eq) struct Wayed { look: render.Look, r: (u64, u64), round: u64, info: video.Info, n: u64 }
 
@@ -95,6 +104,8 @@ fn App.look_out(a: App) -> render.Look {
     let w = a.settings.wish
     let l = w.look
     l.at = a.out.at
+    // A demo shows the video as it is.
+    if w.demo { l = render.Look {} }
     if a.out_of_() is .None { l.hold = .Free }
     l.size = match w.shape {
         .Video => .Source, .Tall => .Tall, .Square => .Square
@@ -111,7 +122,7 @@ pub fn App.measured(a: App) -> (u64, u64) { a.look_out().measure(a.info.width, a
 /// The frames that go out: one piece, or one for each range, each with its name.
 pub fn App.pieces(a: App) -> Vec<((u64, u64), str)> {
     let all = (0u64, std.num.max(a.frames.len(), 1) - 1)
-    match a.cover() {
+    match a.cover_out() {
         .InOut => [(a.in_to_out() ?? all, "")]
         .All => [(all, "")]
         .Each => [((c.first, std.num.min(c.last, all.1)), c.name.clone()) for c in a.each_range().0]
@@ -129,6 +140,7 @@ fn App.left_out(a: App) -> bool { let f = a.seen(); for p in a.pieces() { if f >
 /// What the name of the file says: `Eye held still`.
 fn App.out_called(a: App) -> str {
     let w = a.settings.wish
+    if w.demo { return "demo" }
     let name = if a.out_of_() is .Some(id) { a.h_.now.name_of(id) } else { "" }
     if !(a.look_out().hold is .Free) { return "$name held still" }
     if w.ground is .Video { "export" } else if name.is_empty() || w.marker is .None { "overlay" } else { "$name marker" }
@@ -151,7 +163,7 @@ fn App.out_path(a: App, range: str, taken: |str| -> bool) -> str {
 /// What the marker looks like in the engine, in the video's pixels. None: there is none, or the thing isn't there.
 pub fn App.marker_at(a: App, f: u64) -> Option<render.Mark> {
     let w = a.settings.wish
-    if w.marker is .None { return .None }
+    if w.marker is .None || w.demo { return .None }
     let .Some(id) = a.out_of_() else { return .None }
     let .Some(s) = a.h_.now.place(a.paths, id, f) else { return .None }
     let reach = std.num.max(w.reach * a.high, 1.0)
@@ -180,7 +192,8 @@ fn App.out_plan(a: App, r: (u64, u64), out: str, over: bool, films: video.Films)
     let p = render.Plan { out: out.clone(), over, first: r.0, last: r.1, look: a.look_out(), ground: w.ground, format: w.format, quality: std.f64.round(w.quality * 100.0).to_u64(), card: w.card, sound: w.sound, rate: a.rate_out() }
     if !(p.look.hold is .Free) { p.poses = a.out.poses.clone() }
     let all = a.out_films()
-    if all.is_empty() && w.marker is .None { return p }
+    if w.demo { p.demo = .Some(a.demo_of(r)) }
+    if all.is_empty() && (w.marker is .None || w.demo) { return p }
     for i in all { if a.h_.now.objects[i].kind is .Media { file, .. } { p.films.push(file.clone()) } }
     for f in r.0..r.1 + 1 {
         let on: Vec<render.Mark> = []
@@ -276,7 +289,7 @@ pub fn App.out_on(mut a: App, move what: Outing) {
             w.ground = to
             if to is .Clear && !w.format.can_be_clear() { w.format = .ProRes4444 }
             // With nothing of the video there has to be something to see.
-            if !(to is .Video) && w.marker is .None && a.out_films().is_empty() { w.marker = .Target }
+            if !(to is .Video) && !w.demo && w.marker is .None && a.out_films().is_empty() { w.marker = .Target }
         }
         .Films => { w.films = !w.films }
         .Formats => { a.out.formats = !a.out.formats; return }
@@ -285,6 +298,12 @@ pub fn App.out_on(mut a: App, move what: Outing) {
         .Card => { w.card = !w.card }
         .Sound => { w.sound = !w.sound }
         .Live { on } => { a.out.live = on; return }
+        .Demo { on } => { if on { a.out.live = true; if !a.sees(EXPORT) { a.pane_show(EXPORT); a.asks.push(.Panes) } }; w.demo = on }
+        .Flair { to } => { w.flair = to }
+        .Ready { k } => { w.flair = render.Flair { ink: w.flair.ink, ..render.Flair.ready(k) } }
+        .Who { id } => { if a.out.flipped.contains(id) { a.out.flipped.retain { x => x != id } } else { a.out.flipped.push(id) }; return }
+        .Everyone { on } => { let all = a.cast(); a.out.flipped = []; for c in all { if c.on != on { a.out.flipped.push(c.id) } }; return }
+        .Whole { to } => { w.whole = to }
         .Centre => { w.look.x = 0.0; w.look.y = 0.0; w.look.zoom = 1.0 }
         .Where => { a.asks.push(.Where); return }
         .Beside => { a.out.path = ""; return }
@@ -310,13 +329,14 @@ pub fn App.out_wrong(a: App) -> Option<str> {
     if a.frames.len() == 0 || a.info.width == 0 { return .Some("Open a video first.") }
     if !(a.look_out().hold is .Free) && a.out.way is .None { return .Some("${a.h_.now.name_of(a.out_of_() ?? 0)} isn't there on any frame yet.") }
     let w = a.settings.wish
+    if w.demo { for c in a.cast() { if a.casts(c) { return .None } }; return .Some(if a.cast().is_empty() { "Nothing is tracked yet." } else { "Choose what the demo shows." }) }
     if !(w.ground is .Video) && (w.marker is .None || a.out_of_() is .None) && a.out_films().is_empty() { return .Some("There would be nothing to see: choose a marker, or the video behind it.") }
     .None
 }
 
 /// The mouse moves the finished picture, held `grab.x`, `grab.y` from where it was.
 fn App.frame_press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32) {
-    if button is .Right { return }
+    if button is .Right || a.demos() { return }
     if clicks == 2 { a.out_on(.Centre); return }
     a.was = a.settings
     a.grab = .Framing { x, y }
@@ -330,6 +350,7 @@ fn App.frame_move(mut a: App, x: f64, y: f64) {
     a.settings.wish.look.y = at(a.was.wish.look.y + (y - y0) / (h.to_f64() * k))
 }
 fn App.frame_zoom(mut a: App, by: f64) {
+    if a.demos() { return }
     // With "no black edges" the zoom in use may be more than the one chosen.
     let now = if a.settings.wish.look.edges is .Zoom && a.out.way is .Some(w) { std.num.max(w.zoom, a.settings.wish.look.zoom) } else { a.settings.wish.look.zoom }
     a.settings.wish.look.zoom = std.num.clamp(now * (1.0 + (by - 1.0) * 0.4), render.LEAST, render.MOST)

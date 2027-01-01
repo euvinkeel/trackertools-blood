@@ -72,6 +72,14 @@ fn reached(all: [Laid]) -> Part {
     Part { x: x0, y: y0, w: (x1 + 1) / 2 * 2 - x0, h: (y1 + 1) / 2 * 2 - y0 }
 }
 
+/// The smallest part that has both in it.
+fn Part.with_(a: Part, b: Part) -> Part {
+    if a.w == 0 { return b }
+    if b.w == 0 { return a }
+    let (x, y) = (std.num.min(a.x, b.x), std.num.min(a.y, b.y))
+    Part { x, y, w: std.num.max(a.x + a.w, b.x + b.w) - x, h: std.num.max(a.y + a.h, b.y + b.h) - y }
+}
+
 /// Draws rows of `part` into `out`, RGBA, from row `from` on. What is there stays underneath.
 fn draw_rows(all: [Laid], films: [Film], part: Part, from: u64, mut out: [u8]) {
     let line = part.w * 4

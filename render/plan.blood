@@ -62,6 +62,8 @@ pub struct Plan {
     pub marks: Vec<Vec<Mark>> = []
     /// The files of the pictures in `marks`. Each object needs its own, even if two show the same file.
     pub films: Vec<str> = []
+    /// The tracking itself, over everything else.
+    pub demo: Option<Demo> = .None
     /// Frames a second, as a fraction. 0 of 1: as the video.
     pub rate: (u64, u64) = core.NO_RATE
     pub format: Format = .H264

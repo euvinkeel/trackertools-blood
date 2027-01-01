@@ -33,6 +33,7 @@ fn App.menu_items(a: App, m: Menu) -> Vec<Item> {
         return out
     }
     out.push(item("Export a video…", "out.video", .Out_ { what: .Open }))
+    out.push(item("Export a demo of the tracking…", "out.demo", .Out_ { what: .Demo { on: true } }))
     out.push(item("Add a picture…", "tool.media", .Media))
     out.push(gap())
     out.push(item("In point here", "time.in", .In))

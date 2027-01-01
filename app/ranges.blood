@@ -342,7 +342,7 @@ priv fn range_open(a: App, mut v: ui.View<Msg>, c: core.Clip, long: f64) {
 }
 
 /// Which frames of an object's motion go out.
-@derive(Copy, Eq, Show) pub enum Cover { InOut, All, Each }
+@derive(Copy, Eq, Show, std.Json) pub enum Cover { InOut, All, Each }
 
 /// What there is to choose from. One is no choice.
 fn App.covers(a: App) -> Vec<Cover> {
@@ -354,21 +354,24 @@ fn App.covers(a: App) -> Vec<Cover> {
 }
 /// What is chosen, or the first there is.
 fn App.cover(a: App) -> Cover { let all = a.covers(); if all.contains(a.settings.cover) { a.settings.cover } else { all[0] } }
+/// The same for a video that goes out. A demo has a choice of its own, and is of everything by itself.
+fn App.cover_out(a: App) -> Cover { if !a.demos() { return a.cover() }; if a.covers().contains(a.settings.wish.whole) { a.settings.wish.whole } else { .All } }
 /// The frames of one export, or None for everything. For the clipboard, which holds only one, "Each range" is In to Out.
 fn App.piece(a: App) -> Option<(u64, u64)> { if a.cover() is .All { .None } else { a.in_to_out() } }
 
 /// Over the buttons that export: In to Out, everything or each range, and how long that is.
-priv fn cover_choice(a: App, mut v: ui.View<Msg>, long: f64) {
+priv fn cover_choice(a: App, mut v: ui.View<Msg>, long: f64, video: bool = false) {
     let all = a.covers()
     if all.len() < 2 { return }
-    let now = a.cover()
+    let now = if video { a.cover_out() } else { a.cover() }
+    let demo = video && a.demos()
     let (each, whose) = a.each_range()
     let n = each.len()
     let name: fn(Cover) -> str = { c => match c { .InOut => "In to Out", .All => "Everything", .Each => "Each range" } }
     let names: Vec<str> = [name(c) for c in all]
     let at: u64 = 0
     for i in 0..all.len() { if all[i] == now { at = i } }
-    choice(mut v, "cover", names, at, long) { i => .Cover { to: all[i] } }
+    choice(mut v, "cover", names, at, long) { i => if demo { .Out_ { what: .Whole { to: all[i] } } } else { .Cover { to: all[i] } } }
     let whole = (0u64, a.frames.len() - 1)
     let said = match now {
         .InOut => { let r = a.in_to_out() ?? whole; "${a.span_words(r)}, ${a.span_long(r)}" }

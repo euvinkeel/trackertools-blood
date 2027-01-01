@@ -3,6 +3,16 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.23, 2027-01-01
+
+- Export a demo of the tracking: the whole video with a box and the name of every subject, to show others what was tracked. In the export pane, press "Demo of the tracking".
+- Choose who is in it: all subjects, or only those you tick.
+- Six ready-made looks: Sharp, Boxes, Neon, Icons, Trails and Studio. You can change all of it: boxes, corners, rings, dots, crosses or the tracker's icon, their size, thickness, shine and colour, how the names are written, and the way each thing came.
+- Close-ups: small pictures at the side in which each thing stands still while everything around it moves.
+- A list of the names, a timeline at the bottom, arrows to things outside the picture, and a darker video around the things. Each can be on or off.
+- Places that are only a guess are dashed. They can also be faint, hidden or like all others.
+- What you see in the window is drawn by the same part that makes the file, so both look the same.
+
 ## 0.22, 2027-01-01
 
 - What you write about a subject or in a note is now in a real text box. It breaks into lines, grows with the text, and scrolls when it gets long, so a whole prompt fits.

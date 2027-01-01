@@ -1,0 +1,762 @@
+/// The tracking itself as something to look at: what was followed gets a box, its name and the way it came, on every frame of the video. Everything here is in pixels of the finished video.
+namespace render
+
+/// What is drawn round a thing. Icon: the picture of the tool that followed it.
+@derive(Copy, Eq, Show, std.Json) pub enum Sign { None, Box, Corners, Ring, Dot, Cross, Icon }
+/// How its name is written. Pill: on its colour. Plain: white. Callout: at the end of a line.
+@derive(Copy, Eq, Show, std.Json) pub enum Tag { None, Pill, Plain, Callout }
+/// The way it came. Comet: thinner and fainter towards the past.
+@derive(Copy, Eq, Show, std.Json) pub enum Trail { None, Line, Comet, Dots }
+/// How places look that nobody saw.
+@derive(Copy, Eq, Show, std.Json) pub enum Unsure { Same, Dashed, Faint, Hidden }
+@derive(Copy, Eq, Show, std.Json) pub enum Side { None, Left, Right }
+/// All things over the whole video, as bars at the bottom. Named: with their names.
+@derive(Copy, Eq, Show, std.Json) pub enum Bars { None, Thin, Named }
+
+/// What a demo looks like. Lengths count for a picture 1080 pixels high, and grow with it.
+@derive(Copy, Eq, Show, std.Json) pub struct Flair {
+    pub sign: Sign = .Corners
+    /// How much bigger than the thing.
+    pub size: f64 = 1.0
+    pub thick: f64 = 4.0
+    /// How round the corners of a box are, how solid its inside is, and how much everything shines, from 0 to 1.
+    pub round: f64 = 0.2
+    pub fill: f64 = 0.08
+    pub glow: f64 = 0.3
+    pub tag: Tag = .Pill
+    pub letters: f64 = 24.0
+    /// Its place in numbers beside the name.
+    pub facts: bool = false
+    pub trail: Trail = .Comet
+    /// Seconds of it.
+    pub long: f64 = 0.4
+    pub unsure: Unsure = .Dashed
+    /// The sign closes in on a thing when it appears, and fades when it goes.
+    pub lock: bool = true
+    /// Something outside the picture is pointed to from its edge.
+    pub arrows: bool = true
+    /// How dark the rest of the picture gets, from 0 to 1.
+    pub dim: f64 = 0.0
+    /// Small pictures in which each thing stands still.
+    pub closer: Side = .None
+    /// The names of all things, bright while they are there.
+    pub list: Side = .None
+    pub bars: Bars = .Thin
+    /// `Tracked with trackertools`, in a corner.
+    pub badge: bool = false
+    /// One colour for all. 0: each its own.
+    pub ink: u32 = 0u32
+}
+
+/// Ready-made looks.
+pub const FLAIRS: [str; 6] = ["Sharp", "Boxes", "Neon", "Icons", "Trails", "Studio"]
+pub fn Flair.ready(k: u64) -> Flair {
+    match k {
+        1 => Flair { sign: .Box, round: 0.0, fill: 0.0, glow: 0.0, trail: .None, lock: false, arrows: false, bars: .None }
+        2 => Flair { sign: .Box, round: 0.6, fill: 0.05, glow: 1.0, tag: .Plain, long: 0.6, dim: 0.35 }
+        3 => Flair { sign: .Icon, glow: 0.0, fill: 0.0, trail: .Line, long: 0.5, bars: .None }
+        4 => Flair { sign: .Dot, glow: 0.5, tag: .None, trail: .Line, long: 1.5, thick: 4.0, arrows: false }
+        5 => Flair { tag: .Callout, facts: true, closer: .Right, bars: .Named, badge: true, dim: 0.15 }
+        _ => Flair {}
+    }
+}
+
+/// How something was followed.
+@derive(Copy, Eq, Show) pub enum Tool { Hand, Paint, Pattern, Sketch, Eye, Picture }
+
+/// Where a thing is on one frame, and how far it reaches from there, in pixels of the video. `is`: 0 not there, 1 a guess, 2 seen.
+@derive(Copy, Eq, Show) pub struct Spot { pub x: f32 = 0.0f32, pub y: f32 = 0.0f32, pub l: f32 = 0.0f32, pub t: f32 = 0.0f32, pub r: f32 = 0.0f32, pub b: f32 = 0.0f32, pub turn: f32 = 0.0f32, pub is: u8 = 0u8 }
+
+/// Something with a path. `spots` begin at frame `first`. `row`: whose it is, as a place in `Demo.rows`.
+pub struct Thing { pub name: str, pub tool: Tool = .Hand, pub first: u64 = 0, pub spots: Vec<Spot> = [], pub row: u64 = 0 }
+
+/// A demo: its look, and everything that was followed. `rows`: names and colours.
+pub struct Demo {
+    pub flair: Flair = Flair {}
+    pub things: Vec<Thing> = []
+    pub rows: Vec<(str, u32)> = []
+    pub fps: f64 = 30.0
+    /// The frames the bars show, from the first up to and including the last.
+    pub from: u64 = 0
+    pub to: u64 = 0
+    /// Each row's stretches, as parts of the whole from 0 to 1. Made by `measure`.
+    bars: Vec<(u64, f64, f64, bool)> = []
+}
+
+pub fn Thing.at(t: Thing, f: u64) -> Option<Spot> { if f < t.first || f - t.first >= t.spots.len() || t.spots[f - t.first].is == 0u8 { .None } else { .Some(t.spots[f - t.first]) } }
+
+/// Works out the bars. Called once, when everything is in.
+pub fn Demo.measure(mut d: Demo) {
+    d.bars = []
+    let all = (d.to + 1 - std.num.min(d.from, d.to)).to_f64()
+    // No finer than can be seen.
+    let n: u64 = 900
+    for r in 0..d.rows.len() {
+        let on: Vec<u8> = Vec.filled(n, 0u8)
+        for t in d.things { if t.row == r { for i in 0..t.spots.len() {
+            let f = t.first + i
+            if t.spots[i].is == 0u8 || f < d.from || f > d.to { continue }
+            let a = ((f - d.from).to_f64() / all * n.to_f64()).to_u64()
+            let b = std.num.max(((f + 1 - d.from).to_f64() / all * n.to_f64()).to_u64(), a + 1)
+            for k in a..std.num.min(b, n) { on[k] = std.num.max(on[k], t.spots[i].is) }
+        } } }
+        let from: u64 = 0
+        for k in 1..n + 1 { if k == n || on[k] != on[from] { if on[from] > 0u8 { d.bars.push((r, from.to_f64() / n.to_f64(), k.to_f64() / n.to_f64(), on[from] == 2u8)) }; from = k } }
+    }
+}
+
+// ---- what is drawn
+
+@derive(Copy, Eq) priv enum What { Frame, Corners, Letter, Way, Shade }
+
+/// A shape on the finished frame: its middle, its turn (cosine and sine) and half its width and height. `thick` 0: filled. `glow`: how far it shines.
+@derive(Copy) struct Item { what: What, x: f64, y: f64, c: f64 = 1.0, s: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0, round: f64 = 0.0, thick: f64 = 0.0, glow: f64 = 0.0, shine: f64 = 0.0, dash: f64 = 0.0, corner: f64 = 0.0, colour: u32 = 0xFFFFFF, solid: f64 = 1.0, n: u64 = 0, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0 }
+
+/// A place on a trail: how wide and how solid it is there, and whether it goes on from the last one.
+@derive(Copy) struct Dab { x: f64, y: f64, wide: f64, solid: f64, on: bool }
+
+/// All of one frame.
+pub struct Scene { items: Vec<Item> = [], ways: Vec<Vec<Dab>> = [], holes: Vec<Item> = [], w: u64 = 0, h: u64 = 0
+    /// Where names are already, so that they don't lie on each other.
+    taken: Vec<(f64, f64, f64, f64)> = []
+}
+
+/// A small picture of the video: where it lies on the finished frame, and from the video's pixels to its own.
+@derive(Copy, Eq, Show) pub struct Tile { pub x: u64, pub y: u64, pub w: u64, pub h: u64, pub view: core.Shift, pub thing: u64 }
+
+fn Scene.add(mut s: Scene, move i: Item) {
+    if i.solid <= 0.003 { return }
+    let more = i.thick / 2.0 + i.glow + 1.5
+    let (c, n) = (std.f64.abs(i.c), std.f64.abs(i.s))
+    let (w, h) = (i.w * c + i.h * n + more, i.w * n + i.h * c + more)
+    i.x0 = std.num.clamp(i.x - w, 0.0, s.w.to_f64()).to_u64()
+    i.y0 = std.num.clamp(i.y - h, 0.0, s.h.to_f64()).to_u64()
+    i.x1 = std.num.clamp(i.x + w + 1.0, 0.0, s.w.to_f64()).to_u64()
+    i.y1 = std.num.clamp(i.y + h + 1.0, 0.0, s.h.to_f64()).to_u64()
+    if i.x1 > i.x0 && i.y1 > i.y0 { s.items.push(i) }
+}
+
+/// A filled box with round corners.
+fn Scene.slab(mut s: Scene, x: f64, y: f64, w: f64, h: f64, round: f64, colour: u32, solid: f64) { s.add(Item { what: .Frame, x: x + w / 2.0, y: y + h / 2.0, w: w / 2.0, h: h / 2.0, round: std.num.min(round, std.num.min(w, h) / 2.0), colour, solid }) }
+fn Scene.disc(mut s: Scene, x: f64, y: f64, r: f64, colour: u32, solid: f64) { s.add(Item { what: .Frame, x, y, w: r, h: r, round: r, colour, solid }) }
+/// A line with round ends.
+fn Scene.line(mut s: Scene, a: (f64, f64), b: (f64, f64), thick: f64, colour: u32, solid: f64, glow: f64 = 0.0, shine: f64 = 0.0) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    let long = std.f64.sqrt(dx * dx + dy * dy)
+    let (c, n): (f64, f64) = if long > 1e-6 { (dx / long, dy / long) } else { (1.0, 0.0) }
+    s.add(Item { what: .Frame, x: (a.0 + b.0) / 2.0, y: (a.1 + b.1) / 2.0, c, s: n, w: (long + thick) / 2.0, h: thick / 2.0, round: thick / 2.0, glow, shine, colour, solid })
+}
+
+/// Words from `x` on, standing on the line `y`. `rim`: a dark edge this thick. Gives back where they end.
+fn Scene.words(mut s: Scene, font: Font, text: str, x: f64, y: f64, size: f64, colour: u32, solid: f64, rim: f64 = 0.0) -> f64 {
+    let k = size / EM
+    for round in 0..2u64 {
+        if round == 0 && rim <= 0.0 { continue }
+        let at = x
+        for ch in text.chars() {
+            let i = font.find(ch)
+            let g = font.glyphs[i]
+            if g.w > 0 { s.add(Item { what: .Letter, x: at + (g.x + g.w.to_f64() / 2.0) * k, y: y + (g.y + g.h.to_f64() / 2.0) * k, w: g.w.to_f64() / 2.0 * k, h: g.h.to_f64() / 2.0 * k, corner: k, dash: if round == 0 { std.num.min(rim, 4.5 * k) } else { 0.0 }, colour: if round == 0 { 0x0B0B0E } else { colour }, solid: if round == 0 { solid * 0.75 } else { solid }, n: i }) }
+            at += g.wide * k
+        }
+    }
+    x + font.wide(text, size)
+}
+
+/// A colour as bright words on a dark ground, or dark ones on a light one.
+priv fn reads_on(colour: u32) -> u32 {
+    let l = ((colour >> 16) & 255u32).to_f64() * 0.3 + ((colour >> 8) & 255u32).to_f64() * 0.59 + (colour & 255u32).to_f64() * 0.11
+    if l > 120.0 { 0x101014 } else { 0xFFFFFF }
+}
+
+// ---- where things are
+
+/// A thing on a finished frame: its middle, half its size, its turn, how solid it is, and whether that is a guess. `near`: how far its sign has closed in, from 0 to 1.
+@derive(Copy) priv struct Here { x: f64, y: f64, w: f64, h: f64, c: f64, s: f64, px: f64, py: f64, solid: f64, near: f64, guess: bool, in_: bool }
+
+priv const COMES: f64 = 0.4
+priv const GOES: f64 = 0.25
+
+priv fn Demo.here(d: Demo, t: Thing, f: u64, s: core.Shift, w: f64, h: f64, u: f64) -> Option<Here> {
+    let k = d.flair
+    let g = f
+    let gone: f64 = 0.0
+    if t.at(f) is .None {
+        // Just gone: it fades where it was last.
+        if !k.lock { return .None }
+        let most = (GOES * d.fps).to_u64()
+        let n: u64 = 1
+        while n <= most && f >= n && t.at(f - n) is .None { n += 1 }
+        if n > most || f < n { return .None }
+        g = f - n
+        gone = n.to_f64() / (GOES * d.fps + 1.0)
+    }
+    let .Some(p) = t.at(g) else { return .None }
+    let guess = p.is == 1u8
+    if guess && k.unsure is .Hidden { return .None }
+    let near: f64 = 1.0
+    if k.lock {
+        let most = (COMES * d.fps).to_u64()
+        let n: u64 = 0
+        while n < most && g > n && t.at(g - n - 1) is .Some(_) { n += 1 }
+        let left = 1.0 - std.num.min((n.to_f64() + 1.0) / (most.to_f64() + 1.0), 1.0)
+        near = 1.0 - left * left * left
+    }
+    let big = s.scale()
+    let turn = p.turn.to_f64()
+    let (co, si) = (std.f64.cos(turn), std.f64.sin(turn))
+    // The box's middle, which needn't be the point that was followed.
+    let (mx, my) = ((p.r - p.l).to_f64() / 2.0, (p.b - p.t).to_f64() / 2.0)
+    let (x, y) = s.of(p.x.to_f64() + mx * co - my * si, p.y.to_f64() + mx * si + my * co)
+    let (px, py) = s.of(p.x.to_f64(), p.y.to_f64())
+    let all = s.turn() + turn
+    let hw = std.num.max((p.l + p.r).to_f64() / 2.0 * big * k.size + 5.0 * u, 11.0 * u)
+    let hh = std.num.max((p.t + p.b).to_f64() / 2.0 * big * k.size + 5.0 * u, 11.0 * u)
+    let solid = (1.0 - gone) * near * (if guess && k.unsure is .Faint { 0.4 } else { 1.0 })
+    let in_ = x + hw > 6.0 * u && y + hh > 6.0 * u && x - hw < w - 6.0 * u && y - hh < h - 6.0 * u
+    .Some(Here { x, y, w: hw, h: hh, c: std.f64.cos(all), s: std.f64.sin(all), px, py, solid, near, guess, in_ })
+}
+
+/// How many pixels a length of one is on a finished frame of this size.
+priv fn unit(w: u64, h: u64) -> f64 { std.num.min(w, h).to_f64() / 1080.0 }
+
+/// The small pictures of this frame. Their sizes and corners are even.
+pub fn Demo.tiles(d: Demo, f: u64, s: core.Shift, w: u64, h: u64) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    if d.flair.closer is .None { return out }
+    let u = unit(w, h)
+    let side = (std.num.min(w, h).to_f64() * 0.21).to_u64() / 2 * 2
+    let gap = (18.0 * u).to_u64() / 2 * 2
+    let foot = d.foot(h.to_f64(), u)
+    let y = (24.0 * u).to_u64() / 2 * 2
+    for i in 0..d.things.len() {
+        let .Some(p) = d.things[i].at(f) else { continue }
+        let .Some(q) = d.here(d.things[i], f, s, w.to_f64(), h.to_f64(), u) else { continue }
+        if !q.in_ || (y + side).to_f64() > foot || d.things[i].tool is .Picture || !d.things[i].seen_near(f, (d.fps * 0.15).to_u64()) { continue }
+        // As near as its size asks for, over a while, so that the picture doesn't pump.
+        let (sum, n): (f64, f64) = (0.0, 0.0)
+        let most = (d.fps * 0.4).to_u64()
+        for g in (if f > most { f - most } else { 0 })..f + most + 1 { if d.things[i].at(g) is .Some(o) { sum += std.num.max((o.l + o.r).to_f64(), (o.t + o.b).to_f64()) / 2.0; n += 1.0 } }
+        let reach = std.num.max(sum / std.num.max(n, 1.0) * 1.7, 42.0)
+        let k = side.to_f64() / 2.0 / reach
+        let (mx, my) = (p.x.to_f64() + (p.r - p.l).to_f64() / 2.0, p.y.to_f64() + (p.b - p.t).to_f64() / 2.0)
+        let x = if d.flair.closer is .Left { gap } else { (w - gap - side) / 2 * 2 }
+        out.push(Tile { x, y, w: side, h: side, view: core.Shift { a: k, b: 0.0, x: side.to_f64() / 2.0 - mx * k, y: side.to_f64() / 2.0 - my * k }, thing: i })
+        y += side + gap
+    }
+    out
+}
+
+/// Was it really seen on `f`, or at most `n` frames away? Otherwise something is in front of it.
+priv fn Thing.seen_near(t: Thing, f: u64, n: u64) -> bool { for g in (if f > n { f - n } else { 0 })..f + n + 1 { if t.at(g) is .Some(p) && p.is == 2u8 { return true } }; false }
+
+/// Where the bars at the bottom begin.
+priv fn Demo.foot(d: Demo, h: f64, u: f64) -> f64 { h - (match d.flair.bars { .None => 24.0, .Thin => 44.0 + d.rows.len().to_f64() * 7.0, .Named => 48.0 + d.rows.len().to_f64() * 17.0 }) * u }
+
+/// Everything on frame `f` of the video, for a finished one of `w` x `h`.
+pub fn Demo.show(d: Demo, f: u64, shift: core.Shift, w: u64, h: u64, font: Font) -> Scene {
+    let s = Scene { w, h }
+    let k = d.flair
+    let u = unit(w, h)
+    let (fw, fh) = (w.to_f64(), h.to_f64())
+    let all: Vec<(u64, Here)> = []
+    for i in 0..d.things.len() { if d.here(d.things[i], f, shift, fw, fh, u) is .Some(q) { all.push((i, q)) } }
+    let tiles = d.tiles(f, shift, w, h)
+    let ink: fn(Demo, u64) -> u32 = { d, i => if d.flair.ink != 0u32 { d.flair.ink } else if d.things[i].row < d.rows.len() { d.rows[d.things[i].row].1 } else { 0xFFFFFF } }
+    if k.dim > 0.0 {
+        for a in all { let q = a.1; if q.in_ { let grow = 1.0 + (1.0 - q.near) * 1.2; s.holes.push(Item { what: .Frame, x: q.x, y: q.y, c: q.c, s: q.s, w: q.w * grow, h: q.h * grow, round: d.rounded(q, u), glow: 26.0 * u, solid: q.solid }) } }
+        for t in tiles { s.holes.push(Item { what: .Frame, x: t.x.to_f64() + t.w.to_f64() / 2.0, y: t.y.to_f64() + t.h.to_f64() / 2.0, w: t.w.to_f64() / 2.0, h: t.h.to_f64() / 2.0, glow: 1.0 }) }
+        s.items.push(Item { what: .Shade, x: 0.0, y: 0.0, colour: 0x000000, solid: k.dim, x1: w, y1: h })
+    }
+    if !(k.trail is .None) { for i in 0..d.things.len() { d.trail(mut s, i, f, shift, u, ink(d, i)) } }
+    for a in all { if a.1.in_ { d.sign(mut s, a.1, d.things[a.0].tool, u, ink(d, a.0), f) } }
+    d.foot_bars(mut s, font, f, u)
+    d.names(mut s, font, f, u)
+    for t in tiles {
+        let (x, y, c) = (t.x.to_f64(), t.y.to_f64(), ink(d, t.thing))
+        let side = t.w.to_f64()
+        s.add(Item { what: .Frame, x: x + side / 2.0, y: y + side / 2.0, w: side / 2.0, h: side / 2.0, thick: std.num.max(3.0 * u, 1.0), colour: c })
+        let size = 17.0 * u
+        let name = font.fit(d.things[t.thing].name, size, side - 16.0 * u)
+        s.slab(x, y + side - 28.0 * u, font.wide(name, size) + 16.0 * u, 28.0 * u, 0.0, c, 1.0)
+        let _ = s.words(font, name, x + 8.0 * u, y + side - 8.5 * u, size, reads_on(c), 1.0)
+        s.taken.push((x, y, side, side))
+    }
+    for a in all { if a.1.in_ { if !(k.tag is .None) { d.tag(mut s, font, a.1, d.things[a.0], f, u, ink(d, a.0)) } } else if k.arrows && d.things[a.0].at(f) is .Some(_) { d.arrow(mut s, font, a.1, d.things[a.0].name, u, ink(d, a.0)) } }
+    if k.badge { let size = 19.0 * u; let text = "Tracked with trackertools"; let _ = s.words(font, text, (fw - font.wide(text, size)) / 2.0, 38.0 * u, size, 0xFFFFFF, 0.85, 2.5 * u) }
+    s
+}
+
+priv fn Demo.rounded(d: Demo, q: Here, u: f64) -> f64 { let least = std.num.min(q.w, q.h); if d.flair.sign is .Ring { least } else { std.num.min(d.flair.round * 60.0 * u, least * std.num.min(d.flair.round + 0.2, 1.0)) * (if d.flair.round > 0.0 { 1.0 } else { 0.0 }) } }
+
+priv fn Demo.trail(d: Demo, mut s: Scene, i: u64, f: u64, shift: core.Shift, u: f64, ink: u32) {
+    let k = d.flair
+    let most = std.num.max((k.long * d.fps).to_u64(), 1)
+    let t = d.things[i]
+    // It goes on fading after the thing is gone.
+    let way: Vec<Dab> = []
+    let from = if f > most { f - most } else { 0 }
+    let last: Option<(f64, f64)> = .None
+    let far = std.num.max(s.w, s.h).to_f64() * 0.3
+    for g in from..f + 1 {
+        let p: Option<Spot> = t.at(g)
+        if p is .Some(q) && q.is == 1u8 && k.unsure is .Hidden { p = .None }
+        let .Some(q) = p else { last = .None; continue }
+        let (x, y) = shift.of(q.x.to_f64(), q.y.to_f64())
+        let new = 1.0 - (f - g).to_f64() / (most.to_f64() + 1.0)
+        // A jump across the picture is a cut, and no way.
+        let on = if last is .Some(o) { std.f64.abs(o.0 - x) + std.f64.abs(o.1 - y) < far } else { false }
+        last = .Some((x, y))
+        let (wide, solid): (f64, f64) = match k.trail { .Comet => (k.thick * 1.9 * std.f64.sqrt(new) * u, new * 0.9), _ => (k.thick * u, std.num.min(new * 3.0, 1.0) * 0.85) }
+        way.push(Dab { x, y, wide: std.num.max(wide, 0.7), solid: solid * (if q.is == 1u8 && !(k.unsure is .Same) { 0.5 } else { 1.0 }), on })
+    }
+    if k.trail is .Dots {
+        let was: Option<Dab> = .None
+        for a in way { let apart = if was is .Some(o) { std.f64.abs(o.x - a.x) + std.f64.abs(o.y - a.y) } else { far }; if apart > k.thick * 4.0 * u { s.disc(a.x, a.y, std.num.max(k.thick * 1.1 * u, 1.0), ink, a.solid); was = .Some(a) } }
+        return
+    }
+    if way.len() < 2 { return }
+    way = smoothed(way, 10.0 * u)
+    let glow = k.glow * 14.0 * u
+    let (x0, y0, x1, y1) = (way[0].x, way[0].y, way[0].x, way[0].y)
+    for a in way { x0 = std.num.min(x0, a.x); y0 = std.num.min(y0, a.y); x1 = std.num.max(x1, a.x); y1 = std.num.max(y1, a.y) }
+    s.ways.push(move way)
+    s.add(Item { what: .Way, x: (x0 + x1) / 2.0, y: (y0 + y1) / 2.0, w: (x1 - x0) / 2.0 + k.thick * u, h: (y1 - y0) / 2.0 + k.thick * u, glow, shine: k.glow * 0.5, colour: ink, n: s.ways.len() - 1 })
+}
+
+/// Bends the way between places that are far apart, so that fast movement is a curve and not corners.
+fn smoothed(way: [Dab], far: f64) -> Vec<Dab> {
+    let out: Vec<Dab> = [way[0]]
+    for i in 1..way.len() {
+        let (b, c) = (way[i - 1], way[i])
+        let long = std.f64.sqrt((c.x - b.x) * (c.x - b.x) + (c.y - b.y) * (c.y - b.y))
+        if !c.on || long < far { out.push(c); continue }
+        let a = if i >= 2 && b.on { way[i - 2] } else { b }
+        let d = if i + 1 < way.len() && way[i + 1].on { way[i + 1] } else { c }
+        let n = std.num.min((long / far).to_u64() + 1, 8)
+        for k in 1..n + 1 {
+            let t = k.to_f64() / n.to_f64()
+            let at: fn(f64, f64, f64, f64, f64) -> f64 = { a, b, c, d, t => 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t) }
+            out.push(Dab { x: at(a.x, b.x, c.x, d.x, t), y: at(a.y, b.y, c.y, d.y, t), wide: b.wide + (c.wide - b.wide) * t, solid: b.solid + (c.solid - b.solid) * t, on: true })
+        }
+    }
+    out
+}
+
+priv fn Demo.sign(d: Demo, mut s: Scene, q: Here, tool: Tool, u: f64, ink: u32, f: u64) {
+    let k = d.flair
+    let grow = 1.0 + (1.0 - q.near) * 1.2
+    let (w, h) = (q.w * grow, q.h * grow)
+    let thick = std.num.max(k.thick * u, 1.0)
+    let dash = if q.guess && k.unsure is .Dashed { std.num.max(thick * 5.0, 12.0 * u) } else { 0.0 }
+    let (glow, shine) = (k.glow * 26.0 * u, k.glow * 0.65)
+    match k.sign {
+        .None => {}
+        .Box | .Corners | .Ring => {
+            let (w, h): (f64, f64) = if k.sign is .Ring { let r = std.num.max(w, h); (r, r) } else { (w, h) }
+            let round = if k.sign is .Ring { w } else { d.rounded(Here { w, h, ..q }, u) }
+            if k.fill > 0.0 { s.add(Item { what: .Frame, x: q.x, y: q.y, c: q.c, s: q.s, w, h, round, colour: ink, solid: q.solid * k.fill }) }
+            let it = Item { what: if k.sign is .Corners { .Corners } else { .Frame }, x: q.x, y: q.y, c: q.c, s: q.s, w, h, round, thick, dash, corner: std.num.max(std.num.min(w, h) * 0.45, 7.0 * u), colour: ink, solid: q.solid }
+            // A dark edge, so that it shows on anything.
+            s.add(Item { thick: thick + 2.4 * u, colour: 0x000000, solid: q.solid * 0.4, ..it })
+            s.add(Item { glow, shine, ..it })
+        }
+        .Dot => {
+            let r = thick * 2.3
+            s.disc(q.px, q.py, r * 2.3 * grow, ink, q.solid * 0.28)
+            s.disc(q.px, q.py, r + 1.6 * u, 0xFFFFFF, q.solid)
+            s.add(Item { what: .Frame, x: q.px, y: q.py, w: r, h: r, round: r, glow, shine, colour: ink, solid: q.solid })
+        }
+        .Cross => {
+            let r = std.num.max(std.num.min(w, h) * 0.8, 16.0 * u)
+            for z in [(-1.0f64, 0.0f64), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                let (a, b) = ((q.px + z.0 * r * 0.35, q.py + z.1 * r * 0.35), (q.px + z.0 * r * 1.15, q.py + z.1 * r * 1.15))
+                s.line(a, b, thick + 2.0 * u, 0x000000, q.solid * 0.4)
+                s.line(a, b, thick, ink, q.solid, glow, shine)
+            }
+            s.add(Item { what: .Frame, x: q.px, y: q.py, w: r * 0.75, h: r * 0.75, round: r * 0.75, thick: thick * 0.7, dash, colour: ink, solid: q.solid })
+            s.disc(q.px, q.py, thick * 0.9, 0xFFFFFF, q.solid)
+        }
+        .Icon => {
+            let r = 21.0 * u * std.num.clamp(k.size, 0.5, 3.0) * (1.0 + (1.0 - q.near) * 0.5)
+            s.add(Item { what: .Frame, x: q.px, y: q.py, w: r, h: r, round: r * 0.5, glow: std.num.max(glow, 5.0 * u), shine: std.num.max(shine, 0.3), colour: if k.glow > 0.0 { ink } else { 0x000000 }, solid: q.solid })
+            s.add(Item { what: .Frame, x: q.px, y: q.py, w: r, h: r, round: r * 0.5, colour: ink, solid: q.solid })
+            if dash > 0.0 { s.add(Item { what: .Frame, x: q.px, y: q.py, w: r + 5.0 * u, h: r + 5.0 * u, round: r * 0.5 + 5.0 * u, thick: 2.0 * u, dash, colour: ink, solid: q.solid }) }
+            d.picture(mut s, tool, q.px, q.py, r / 11.0, reads_on(ink), q.solid)
+        }
+    }
+}
+
+/// The window's icon of a tool, 16 wide, `k` pixels for one.
+priv fn Demo.picture(d: Demo, mut s: Scene, tool: Tool, x: f64, y: f64, k: f64, ink: u32, solid: f64) {
+    let way: fn(mut Scene, [(f64, f64)], f64, f64, f64, u32, f64) -> () = { mut s, at, x, y, k, ink, solid => for i in 1..at.len() { s.line((x + (at[i - 1].0 - 8.0) * k, y + (at[i - 1].1 - 8.0) * k), (x + (at[i].0 - 8.0) * k, y + (at[i].1 - 8.0) * k), 1.5 * k, ink, solid) } }
+    match tool {
+        .Hand => {
+            s.add(Item { what: .Frame, x, y, w: 4.0 * k, h: 4.0 * k, round: 4.0 * k, thick: 1.5 * k, colour: ink, solid })
+            for z in [(-1.0f64, 0.0f64), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] { s.line((x + z.0 * 4.6 * k, y + z.1 * 4.6 * k), (x + z.0 * 6.4 * k, y + z.1 * 6.4 * k), 1.5 * k, ink, solid) }
+            s.disc(x, y, 1.3 * k, ink, solid)
+        }
+        .Paint => { s.line((x + 5.2 * k, y - 5.2 * k), (x + 0.4 * k, y - 0.4 * k), 2.6 * k, ink, solid); s.disc(x - 2.2 * k, y + 2.2 * k, 2.7 * k, ink, solid); s.line((x - 3.0 * k, y + 3.4 * k), (x - 5.6 * k, y + 5.4 * k), 2.4 * k, ink, solid) }
+        .Pattern => {
+            for a in [-1.0f64, 1.0] { for b in [-1.0f64, 1.0] { way(mut s, [(8.0 + a * 2.6, 8.0 + b * 5.8), (8.0 + a * 5.8, 8.0 + b * 5.8), (8.0 + a * 5.8, 8.0 + b * 2.6)], x, y, k, ink, solid) } }
+            s.disc(x, y, 1.9 * k, ink, solid)
+        }
+        .Sketch => { way(mut s, [(2.0, 12.5), (3.6, 8.4), (5.6, 7.0), (7.6, 9.2), (9.8, 9.6), (12.6, 5.0)], x, y, k, ink, solid); s.disc(x + 4.9 * k, y - 4.0 * k, 2.1 * k, ink, solid) }
+        .Eye => { way(mut s, [(1.6, 8.0), (4.4, 5.0), (8.0, 4.0), (11.6, 5.0), (14.4, 8.0), (11.6, 11.0), (8.0, 12.0), (4.4, 11.0), (1.6, 8.0)], x, y, k, ink, solid); s.disc(x, y, 2.1 * k, ink, solid) }
+        .Picture => { way(mut s, [(1.8, 3.0), (14.2, 3.0), (14.2, 13.0), (1.8, 13.0), (1.8, 3.0)], x, y, k, ink, solid); way(mut s, [(3.0, 11.0), (6.0, 7.6), (8.6, 10.2), (10.4, 8.6), (13.0, 11.0)], x, y, k, ink, solid) }
+    }
+}
+
+/// Finds room for a name, as near to where it should be as it can: up, then down.
+priv fn Scene.room(mut s: Scene, x: f64, y: f64, w: f64, h: f64, low: f64) -> (f64, f64) {
+    let (x, y) = (std.num.clamp(x, 4.0, std.num.max(s.w.to_f64() - w - 4.0, 4.0)), std.num.clamp(y, 4.0, std.num.max(low - h, 4.0)))
+    let best = y
+    for n in 0..13u64 {
+        let by = ((n + 1) / 2).to_f64() * (h + 3.0) * (if n % 2 == 1 { -1.0 } else { 1.0 })
+        let at = y + by
+        if at < 4.0 || at + h > low { continue }
+        let free = true
+        for t in s.taken { if x < t.0 + t.2 && x + w > t.0 && at < t.1 + t.3 && at + h > t.1 { free = false } }
+        if free { best = at; break }
+    }
+    s.taken.push((x, best, w, h))
+    (x, best)
+}
+
+priv fn Demo.tag(d: Demo, mut s: Scene, font: Font, q: Here, t: Thing, f: u64, u: f64, ink: u32) {
+    let k = d.flair
+    let size = k.letters * u
+    let small = size * 0.7
+    let p = t.at(f) ?? Spot {}
+    let facts = if k.facts && p.is != 0u8 { "${std.f64.round(p.x.to_f64()).to_i64()}, ${std.f64.round(p.y.to_f64()).to_i64()}${if q.guess { "  guess" } else { "" }}" } else { "" }
+    let (nw, sw) = (font.wide(t.name, size), if facts.is_empty() { 0.0 } else { font.wide(facts, small) })
+    let low = d.foot(s.h.to_f64(), u)
+    // The sign without its turn, as the name stands straight.
+    let (w, h): (f64, f64) = match k.sign { .Dot | .None => (k.thick * 4.0 * u, k.thick * 4.0 * u), .Icon => (24.0 * u * k.size, 24.0 * u * k.size), .Cross | .Ring => { let r = std.num.max(q.w, q.h); (r, r) }, _ => (q.w, q.h) }
+    let (x, y): (f64, f64) = if k.sign is .Dot || k.sign is .Icon || k.sign is .None || k.sign is .Cross { (q.px, q.py) } else { (q.x, q.y) }
+    match k.tag {
+        .None => {}
+        .Pill => {
+            let pad = size * 0.38
+            let (tw, th) = (nw + pad * 2.0 + (if sw > 0.0 { sw + pad } else { 0.0 }), size * 1.42)
+            let edge = if k.sign is .Box || k.sign is .Corners { x - w - std.num.max(k.thick * u, 1.0) / 2.0 } else { x - tw / 2.0 }
+            let above = y - h - th - 5.0 * u
+            let (l, o) = s.room(edge, if above < 4.0 { y + h + 5.0 * u } else { above }, tw, th, low)
+            s.slab(l, o, tw, th, size * (0.1 + k.round * 0.6), ink, q.solid * 0.95)
+            let _ = s.words(font, t.name, l + pad, o + th * 0.5 + size * 0.355, size, reads_on(ink), q.solid)
+            if sw > 0.0 { let _ = s.words(font, facts, l + pad * 2.0 + nw, o + th * 0.5 + size * 0.355, small, reads_on(ink), q.solid * 0.75) }
+        }
+        .Plain => {
+            let (tw, th) = (std.num.max(nw, sw), size * 1.2 + (if sw > 0.0 { small * 1.25 } else { 0.0 }))
+            let above = y - h - th - 6.0 * u
+            let (l, o) = s.room(x - tw / 2.0, if above < 4.0 { y + h + 6.0 * u } else { above }, tw, th, low)
+            let _ = s.words(font, t.name, l + (tw - nw) / 2.0, o + size * 0.92, size, 0xFFFFFF, q.solid, 3.0 * u)
+            if sw > 0.0 { let _ = s.words(font, facts, l + (tw - sw) / 2.0, o + size * 1.2 + small * 0.85, small, ink, q.solid, 2.5 * u) }
+        }
+        .Callout => {
+            let (tw, th) = (std.num.max(nw, sw) + 4.0 * u, size * 1.25 + (if sw > 0.0 { small * 1.3 } else { 0.0 }))
+            let out = 34.0 * u
+            let right = x + w + out + tw < s.w.to_f64() - 6.0 * u
+            let (l, o) = s.room(if right { x + w + out } else { x - w - out - tw }, y - h - out - size * 1.25, tw, th, low)
+            let line = o + size * 1.25
+            let thick = std.num.max(2.0 * u, 1.0)
+            let from = (if right { x + w } else { x - w }, std.num.clamp(line + out, y - h, y + h))
+            let (a, b): (f64, f64) = if right { (l - 2.0 * u, l + tw) } else { (l + tw + 2.0 * u, l) }
+            for z in [(thick + 2.0 * u, 0x000000u32, 0.4f64), (thick, ink, 1.0f64)] { s.line(from, (a, line), z.0, z.1, q.solid * z.2); s.line((a, line), (b, line), z.0, z.1, q.solid * z.2) }
+            s.disc(from.0, from.1, 3.4 * u, ink, q.solid)
+            let _ = s.words(font, t.name, l + 2.0 * u, line - size * 0.3, size, 0xFFFFFF, q.solid, 3.0 * u)
+            if sw > 0.0 { let _ = s.words(font, facts, l + 2.0 * u, line + small * 1.1, small, ink, q.solid, 2.5 * u) }
+        }
+    }
+}
+
+/// A round button at the picture's edge that points to where the thing is outside.
+priv fn Demo.arrow(d: Demo, mut s: Scene, font: Font, q: Here, name: str, u: f64, ink: u32) {
+    let (w, h) = (s.w.to_f64(), d.foot(s.h.to_f64(), u) + 10.0 * u)
+    let edge = 34.0 * u
+    let (mx, my) = (w / 2.0, h / 2.0)
+    let (dx, dy) = (q.px - mx, q.py - my)
+    let far = std.f64.sqrt(dx * dx + dy * dy)
+    if far < 1.0 { return }
+    let part = std.num.min((mx - edge) / std.num.max(std.f64.abs(dx), 0.001), (my - edge) / std.num.max(std.f64.abs(dy), 0.001))
+    let (x, y) = (mx + dx * part, my + dy * part)
+    let (c, n) = (dx / far, dy / far)
+    let r = 15.0 * u
+    let solid = q.solid * (if q.guess { 0.75 } else { 1.0 })
+    s.disc(x, y, r + 1.5 * u, 0x000000, solid * 0.35)
+    s.disc(x, y, r, ink, solid)
+    let at: fn(f64, f64, f64, f64, f64, f64) -> (f64, f64) = { x, y, c, n, a, b => (x + a * c - b * n, y + a * n + b * c) }
+    let tip = at(x, y, c, n, r * 0.45, 0.0)
+    for z in [-1.0f64, 1.0] { s.line(at(x, y, c, n, -r * 0.2, r * 0.5 * z), tip, 3.0 * u, reads_on(ink), solid) }
+    if d.flair.tag is .None { return }
+    let size = d.flair.letters * 0.8 * u
+    let wide = font.wide(name, size)
+    let (l, o) = s.room(if x > mx { x - r - 7.0 * u - wide } else { x + r + 7.0 * u }, y - size * 0.62, wide, size * 1.25, d.foot(s.h.to_f64(), u))
+    let _ = s.words(font, name, l, o + size * 0.97, size, 0xFFFFFF, solid, 2.8 * u)
+}
+
+/// Bars for the whole video at the bottom, and where it is.
+priv fn Demo.foot_bars(d: Demo, mut s: Scene, font: Font, f: u64, u: f64) {
+    if d.flair.bars is .None || d.rows.is_empty() { return }
+    let named = d.flair.bars is .Named
+    let (w, h) = (s.w.to_f64(), s.h.to_f64())
+    let tall = (if named { 17.0 } else { 7.0 }) * u
+    let top = d.foot(h, u) + 10.0 * u
+    let size = 13.0 * u
+    let head: f64 = 0.0
+    if named { for r in d.rows { head = std.num.max(head, font.wide(font.fit(r.0, size, w * 0.2), size) + 12.0 * u) } }
+    let (l, wide) = (24.0 * u + 10.0 * u + head, w - 48.0 * u - 20.0 * u - head)
+    let deep = tall * d.rows.len().to_f64()
+    s.slab(24.0 * u, top, w - 48.0 * u, deep + 14.0 * u, 7.0 * u, 0x08080A, 0.72)
+    let now = std.num.clamp((f - std.num.min(d.from, f)).to_f64() / std.num.max(d.to - std.num.min(d.from, d.to), 1).to_f64(), 0.0, 1.0)
+    for b in d.bars {
+        let y = top + 7.0 * u + b.0.to_f64() * tall
+        let ink = if d.flair.ink != 0u32 { d.flair.ink } else { d.rows[b.0].1 }
+        let thick = tall * (if named { 0.55 } else { 0.6 })
+        let solid: f64 = if b.3 { 1.0 } else { 0.5 }
+        // What is still to come is darker.
+        let parts: [(f64, f64, f64); 2] = [(b.1, std.num.min(b.2, now), solid), (std.num.max(b.1, now), b.2, solid * 0.4)]
+        for z in parts { if z.1 > z.0 { s.slab(l + z.0 * wide, y + (tall - thick) / 2.0, std.num.max((z.1 - z.0) * wide, 1.0), thick, 1.5 * u, ink, z.2) } }
+    }
+    if named { for i in 0..d.rows.len() { let on = d.there(i, f); let _ = s.words(font, font.fit(d.rows[i].0, size, w * 0.2), 24.0 * u + 10.0 * u, top + 7.0 * u + i.to_f64() * tall + tall * 0.5 + size * 0.36, size, if on { 0xFFFFFF } else { 0x9A9AA2 }, if on { 1.0 } else { 0.8 }) } }
+    let x = l + now * wide
+    s.slab(x - 1.0 * u, top + 2.0 * u, 2.0 * u, deep + 10.0 * u, 1.0 * u, 0xFFFFFF, 1.0)
+}
+
+priv fn Demo.there(d: Demo, row: u64, f: u64) -> bool { for t in d.things { if t.row == row && t.at(f) is .Some(_) { return true } }; false }
+
+/// All names, and how many are there now.
+priv fn Demo.names(d: Demo, mut s: Scene, font: Font, f: u64, u: f64) {
+    if d.flair.list is .None || d.rows.is_empty() { return }
+    let size = 19.0 * u
+    let most = s.w.to_f64() * 0.3
+    let n: u64 = 0
+    for i in 0..d.rows.len() { if d.there(i, f) { n += 1 } }
+    let head = "$n of ${d.rows.len()} in view"
+    let wide = font.wide("${d.rows.len()} of ${d.rows.len()} in view", size * 0.85)
+    for r in d.rows { wide = std.num.max(wide, font.wide(font.fit(r.0, size, most), size) + 22.0 * u) }
+    let (w, h) = (wide + 32.0 * u, (d.rows.len().to_f64() * 27.0 + 46.0) * u)
+    // Beside the small pictures, if they are on the same side.
+    let in_ = 24.0 * u + (if d.flair.closer == d.flair.list { std.num.min(s.w, s.h).to_f64() * 0.21 + 18.0 * u } else { 0.0 })
+    let x = if d.flair.list is .Left { in_ } else { s.w.to_f64() - in_ - w }
+    let y = 24.0 * u
+    s.slab(x, y, w, h, 9.0 * u, 0x08080A, 0.72)
+    let _ = s.words(font, head, x + 16.0 * u, y + 27.0 * u, size * 0.85, 0xB8B8C0, 1.0)
+    for i in 0..d.rows.len() {
+        let on = d.there(i, f)
+        let o = y + (40.0 + i.to_f64() * 27.0) * u
+        let ink = if d.flair.ink != 0u32 { d.flair.ink } else { d.rows[i].1 }
+        s.disc(x + 21.0 * u, o + 12.0 * u, 5.5 * u, ink, if on { 1.0 } else { 0.35 })
+        let _ = s.words(font, font.fit(d.rows[i].0, size, most), x + 38.0 * u, o + 18.5 * u, size, 0xFFFFFF, if on { 1.0 } else { 0.4 })
+    }
+    s.taken.push((x, y, w, h))
+}
+
+// ---- drawing
+
+/// The part of the frame that is drawn on, from even numbers to even numbers.
+pub fn Scene.part(s: Scene) -> Part {
+    if s.items.is_empty() { return Part {} }
+    let (x0, y0, x1, y1) = (s.w, s.h, 0u64, 0u64)
+    for i in s.items { x0 = std.num.min(x0, i.x0); y0 = std.num.min(y0, i.y0); x1 = std.num.max(x1, i.x1); y1 = std.num.max(y1, i.y1) }
+    x0 = x0 / 2 * 2
+    y0 = y0 / 2 * 2
+    Part { x: x0, y: y0, w: (x1 + 1) / 2 * 2 - x0, h: (y1 + 1) / 2 * 2 - y0 }
+}
+
+/// Draws all of it over `out`, RGBA, which shows `part` of the finished frame.
+pub fn Scene.draw(s: Scene, font: Font, part: Part, mut out: [u8]) needs { std.tasks.Tasks } {
+    if out.len == 0 || part.w == 0 { return }
+    std.tasks.par_for_chunks_mut(mut out, part.w * 4 * 8) { k, mut rows => s.rows(font, part, k * 8, mut rows) }
+}
+
+priv fn Scene.rows(s: Scene, font: Font, part: Part, from: u64, mut out: [u8]) {
+    let line = part.w * 4
+    let n = out.len / line
+    let row: Vec<f32> = []
+    for m in s.items {
+        let y0 = std.num.max(m.y0, part.y + from)
+        let y1 = std.num.min(m.y1, part.y + from + n)
+        let x0 = std.num.max(m.x0, part.x)
+        let x1 = std.num.min(m.x1, part.x + part.w)
+        if x1 <= x0 { continue }
+        let (r, g, b) = (((m.colour >> 16) & 255u32).to_f32(), ((m.colour >> 8) & 255u32).to_f32(), (m.colour & 255u32).to_f32())
+        let solid = std.num.min(m.solid, 1.0).to_f32()
+        // Inside a large frame there is nothing to draw.
+        let bare = (m.what is .Frame || m.what is .Corners) && m.thick > 0.0 && m.s == 0.0
+        let in_w = m.w - std.num.max(m.round, m.thick) - m.glow - 2.0
+        let in_h = m.h - std.num.max(m.round, m.thick) - m.glow - 2.0
+        for y in y0..std.num.max(y1, y0) {
+            let p = (y - part.y - from) * line
+            let dy = y.to_f64() + 0.5 - m.y
+            if m.what is .Way || m.what is .Shade {
+                row = Vec.filled<f32>(x1 - x0, if m.what is .Way { 0.0f32 } else { 1.0f32 })
+                if m.what is .Way { way_row(s.ways[m.n], y.to_f64() + 0.5, x0, m.glow, m.shine.to_f32(), mut row) } else { for h in s.holes { h.hole_row(dy, x0, mut row) } }
+                for i in 0..x1 - x0 { let a = row[i]; if a > 0.0f32 { lay(mut out, p + (x0 + i - part.x) * 4, (r, g, b), a * solid) } }
+                continue
+            }
+            let skip = bare && in_w > 0.0 && std.f64.abs(dy) < in_h
+            let (sa, sb): (u64, u64) = if skip { (std.num.max(m.x - in_w, 0.0).to_u64() + 1, std.num.max(m.x + in_w, 0.0).to_u64()) } else { (0, 0) }
+            let x = x0
+            while x < x1 {
+                if skip && x >= sa && x < sb { x = sb; continue }
+                let dx = x.to_f64() + 0.5 - m.x
+                let u = dx * m.c + dy * m.s
+                let v = dy * m.c - dx * m.s
+                let a = if m.what is .Letter { font.cover(m.n, u, v, m.corner, m.dash) } else { m.cover(u, v) }
+                if a > 0.0f32 { lay(mut out, p + (x - part.x) * 4, (r, g, b), a * solid) }
+                x += 1
+            }
+        }
+    }
+}
+
+/// How far outside a box with round corners.
+@inline priv fn rim(u: f64, v: f64, w: f64, h: f64, r: f64) -> f64 {
+    let (a, b) = (std.f64.abs(u) - w + r, std.f64.abs(v) - h + r)
+    if a > 0.0 && b > 0.0 { std.f64.sqrt(a * a + b * b) - r } else { std.num.max(a, b) - r }
+}
+
+/// How much of a pixel at `u`, `v` from the middle it covers.
+@inline priv fn Item.cover(m: Item, u: f64, v: f64) -> f32 {
+    let d = rim(u, v, m.w, m.h, m.round)
+    if m.thick > 0.0 { d = std.f64.abs(d) - m.thick / 2.0 }
+    if m.what is .Corners { d = std.num.max(d, std.num.max(m.w - m.corner - std.f64.abs(u), m.h - m.corner - std.f64.abs(v))) }
+    if m.dash > 0.0 && d < 1.0 {
+        let around = m.round >= m.w - 0.01 && m.w == m.h
+        let (at, long): (f64, f64) = if around { let n = std.num.max(std.f64.round(6.2831853 * m.w / m.dash), 4.0); (std.f64.atan2(v, u) / 6.2831853 * n + 0.5, 6.2831853 * m.w / n) } else { ((if std.f64.abs(v) - m.h > std.f64.abs(u) - m.w { u } else { v }) / m.dash + 0.5, m.dash) }
+        d = std.num.max(d, (std.f64.abs(at - std.f64.floor(at) - 0.5) - 0.29) * long)
+    }
+    let a = std.num.clamp(0.5 - d, 0.0, 1.0)
+    if m.glow > 0.0 && d > 0.0 && d < m.glow { let e = 1.0 - d / m.glow; a = std.num.max(a, e * e * e * m.shine) }
+    a.to_f32()
+}
+
+/// Takes what this hole shows out of a row of shade.
+priv fn Item.hole_row(m: Item, _y: f64, x0: u64, mut row: [f32]) {
+    let dy = _y - m.y
+    let more = m.w + m.h + m.glow
+    if std.f64.abs(dy) > more { return }
+    let a = std.num.clamp(m.x - more - x0.to_f64(), 0.0, row.len().to_f64()).to_u64()
+    let b = std.num.clamp(m.x + more - x0.to_f64(), 0.0, row.len().to_f64()).to_u64()
+    for i in a..b {
+        let dx = (x0 + i).to_f64() + 0.5 - m.x
+        let d = rim(dx * m.c + dy * m.s, dy * m.c - dx * m.s, m.w, m.h, m.round)
+        if d < m.glow { let e = std.num.clamp(d / m.glow, 0.0, 1.0); row[i] = std.num.min(row[i], (1.0 - m.solid * (1.0 - e)).to_f32()) }
+    }
+}
+
+/// How much of a row a trail covers. Where it crosses itself the more solid part counts, so nothing adds up.
+priv fn way_row(way: [Dab], y: f64, x0: u64, glow: f64, shine: f32, mut row: [f32]) {
+    for i in 1..way.len() {
+        let (a, b) = (way[i - 1], way[i])
+        if !b.on { continue }
+        let more = std.num.max(a.wide, b.wide) / 2.0 + glow + 1.0
+        if y < std.num.min(a.y, b.y) - more || y > std.num.max(a.y, b.y) + more { continue }
+        let (dx, dy) = (b.x - a.x, b.y - a.y)
+        let long = std.num.max(dx * dx + dy * dy, 1e-9)
+        // On this row, only the part of the line near it can reach.
+        let (l, r) = (std.num.min(a.x, b.x), std.num.max(a.x, b.x))
+        if std.f64.abs(dy) > more { let (t0, t1) = ((y - more - a.y) / dy, (y + more - a.y) / dy); let (p, q) = (a.x + dx * std.num.clamp(t0, 0.0, 1.0), a.x + dx * std.num.clamp(t1, 0.0, 1.0)); l = std.num.min(p, q); r = std.num.max(p, q) }
+        let from = std.num.clamp(l - more - x0.to_f64(), 0.0, row.len().to_f64()).to_u64()
+        let to = std.num.clamp(r + more + 1.0 - x0.to_f64(), 0.0, row.len().to_f64()).to_u64()
+        for j in from..to {
+            let (px, py) = ((x0 + j).to_f64() + 0.5 - a.x, y - a.y)
+            let t = std.num.clamp((px * dx + py * dy) / long, 0.0, 1.0)
+            let (ex, ey) = (px - dx * t, py - dy * t)
+            let d = std.f64.sqrt(ex * ex + ey * ey) - (a.wide + (b.wide - a.wide) * t) / 2.0
+            let k = std.num.clamp(0.5 - d, 0.0, 1.0).to_f32()
+            if d > 0.0 && d < glow { let e = (1.0 - d / glow).to_f32(); k = std.num.max(k, e * e * e * shine) }
+            if k > 0.0f32 { row[j] = std.num.max(row[j], k * (a.solid + (b.solid - a.solid) * t).to_f32()) }
+        }
+    }
+}
+
+/// Lays a colour over the pixel at `p`.
+@inline priv fn lay(mut out: [u8], p: u64, c: (f32, f32, f32), a: f32) {
+    let under = out[p + 3].to_f32() / 255.0f32 * (1.0f32 - a)
+    let all = a + under
+    if all <= 0.0f32 { return }
+    out[p] = ((c.0 * a + out[p].to_f32() * under) / all + 0.5f32).to_u8()
+    out[p + 1] = ((c.1 * a + out[p + 1].to_f32() * under) / all + 0.5f32).to_u8()
+    out[p + 2] = ((c.2 * a + out[p + 2].to_f32() * under) / all + 0.5f32).to_u8()
+    out[p + 3] = (all * 255.0f32 + 0.5f32).to_u8()
+}
+
+// ---- letters
+
+/// Letters as distances from their edges, so they are sharp in every size.
+pub struct Font { px: Vec<u8> = [], glyphs: Vec<Glyph> = [] }
+/// `wide`: how far the next one is. `x`, `y`: its corner from where it stands.
+@derive(Copy) struct Glyph { ch: u32, wide: f64, x: f64, y: f64, w: u64, h: u64, at: u64 }
+
+/// What `tools/font.py` made them with: their height, and how far the distances go.
+priv const EM: f64 = 40.0
+priv const REACH: f64 = 6.0
+
+pub fn letters() -> Font {
+    let out = Font {}
+    let all: Vec<u8> = try { std.compress.deflate.inflate(std.enc.base64_decode_vec(LETTERS, .Standard)?, std.compress.deflate.Options {})? } catch { _ => return out }
+    let n = std.bytes.load_u32_le(all, 0).to_u64()
+    for i in 0..n {
+        let p = 4 + i * 16
+        let signed: fn([u8], u64) -> f64 = { b, p => let v = std.bytes.load_u16_le(b, p).to_f64(); if v > 32767.0 { v - 65536.0 } else { v } }
+        out.glyphs.push(Glyph { ch: std.bytes.load_u16_le(all, p).to_u32(), wide: std.bytes.load_u16_le(all, p + 2).to_f64() / 64.0, x: signed(all, p + 4), y: signed(all, p + 6), w: std.bytes.load_u16_le(all, p + 8).to_u64(), h: std.bytes.load_u16_le(all, p + 10).to_u64(), at: std.bytes.load_u32_le(all, p + 12).to_u64() })
+    }
+    out.px = all[4 + n * 16..all.len()].to_vec()
+    out
+}
+
+/// Which glyph a letter has. Those it doesn't know are a question mark.
+fn Font.find(f: Font, ch: u32) -> u64 {
+    if ch >= 32u32 && ch < 127u32 { return (ch - 32u32).to_u64() }
+    for i in 95..f.glyphs.len() { if f.glyphs[i].ch == ch { return i } }
+    31
+}
+
+/// How long words are.
+pub fn Font.wide(f: Font, text: str, size: f64) -> f64 { let sum: f64 = 0.0; for ch in text.chars() { sum += f.glyphs[f.find(ch)].wide }; sum * size / EM }
+
+/// As much of it as fits into `most`.
+fn Font.fit(f: Font, text: str, size: f64, most: f64) -> str {
+    if f.wide(text, size) <= most { return text.clone() }
+    let out = ""
+    let room = most - f.wide("…", size)
+    for ch in text.chars() { let more = out.clone(); more.push_char(ch); if f.wide(more, size) > room { break }; out = move more }
+    "${out.trim()}…"
+}
+
+/// How much of a pixel letter `i` covers, `u`, `v` from its middle. One of its own pixels takes `k`, and it is `more` thicker.
+@inline priv fn Font.cover(f: Font, i: u64, u: f64, v: f64, k: f64, more: f64) -> f32 {
+    let g = f.glyphs[i]
+    let x = std.num.clamp(u / k + g.w.to_f64() / 2.0 - 0.5, 0.0, g.w.to_f64() - 1.001)
+    let y = std.num.clamp(v / k + g.h.to_f64() / 2.0 - 0.5, 0.0, g.h.to_f64() - 1.001)
+    let (i0, j0) = (x.to_u64(), y.to_u64())
+    let (fx, fy) = (x - i0.to_f64(), y - j0.to_f64())
+    let p = g.at + j0 * g.w + i0
+    let top = f.px[p].to_f64() * (1.0 - fx) + f.px[p + 1].to_f64() * fx
+    let low = f.px[p + g.w].to_f64() * (1.0 - fx) + f.px[p + g.w + 1].to_f64() * fx
+    let d = (128.0 - (top + (low - top) * fy)) / 127.0 * REACH * k - more
+    std.num.clamp(0.5 - d, 0.0, 1.0).to_f32()
+}
+
+// ---- the small pictures
+
+/// Draws the video's picture into each tile of a finished one. `got`: cut as `from`, `px`: cut as `to`.
+fn lay_tiles(tiles: [Tile], got: [u8], from: Cut, to: Cut, wide: u64, high: u64, mut px: [u8]) needs { std.tasks.Tasks } {
+    for t in tiles {
+        let cut = Cut { w: t.w, h: t.h, ..to }
+        let small: Vec<u8> = Vec.filled(cut.size(), 0u8)
+        warp(got, from, cut, t.view, wide, high, mut small)
+        for k in 0..3u64 {
+            let (w, h) = cut.plane(k)
+            let (all, _) = to.plane(k)
+            let (x, y) = (if k > 0 && to.half_w { t.x / 2 } else { t.x }, if k > 0 && to.half_h { t.y / 2 } else { t.y })
+            let n = w * to.each()
+            for j in 0..h {
+                let (a, b) = (to.at(k) + ((y + j) * all + x) * to.each(), cut.at(k) + j * n)
+                for i in 0..n { px[a + i] = small[b + i] }
+            }
+        }
+    }
+}

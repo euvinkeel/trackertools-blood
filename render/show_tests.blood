@@ -1,0 +1,106 @@
+namespace render
+
+/// A thing that goes from left to right on frames 10 to 59, and is a guess from 40 on.
+fn going_right(name: str, row: u64, y: f32) -> Thing {
+    let t = Thing { name: name.clone(), first: 10, row }
+    for i in 0..50u64 { t.spots.push(Spot { x: 300.0f32 + i.to_f32() * 20.0f32, y, l: 60.0f32, r: 60.0f32, t: 40.0f32, b: 40.0f32, is: if i < 30 { 2u8 } else { 1u8 } }) }
+    t
+}
+fn two(k: Flair) -> Demo {
+    let d = Demo { flair: k, things: [going_right("Car", 0, 400.0f32), going_right("Smiley", 1, 700.0f32)], rows: [("Car", 0x4FA3FF), ("Smiley", 0xFF8A4C)], fps: 30.0, from: 0, to: 99 }
+    d.measure()
+    d
+}
+/// Frame `f` on nothing.
+fn shown(d: Demo, f: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let font = letters()
+    let s = d.show(f, core.Shift {}, 1920, 1080, font)
+    let px: Vec<u8> = Vec.filled(1920 * 1080 * 4, 0u8)
+    s.draw(font, Part { w: 1920, h: 1080 }, mut px)
+    px
+}
+fn solid_at(px: [u8], x: u64, y: u64) -> u8 { px[(y * 1920 + x) * 4 + 3] }
+
+test "the letters are there, and words are as long as they look" {
+    let f = letters()
+    assert f.glyphs.len() > 300
+    assert f.glyphs[f.find(65u32)].ch == 65u32 && f.glyphs[f.find(228u32)].ch == 228u32 && f.glyphs[f.find(0x4E00u32)].ch == 63u32
+    assert f.wide("WWW", 40.0) > f.wide("iii", 40.0) * 2.0
+    assert std.f64.abs(f.wide("Car", 80.0) - f.wide("Car", 40.0) * 2.0) < 0.001
+    let s = f.fit("a very long name for a thing", 20.0, 90.0)
+    assert s.ends_with("…") && f.wide(s, 20.0) <= 90.0
+}
+
+test "a box stands round its thing, and nothing is drawn where nothing is" {
+    provide { std.tasks.PoolTasks } {
+        let d = two(Flair { sign: .Box, tag: .None, trail: .None, bars: .None, glow: 0.0, fill: 0.0, lock: false, unsure: .Same })
+        let px = shown(d, 20)
+        // The thing is at 500, 400, and the box is 5 pixels wider than it.
+        assert solid_at(px, 435, 400) == 255u8 && solid_at(px, 565, 400) == 255u8 && solid_at(px, 500, 355) == 255u8
+        assert solid_at(px, 500, 400) == 0u8 && solid_at(px, 1200, 400) == 0u8
+        for f in [9u64, 60] { let none = shown(d, f); for i in 0..1920 * 1080 { assert none[i * 4 + 3] == 0u8 } }
+    }
+}
+
+test "guesses can be left out, and the name goes with its thing" {
+    provide { std.tasks.PoolTasks } {
+        let d = two(Flair { unsure: .Hidden, bars: .None, trail: .None, lock: false })
+        let none = shown(d, 50)
+        for i in 0..1920 * 1080 { assert none[i * 4 + 3] == 0u8 }
+        let px = shown(d, 20)
+        // The pill over the box.
+        assert solid_at(px, 440, 335) > 200u8 && solid_at(px, 900, 335) == 0u8
+    }
+}
+
+test "outside the picture there is an arrow at the edge instead" {
+    provide { std.tasks.PoolTasks } {
+        let d = two(Flair { bars: .None, trail: .None, lock: false, tag: .None })
+        d.things[0].spots[10].x = 5000.0f32
+        let px = shown(d, 20)
+        let any = false
+        for y in 300..700u64 { if solid_at(px, 1880, y) > 200u8 { any = true } }
+        assert any
+        d.flair.arrows = false
+        let off = shown(d, 20)
+        for y in 300..600u64 { assert solid_at(off, 1880, y) == 0u8 }
+    }
+}
+
+test "the bars say when something is there, and where it is a guess" {
+    let d = two(Flair {})
+    assert d.bars.len() == 4
+    assert std.f64.abs(d.bars[0].1 - 0.1) < 0.01 && std.f64.abs(d.bars[0].2 - 0.4) < 0.01 && d.bars[0].3 && !d.bars[1].3
+}
+
+test "the dark leaves the things light" {
+    provide { std.tasks.PoolTasks } {
+        let px = shown(two(Flair { dim: 0.5, tag: .None, sign: .None, trail: .None, bars: .None, lock: false }), 20)
+        assert solid_at(px, 1500, 200) > 120u8 && solid_at(px, 500, 400) < 5u8
+    }
+}
+
+test "a small picture has its thing in the middle, on even pixels and off the others" {
+    let all = two(Flair { closer: .Right }).tiles(20, core.Shift {}, 1920, 1080)
+    assert all.len() == 2
+    let (x, y) = all[0].view.of(500.0, 400.0)
+    assert std.f64.abs(x - all[0].w.to_f64() / 2.0) < 0.01 && std.f64.abs(y - all[0].h.to_f64() / 2.0) < 0.01
+    for t in all { assert t.x % 2 == 0 && t.y % 2 == 0 && t.w % 2 == 0 && t.h % 2 == 0 && t.x + t.w <= 1920 }
+    assert all[1].y >= all[0].y + all[0].h
+}
+
+test "every look can be drawn on every frame, also small and tall" {
+    provide { std.tasks.PoolTasks } {
+        let font = letters()
+        for k in 0..FLAIRS.len() {
+            let d = two(Flair.ready(k))
+            for z in [(320u64, 180u64), (1080, 1920), (16, 16)] { for f in [0u64, 10, 12, 45, 61, 99] {
+                let s = d.show(f, core.Shift { a: 0.3 }, z.0, z.1, font)
+                let p = s.part()
+                assert p.x + p.w <= z.0 && p.y + p.h <= z.1
+                let px: Vec<u8> = Vec.filled(p.w * p.h * 4, 0u8)
+                s.draw(font, p, mut px)
+            } }
+        }
+    }
+}

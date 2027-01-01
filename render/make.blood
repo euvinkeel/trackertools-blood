@@ -117,6 +117,7 @@ priv fn draw(run: std.sync.Mutex<Run>, t: video.Tools, p: Plan, s: Source, way: 
         let eye = fork { if on_video { look(run, t, p, s, way, from, names, decoded, spare) } else { true } }
         let hand = fork { write(run, args, drawn, spare, p.out) }
         let ink: Vec<u8> = []
+        let font = if p.demo is .Some(_) { letters() } else { Font {} }
         let got: Vec<u8> = []
         let k: u64 = 0
         while k < way.slots.len() && why is .None {
@@ -139,7 +140,9 @@ priv fn draw(run: std.sync.Mutex<Run>, t: video.Tools, p: Plan, s: Source, way: 
             let none: Vec<Mark> = []
             let marks: [Mark] = if i < p.marks.len() { p.marks[i] } else { none }
             for m in marks { if m.form is .Picture { film, n } && film < films.len() && !films[film].go(t, n, { => stopping(run) }) { why = .Some(films[film].s.path.clone()) } }
-            paint(p.ground, got, from, cut, shift, s.info, marks, films, kind.weights(), way, mut ink, mut px)
+            let show = if p.demo is .Some(d) { d.show(of, shift, way.w, way.h, font) } else { Scene {} }
+            let tiles: Vec<Tile> = if on_video && p.demo is .Some(d) { d.tiles(of, shift, way.w, way.h) } else { [] }
+            paint(p.ground, got, from, cut, shift, s.info, marks, films, show, tiles, font, kind.weights(), way, mut ink, mut px)
             if !(drawn.send(Done { px: move px, times }) is .Ok(_)) { break }
             k += times
         }
@@ -217,16 +220,18 @@ priv fn write(run: std.sync.Mutex<Run>, args: Vec<str>, drawn: std.sync.Channel<
 }
 
 /// Draws one finished frame into `px`: the video's picture `got`, cut as `from`, or an empty ground, and the marks on it.
-priv fn paint(ground: Ground, got: [u8], from: Cut, cut: Cut, shift: core.Shift, info: video.Info, marks: [Mark], films: [Film], c: Weights, way: Way, mut ink: Vec<u8>, mut px: [u8]) needs { std.tasks.Tasks } {
+priv fn paint(ground: Ground, got: [u8], from: Cut, cut: Cut, shift: core.Shift, info: video.Info, marks: [Mark], films: [Film], show: Scene, tiles: [Tile], font: Font, c: Weights, way: Way, mut ink: Vec<u8>, mut px: [u8]) needs { std.tasks.Tasks } {
     if ground is .Video {
         warp(got, from, cut, shift, info.width, info.height, mut px)
-        if marks.len == 0 { return }
+        lay_tiles(tiles, got, from, cut, info.width, info.height, mut px)
         let all = lay_out(marks, shift, films, way.w, way.h)
-        let part = reached(all)
+        let part = reached(all).with_(show.part())
+        if part.w == 0 { return }
         let size = part.w * part.h * 4
         ink.clear()
         ink.resize_u8(size, 0u8)
         draw_ink(all, films, part, mut ink)
+        show.draw(font, part, mut ink)
         blend(ink, part, cut, c, mut px)
         return
     }
@@ -234,6 +239,7 @@ priv fn paint(ground: Ground, got: [u8], from: Cut, cut: Cut, shift: core.Shift,
     let all = lay_out(marks, shift, films, way.w, way.h)
     wipe(ground is .Clear, mut px)
     draw_ink(all, films, part, mut px)
+    show.draw(font, part, mut px)
 }
 
 /// Makes it all black, or see-through.

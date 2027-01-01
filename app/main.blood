@@ -340,6 +340,7 @@ struct Stage {
     line_at: u64 = 0
     easel: Easel = Easel {}
     turner: Turner = Turner {}
+    shower: Easel_ = Easel_ {}
     /// The frames built when the speed was last measured, and when.
     paced_built: u64 = 0
     paced_at: u64 = 0
@@ -439,6 +440,8 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     }
     a.out_along(now)
     s.turner.along(mut r, mut a)
+    a.demo_along(now)
+    s.shower.along(mut r, a)
     a.look_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     a.list_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     a.tracks_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)

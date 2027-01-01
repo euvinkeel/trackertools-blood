@@ -87,6 +87,7 @@ priv fn tool(mut v: ui.View<Msg>, key: str, what: Icon, name: str, hint: str, li
 
 /// What the mouse does with the tool in hand.
 pub fn App.how(a: App) -> str {
+    if a.results() && a.demos() { return "The picture is the demo. Choose its look on the right." }
     if a.results() { return "Drag the picture to place it. The wheel zooms. A double click puts it back." }
     match a.tool {
         .Sketch => if a.sketch() is .Some(s) && a.within != .Some(s.0) && a.loose(s.0) { "Follow it again to redo a part. Shift starts another. Q and E change the speed." } else { "Hold the mouse on something and follow it. Space plays, Q and E change the speed." }

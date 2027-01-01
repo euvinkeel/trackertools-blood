@@ -80,6 +80,7 @@ priv fn result(a: App, mut v: ui.View<Msg>) {
                 let (cw, ch): (f64, f64) = if turned { (a.out.card_w, a.out.card_h) } else { (1.0, 1.0) }
                 laid_by(mut v, 0, if turned { TURNED } else { FRAME }, x, y, a.wide * big * cw, a.high * big * ch)
             }
+            if a.demos() && ground is .Video { demo_tiles(a, mut v, k) }
             if a.settings.wish.films { for i in a.out_films() {
                 let .Media { w, h, .. } = a.h_.now.objects[i].kind else { continue }
                 let id = a.h_.now.objects[i].id
@@ -91,6 +92,7 @@ priv fn result(a: App, mut v: ui.View<Msg>) {
                 } }
             } }
             if a.marker_at(f) is .Some(m) { v.canvas("mark", size) { mut c, _ => mark_on(mut c, m, s) } }
+            if a.demos() && a.out.staged.round > 0 { v.image("show", size, ui.ImageId.external(ON_SHOW)) }
             if a.grab is .Framing { .. } { v.canvas("thirds", size) { mut c, _ => thirds(mut c, wide, tall) } }
             if a.left_out() { v.col("out", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(12u8, 12u8, 14u8, 0.72)) }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() }, justify: .Center, align: .Center }) { mut v => v.text("text", "This frame isn't exported", words(mut v, BRIGHT)) } }
         }
