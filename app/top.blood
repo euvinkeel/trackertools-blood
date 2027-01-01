@@ -3,10 +3,10 @@ namespace app
 
 priv fn top(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(grey(28u8)), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
-    let all: [(Tool, Icon, str, str); 7] = [(.Select, .Select, "Select", "V"), (.Sketch, .Sketch, "Sketch", "S"), (.Paint, .Paint, "Paint", "P"), (.Pattern, .Pattern, "Pattern", "T"), (.Jev, .Jev, "Jev", "G"), (.Point, .Point, "Manual", "D"), (.Note, .Note, "Annotate", "N")]
+    let all: [(Tool, Icon, str, str); 7] = [(.Select, .Select, "Select", a.key_of("tool.select")), (.Sketch, .Sketch, "Sketch", a.key_of("tool.sketch")), (.Paint, .Paint, "Paint", a.key_of("tool.paint")), (.Pattern, .Pattern, "Pattern", a.key_of("tool.pattern")), (.Jev, .Jev, "Jev", a.key_of("tool.jev")), (.Point, .Point, "Manual", a.key_of("tool.point")), (.Note, .Note, "Annotate", a.key_of("tool.note"))]
     let wide: fn(f32) -> f64 = { w => w.to_f64() + 6.0 }
     let names_wide = wide(v.measure_text("Media", small()))
-    let keys_wide = wide(v.measure_text("M", ui.Font.sized(10.5, 0u8)))
+    let keys_wide = wide(v.measure_text(a.key_of("tool.media"), ui.Font.sized(10.5, 0u8)))
     for t in all { names_wide += wide(v.measure_text(t.2, small())); keys_wide += wide(v.measure_text(t.3, ui.Font.sized(10.5, 0u8))) }
     // What is always there: the icons, the spaces between them, and the agents, if any are here.
     let most = std.num.clamp(a.vw * 0.13, 70.0, 180.0)
@@ -16,7 +16,7 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     let open = take(mut left, wide(v.measure_text("Open", small())), 0.0)
     let names = take(mut left, names_wide, 0.0)
     let save = take(mut left, wide(v.measure_text("Save", small())), 0.0)
-    let age = take(mut left, 44.0, 0.0)
+    let age = take(mut left, 54.0, 0.0)
     let keys = take(mut left, keys_wide, 190.0)
     let other = take(mut left, 48.0, 330.0)
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
@@ -28,11 +28,11 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
         v.spacer("gap", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
         v.row("tools", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 8.0, pad: ui.Insets.all(2.0) }), w: .Hug, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
             for t in all { tool(mut v, t.2, t.1, if names { t.2 } else { "" }, if keys { t.3 } else { "" }, a.tool == t.0, .Use { tool: t.0 }) }
-            tool(mut v, "media", .Media, if names { "Media" } else { "" }, if keys { "M" } else { "" }, false, .Media)
+            tool(mut v, "media", .Media, if names { "Media" } else { "" }, if keys { a.key_of("tool.media") } else { "" }, false, .Media)
         }
         v.text_box("how", two_lines(mut v, a.how(), left - 20.0), .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
         guest_badge(a, mut v)
-        if age { quiet(mut v, "version", version(), 38.0, false, .About { to: .News }) }
+        if age { quiet(mut v, "version", version(), 48.0, false, .About { to: .News }) }
         icon_button(mut v, "panel", .Right, 30.0, a.right() > 0.0, .Panel)
     }
 }
@@ -96,6 +96,6 @@ pub fn App.how(a: App) -> str {
             if a.h_.now.path(a.paths, w, a.seen()) is .Some(_) { "It will move with $name. Shift: on the video itself." } else { "$name isn't on this frame, so it goes on the video itself." }
         }
         .Note => if a.subject_open() is .Some(k) { "Drag a box to add a note to ${called(a.h_.now.subjects[k])}." } else { "Drag a box round what an agent is to track." }
-        .Select => if a.on is .Some(id) && a.loose(id) { if a.pulls(id) { "Drag it, or a dot of its path. The wheel sets how much comes along." } else { if a.mends(id) { "Drag it, or a dot of its path, to put that frame right. The wheel brings its neighbours along." } else { "Drag it to put it right on this frame." } } } else { "" }
+        .Select => if a.on is .Some(id) && a.loose(id) { if a.pulls(id) { "Drag it, or a dot of its path. The wheel sets how much comes along." } else { if a.mends(id) { "Drag it, or a dot of its path, to put that frame right. The wheel brings its neighbours along." } else { "Drag it to put it right on this frame." } } } else if a.on is .None && a.keeps() { "R keeps In to Out as a range. X clears In and Out." } else { "" }
     }
 }

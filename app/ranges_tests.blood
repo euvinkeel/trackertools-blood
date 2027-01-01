@@ -1,0 +1,213 @@
+namespace app
+
+/// Two ranges, frames 10 to 29 and 50 to 69, in a window with both sidebars.
+priv fn two_ranges() -> Desked {
+    let a = opened()
+    a.settings.panel = true
+    a.fit()
+    for r in [(10u64, 29u64), (50, 69)] { let _ = a.do(.Clip { clip: core.Clip { id: 0, name: a.h_.now.range_name(), first: r.0, last: r.1 } }) }
+    desked(a)
+}
+priv fn lane_y(a: App) -> f64 { TOP + a.room() + PLAY + CACHE + RULER + 8.0 }
+/// The middle of a frame on the timeline, in the window.
+priv fn over(a: App, f: f64) -> f64 { NAMES + a.lens.x(f) }
+priv fn read_out(f: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(f) catch { _ => "" } }
+priv fn span_of(a: App) -> str { "${a.h_.now.in_ ?? 999}-${a.h_.now.out ?? 999}" }
+priv fn listed_ranges(a: App) -> str { let s = ""; for r in a.h_.now.ranges { s.push("${r.name} ${r.first}-${r.last}; ") }; s }
+
+test "I, O and R make a range, which takes no room before there is one, and Ctrl+Z takes it back" {
+    let d = desked(opened())
+    let y = d.s.a.tracks_y()
+    assert y == HEAD
+    d.key(.Char { ch: 114u32 })
+    assert d.s.a.h_.now.ranges.is_empty() && d.s.a.note.contains("In and Out first")
+    d.s.a.on(.Step { by: 20 })
+    d.key(.Char { ch: 105u32 })
+    assert d.s.a.how().contains("R keeps")
+    d.s.a.on(.Step { by: 19 })
+    d.key(.Char { ch: 111u32 })
+    assert d.s.a.tracks_y() == HEAD
+    d.key(.Char { ch: 82u32 })
+    assert listed_ranges(d.s.a) == "Clip 1 20-39; " && d.s.a.clips.on is .Some(_) && d.s.a.tracks_y() == HEAD + LANE && d.s.a.how() == ""
+    // Once is enough.
+    d.key(.Char { ch: 114u32 })
+    assert d.s.a.h_.now.ranges.len() == 1 && d.s.a.note == "That is Clip 1 already."
+    d.ctrl(122)
+    assert d.s.a.h_.now.ranges.is_empty() && span_of(d.s.a) == "20-39" && d.s.a.tracks_y() == HEAD
+    d.key(.Char { ch: 120u32 })
+    assert span_of(d.s.a) == "999-999"
+}
+
+test "the button beside In and Out keeps them, and under it the ruler scrubs" {
+    let d = desked(opened())
+    d.s.a.on(.Step { by: 10 })
+    d.key(.Char { ch: 105u32 })
+    // Only In: it is kept up to the end. The button is where there is room, before In.
+    assert d.s.a.keep_at() == .Some(d.s.a.lens.x(10.0) - 7.0 - KEEP)
+    d.s.a.on(.Step { by: 10 })
+    d.key(.Char { ch: 111u32 })
+    let .Some(x) = d.s.a.keep_at() else { assert false; return }
+    let y = TOP + d.s.a.room() + PLAY + CACHE
+    d.drags(NAMES + x + 30.0, y + 20.0, NAMES + x + 30.0, y + 20.0)
+    assert d.s.a.h_.now.ranges.is_empty() && d.s.a.player.head() > 20
+    d.drags(NAMES + x + 30.0, y + 7.0, NAMES + x + 30.0, y + 7.0)
+    assert listed_ranges(d.s.a) == "Clip 1 10-20; " && d.s.a.keep_at() is .None
+}
+
+test "a click on a range sets In and Out and goes to its start, and a double click fits the timeline to it" {
+    let d = two_ranges()
+    let (x, y) = (over(d.s.a, 60.0), lane_y(d.s.a))
+    d.drags(x, y, x, y)
+    assert span_of(d.s.a) == "50-69" && d.s.a.player.head() == 50 && d.s.a.clips.on == .Some(2) && d.s.a.grab is .Nothing && !d.s.a.near
+    d.drags(x, y, x, y)
+    assert d.s.a.near && d.s.a.lens.x(50.0) >= 0.0 && d.s.a.lens.x(50.0) < 60.0 && d.s.a.lens.x(70.0) > d.s.a.lanes() * 0.8 && d.s.a.lens.x(70.0) <= d.s.a.lanes()
+    // The other one is out of sight now. Going there shows it.
+    d.key(.Up)
+    assert span_of(d.s.a) == "10-29" && d.s.a.lens.x(10.0) >= 0.0 && d.s.a.lens.x(10.0) < d.s.a.lanes()
+    // All of that going about is one step.
+    d.ctrl(122)
+    assert span_of(d.s.a) == "999-999" && d.s.a.h_.now.ranges.len() == 2
+}
+
+test "Up and Down go through the ranges and leave the selected object selected, Delete takes the selected one" {
+    let d = two_ranges()
+    d.key(.Down)
+    assert span_of(d.s.a) == "10-29" && d.s.a.clips.on == .Some(1)
+    let id = d.s.a.add(core.Object { id: 0, name: "Eye", last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 100.0, y: 100.0 } }], kind: .Point })
+    assert d.s.a.on == .Some(id)
+    d.key(.Down)
+    assert span_of(d.s.a) == "50-69" && d.s.a.on == .Some(id) && d.s.a.clips.on is .None
+    d.key(.Down)
+    assert span_of(d.s.a) == "50-69" && d.s.a.note.contains("after")
+    d.key(.Delete)
+    assert d.s.a.h_.now.objects.is_empty() && d.s.a.h_.now.ranges.len() == 2
+    d.s.a.on = .None
+    d.key(.Up)
+    d.key(.Delete)
+    assert listed_ranges(d.s.a) == "Clip 2 50-69; "
+    // Nothing is selected now.
+    d.key(.Delete)
+    assert d.s.a.h_.now.ranges.len() == 1
+}
+
+test "an end is dragged as one step, In and Out go along, and Escape gives it up" {
+    let d = two_ranges()
+    let y = lane_y(d.s.a)
+    d.key(.Down)
+    let (x, to) = (over(d.s.a, 30.0) - 2.0, over(d.s.a, 40.0) - 2.0)
+    d.drags(x, y, to, y)
+    assert listed_ranges(d.s.a) == "Clip 1 10-39; Clip 2 50-69; " && span_of(d.s.a) == "10-39" && d.s.a.player.head() == 10
+    // It can't be pulled past its other end, and it snaps to the other range.
+    d.drags(over(d.s.a, 40.0) - 2.0, y, over(d.s.a, 50.4), y)
+    assert listed_ranges(d.s.a) == "Clip 1 10-49; Clip 2 50-69; "
+    d.drags(over(d.s.a, 50.0) - 2.0, y, over(d.s.a, 2.0), y)
+    assert listed_ranges(d.s.a) == "Clip 1 10-10; Clip 2 50-69; "
+    for _ in 0..3u64 { d.ctrl(122) }
+    assert listed_ranges(d.s.a) == "Clip 1 10-29; Clip 2 50-69; "
+    d.s.a.on(.Hold { x: d.s.a.lens.x(70.0) - 2.0, y: CACHE + RULER + 8.0, button: .Left })
+    assert d.s.a.on_end()
+    d.s.a.on(.Drag { x: d.s.a.lens.x(90.0), y: 0.0 })
+    assert d.s.a.h_.now.ranges[1].last > 80
+    d.s.a.on(.Escape)
+    d.s.a.on(.Drop)
+    assert listed_ranges(d.s.a) == "Clip 1 10-29; Clip 2 50-69; "
+    // An end that is only clicked is a click on the range.
+    d.drags(over(d.s.a, 70.0) - 2.0, y, over(d.s.a, 70.0) - 2.0, y)
+    assert span_of(d.s.a) == "50-69" && d.s.a.player.head() == 50
+}
+
+test "F2 types a range's name, in the sidebar, also when that was shut" {
+    for shut in [false, true] {
+        let d = two_ranges()
+        d.key(.Down)
+        d.s.a.settings.panel = !shut
+        d.shows()
+        d.key(.F { n: 2u8 })
+        assert d.s.a.clips.typing is .Some(_) && d.s.a.right() > 0.0
+        // These letters would go through the ranges, sketch and clear In and Out.
+        d.types("first x r")
+        d.key(.Up)
+        d.key(.Enter)
+        assert listed_ranges(d.s.a) == "first x r 10-29; Clip 2 50-69; " && span_of(d.s.a) == "10-29"
+        d.key(.Char { ch: 120u32 })
+        assert span_of(d.s.a) == "999-999"
+        d.ctrl(122)
+        d.key(.Down)
+        d.key(.F { n: 2u8 })
+        d.types("no")
+        d.key(.Escape)
+        assert d.s.a.clips.typing is .None && d.s.a.h_.now.ranges[1].name == "Clip 2"
+        // A click somewhere else keeps it.
+        d.key(.F { n: 2u8 })
+        d.types("Goal")
+        let (x, y) = (over(d.s.a, 20.0), lane_y(d.s.a))
+        d.drags(x, y, x, y)
+        assert d.s.a.h_.now.ranges[1].name == "Goal" && span_of(d.s.a) == "10-29"
+    }
+}
+
+test "what goes out is In to Out, everything or each range, and there is no choice without them" {
+    let a = opened()
+    assert a.covers() == [Cover.All] && a.piece() is .None
+    let d = two_ranges()
+    assert d.s.a.covers() == [Cover.All, Cover.Each] && d.s.a.cover() is .All
+    d.key(.Down)
+    assert d.s.a.covers() == [Cover.InOut, Cover.All, Cover.Each] && d.s.a.cover() is .InOut && d.s.a.piece() == .Some((10, 29))
+    d.s.a.on(.Cover { to: .Each })
+    assert Settings.parse(d.s.a.settings.text()).cover is .Each && d.s.a.asks.contains(Ask.Settings)
+    // One clipboard holds one of them.
+    assert d.s.a.piece() == .Some((10, 29))
+    d.s.a.on(.Cover { to: .All })
+    assert Settings.parse(d.s.a.settings.text()).cover is .All && d.s.a.piece() is .None && Settings.parse("").cover is .InOut
+}
+
+test "the exports have the frames that were asked for, and each range is a file of its own" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().replace("\\", "/")
+        let clip = "$dir/clip.mp4"
+        let d = two_ranges()
+        let _ = d.s.a.do(.Clip { clip: core.Clip { id: 0, name: "End", first: 95, last: 99 } })
+        let id = d.s.a.add(core.Object { id: 0, name: "Eye", last: 60, pins: [core.Pin { frame: 0, at: core.Pose { x: 100.0, y: 100.0 } }], kind: .Point })
+        // Nothing chosen and no In: everything.
+        save_json(mut d.s.a, clip, false)
+        assert d.s.a.note == "Saved beside the video: clip - Eye.json" && read_out("$dir/clip - Eye.json").contains("\"frame\": 60,")
+        d.s.a.on(.Clip { what: .Go { id: 1 } })
+        d.s.a.on = .Some(id)
+        save_json(mut d.s.a, clip, false)
+        assert d.s.a.note == "Saved beside the video: clip - Eye (2).json (0:00.10 to 0:00.29)"
+        assert read_out("$dir/clip - Eye (2).json").contains("\"frame\": 10,") && !read_out("$dir/clip - Eye (2).json").contains("\"frame\": 9,") && !read_out("$dir/clip - Eye (2).json").contains("\"frame\": 30,")
+        let assert .Some(m) = d.s.a.motion(clip)
+        assert m.1 == "20 frames of Eye (0:00.10 to 0:00.29)" && m.0.contains("\"reference_frame\": 10,") && m.0.contains("\"frame_count\": 100 ")
+        d.s.a.settings.cover = .Each
+        save_json(mut d.s.a, clip, false)
+        assert d.s.a.note == "Saved 2 files, one for each range. It isn't there in End" && d.s.a.trouble is .None
+        assert read_out("$dir/clip - Eye - Clip 1.json").contains("\"frame\": 29,") && read_out("$dir/clip - Eye - Clip 2.json").contains("\"frame\": 60,") && read_out("$dir/clip - Eye - End.json") == ""
+        save_json(mut d.s.a, clip, true)
+        assert read_out("$dir/clip - Eye - Clip 1 for Premiere.json").contains("\"frameCount\": 100,")
+        // Again writes nothing over.
+        save_json(mut d.s.a, clip, false)
+        assert read_out("$dir/clip - Eye - Clip 2 (2).json") == read_out("$dir/clip - Eye - Clip 2.json")
+        // Where it isn't, nothing is written, and it says so.
+        d.s.a.settings.cover = .InOut
+        d.s.a.on(.Clip { what: .Go { id: 3 } })
+        d.s.a.on = .Some(id)
+        save_json(mut d.s.a, clip, true)
+        assert d.s.a.trouble == .Some("Eye isn't there from 0:01.45 to 0:01.49, so there is nothing to save.") && read_out("$dir/clip - Eye for Premiere.json") == "" && d.s.a.motion(clip) is .None
+    }
+}
+
+test "with very many ranges, close together or not, all of it is drawn" {
+    for wide in [640.0f64, 1280.0] {
+        let a = opened()
+        a.vw = wide
+        a.settings.panel = true
+        for i in 0..90u64 { let _ = a.do(.Clip { clip: core.Clip { id: 0, name: "A range with a long name $i", first: i, last: std.num.min(i + (i % 7) * 3, 99) } }) }
+        let d = desked(a)
+        for x in [250.0f64, 400.0, 600.0] { d.sends(.Move { x: x.to_f32(), y: lane_y(d.s.a).to_f32() }); d.sends(.Wheel { x: x.to_f32(), y: lane_y(d.s.a).to_f32(), dx: 0.0, dy: 1.0 }) }
+        d.key(.Down)
+        d.key(.F { n: 2u8 })
+        assert d.s.a.clips.on is .Some(_)
+    }
+}

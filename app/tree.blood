@@ -142,7 +142,7 @@ pub fn App.list_on(mut a: App, move what: Listed) {
             a.list.from = std.num.clamp(a.list.from + by, 0.0, (n - std.num.min(a.list_fits(), n)).to_f64() * a.rows().each)
         }
         .Slow { id, click } => if click == a.list.clicks && a.on == .Some(id) && a.grab is .Nothing && a.list.mouse is .Some(m) && a.list_hit(m.0, m.1) == .Some((id, Part.Name)) { a.name_start() }
-        .Rename => a.name_start()
+        .Rename => if a.on is .None && a.clips.on is .Some(id) { a.clip_on(.Type { id }) } else { a.name_start() }
         .Typed { change } => if move std.mem.take(mut a.list.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.list.typing = .Some(move q) }
         .Named => if move std.mem.take(mut a.list.typing) is .Some(t) { let name = t.field.value.trim().clone(); if !name.is_empty() { a.h_.hold(); let _ = a.do(.Rename { id: t.id, name }); let _ = a.h_.let_go() } }
         .Unnamed => { a.list.typing = .None }
@@ -199,6 +199,8 @@ pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
         a.list.typing = .Some(move q)
     }
     a.note_cmds(mut c)
+    a.clip_cmds(mut c)
+    a.find_cmds(mut c)
     a.subject_cmds(mut c)
 }
 

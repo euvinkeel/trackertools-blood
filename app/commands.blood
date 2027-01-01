@@ -1,0 +1,151 @@
+/// Everything the app can be told to do, in one list. The palette, the settings and the keys all read it, so nothing is missing from one of them.
+namespace app
+
+pub struct Command { pub row: find.Row, pub does: Msg }
+
+/// The tags a command or a setting can have, and what they are called. Each has one to three; the first is its home.
+pub const TAGS: [str; 9] = ["Play", "Tools", "Tracking", "Objects", "Timeline", "Export", "Video", "Files", "Window"]
+
+/// `tags` and `keys` have spaces between them.
+priv fn com(mut all: Vec<Command>, id: str, name: str, also: str, tags: str, keys: str, move does: Msg) {
+    all.push(Command { row: find.Row { id: id.clone(), name: name.clone(), also: also.clone(), tags: apart(tags), keys: apart(keys) }, does: move does })
+}
+fn apart(s: str) -> Vec<str> { let out: Vec<str> = []; for p in s.split(" ") { if !p.is_empty() { out.push(p.clone()) } }; out }
+
+pub fn commands() -> Vec<Command> {
+    let all: Vec<Command> = []
+    com(mut all, "play.toggle", "Play and stop", "pause, start", "Play", "Space K", .Toggle)
+    com(mut all, "play.back", "Play back", "reverse, backwards, shuttle", "Play", "J", .Shuttle { back: true })
+    com(mut all, "play.on", "Play forward", "shuttle", "Play", "L", .Shuttle { back: false })
+    com(mut all, "play.next", "Next frame", "step forward", "Play", "Right", .Step { by: 1 })
+    com(mut all, "play.before", "Frame before", "previous frame, step back", "Play", "Left", .Step { by: -1 })
+    com(mut all, "play.next10", "Ten frames on", "jump forward, skip", "Play", "Shift+Right", .Step { by: 10 })
+    com(mut all, "play.before10", "Ten frames back", "jump back, skip", "Play", "Shift+Left", .Step { by: -10 })
+    com(mut all, "play.first", "First frame", "start, beginning, go to start", "Play", "Home", .Edge { end: false })
+    com(mut all, "play.last", "Last frame", "end, go to end", "Play", "End", .Edge { end: true })
+    com(mut all, "play.slower", "Slower", "speed down, slow motion", "Play", "Q ,", .Speed { up: false })
+    com(mut all, "play.faster", "Faster", "speed up", "Play", "E .", .Speed { up: true })
+    com(mut all, "play.auto", "Auto speed on or off", "slow down where it is hard", "Play Tools", "", .Drive)
+    com(mut all, "play.mute", "Sound on or off", "mute, silence, volume", "Play", "", .Mute)
+
+    com(mut all, "tool.select", "Select", "arrow, pointer, cursor, move tool", "Tools", "V", .Use { tool: .Select })
+    com(mut all, "tool.sketch", "Sketch", "motion sketch, follow by hand, mouse", "Tools Tracking", "S", .Use { tool: .Sketch })
+    com(mut all, "tool.paint", "Paint", "brush, cotracker, model", "Tools Tracking", "P", .Use { tool: .Paint })
+    com(mut all, "tool.pattern", "Pattern", "cursor, icon, template, same look", "Tools Tracking", "T", .Use { tool: .Pattern })
+    com(mut all, "tool.jev", "Jev", "ai, vision", "Tools Tracking", "G", .Use { tool: .Jev })
+    com(mut all, "tool.point", "Manual", "point, pin, keyframe, by hand", "Tools Tracking", "D", .Use { tool: .Point })
+    com(mut all, "tool.note", "Annotate something for an agent", "note, comment", "Tools", "N", .Use { tool: .Note })
+    com(mut all, "tool.media", "Add a picture", "media, image, overlay, png", "Tools Objects", "M", .Media)
+    com(mut all, "tool.smaller", "Smaller brush", "brush size", "Tools", "[", .Knob { what: .Brush, up: false })
+    com(mut all, "tool.bigger", "Bigger brush", "brush size, larger", "Tools", "]", .Knob { what: .Brush, up: true })
+
+    com(mut all, "track.both", "Track both ways", "track forward and back, run tracker", "Tracking", "", .Along { back: true, on: true })
+    com(mut all, "track.on", "Track on from here", "track forward", "Tracking", "", .Along { back: false, on: true })
+    com(mut all, "track.back", "Track back from here", "track backward", "Tracking", "", .Along { back: true, on: false })
+    com(mut all, "track.stop", "Stop tracking", "cancel, halt", "Tracking", "", .Halt)
+    com(mut all, "track.unpin", "Take the pin off this frame", "remove keyframe, delete pin", "Tracking Objects", "", .Unpin)
+
+    com(mut all, "object.in", "Go inside", "enter, ride along, dive in", "Objects", "Tab Enter", .Into)
+    com(mut all, "object.out", "Go out again", "leave, up", "Objects", "Shift+Tab Shift+Enter", .Up)
+    com(mut all, "object.delete", "Delete", "remove, or give a corrected frame back to the tracker", "Objects", "Delete Backspace", .Mend { what: .Del })
+    com(mut all, "object.free", "Take out of what it is inside of", "unparent, unnest", "Objects", "", .Free)
+    com(mut all, "object.subject", "New subject", "group, thing to track, agent task", "Objects", "", .Subject { what: .New })
+
+    com(mut all, "time.in", "In point here", "mark in, start of range", "Timeline Export", "I", .In)
+    com(mut all, "time.out", "Out point here", "mark out, end of range", "Timeline Export", "O", .Out)
+    com(mut all, "time.clear", "Take In and Out away", "clear range, remove marks", "Timeline", "X", .Clip { what: .Clear })
+    com(mut all, "time.keep", "Keep In to Out as a range", "add range, clip, marker, named range", "Timeline Export", "R", .Clip { what: .Keep })
+    com(mut all, "time.next", "Next range", "clip after", "Timeline", "Down", .Clip { what: .Beside { back: false } })
+    com(mut all, "time.before", "Range before", "previous range", "Timeline", "Up", .Clip { what: .Beside { back: true } })
+
+    com(mut all, "out.blender", "Copy the motion for Blender", "export, clipboard", "Export", "Ctrl+C", .Copy)
+    com(mut all, "out.premiere", "Save the motion for Premiere", "export, adobe, after effects", "Export", "", .Premiere)
+    com(mut all, "out.json", "Save the motion as JSON", "export, data, file", "Export", "", .Save)
+    com(mut all, "out.folder", "Show in folder", "explorer, reveal, finder", "Export Files", "", .Reveal)
+
+    com(mut all, "file.open", "Open a video or project", "load, import", "Files", "Ctrl+O", .Open)
+    com(mut all, "file.save", "Save", "write, keep", "Files", "Ctrl+S", .Keep)
+    com(mut all, "file.saveas", "Save as", "save copy, project file", "Files", "Ctrl+Shift+S", .KeepAs)
+    com(mut all, "file.new", "New project of this video", "start over, fresh, empty", "Files", "", .Project { what: .New })
+    com(mut all, "file.twin", "Copy this project", "duplicate, version", "Files", "", .Project { what: .Twin })
+    com(mut all, "file.home", "Start screen", "home, recent projects, latest", "Files Window", "", .Home)
+    com(mut all, "edit.undo", "Undo", "take back", "Objects", "Ctrl+Z", .Undo)
+    com(mut all, "edit.redo", "Redo", "once more", "Objects", "Ctrl+Y Ctrl+Shift+Z", .Redo)
+
+    com(mut all, "window.find", "Find anything", "command palette, search, commands", "Window", "Ctrl+K F1", .Find { what: .Palette })
+    com(mut all, "window.settings", "Settings", "preferences, options, shortcuts, keys", "Window", "Ctrl+,", .Find { what: .Settings })
+    com(mut all, "window.list", "List of objects", "left sidebar, tree, outliner, hide", "Window", "", .Tree)
+    com(mut all, "window.panel", "Sidebar on the right", "inspector, properties, hide", "Window", "", .Panel)
+    com(mut all, "window.only", "Only the picture", "hide panels, full screen, focus, distraction free", "Window", "F", .Find { what: .Only })
+    com(mut all, "window.setup", "Set up FFmpeg, CoTracker and agents", "install, download, mcp, connect, claude", "Window Files", "", .Kit { what: .Show })
+    com(mut all, "window.news", "What's new", "about, version, changelog", "Window", "", .About { to: .News })
+    all
+}
+
+/// What can't be changed, but has to be found too.
+pub fn gestures() -> Vec<find.Row> {
+    let all: Vec<find.Row> = []
+    for g in [
+        ("mouse.zoom", "Zoom the picture", "magnify", "Window", "Wheel"), ("mouse.pan", "Move the picture", "pan, hand", "Window", "Middle drag"), ("mouse.another", "Start another one with the same tool", "new sketch, new paint", "Tools", "Shift+draw")
+        ("mouse.reach", "More or fewer frames come along while correcting", "reach", "Tracking", "Wheel while dragging"), ("mouse.scrub", "Scrub", "seek, go to a frame", "Timeline Play", "Drag the ruler"), ("mouse.timezoom", "Zoom the timeline", "", "Timeline", "Wheel"), ("mouse.along", "Move along the timeline", "scroll", "Timeline", "Shift+wheel")
+        ("mouse.rows", "Move through the tracks", "scroll", "Timeline", "Ctrl+wheel"), ("mouse.fit", "Fit a range", "zoom to", "Timeline", "Click it twice"), ("key.rename", "Rename", "name", "Objects Timeline", "F2"), ("key.escape", "Put the tool away, then select nothing, then go out", "cancel, deselect", "Tools Objects", "Escape")
+    ] { all.push(find.Row { id: g.0.clone(), name: g.1.clone(), also: g.2.clone(), tags: apart(g.3), about: g.4.clone() }) }
+    all
+}
+
+/// The keys every command comes with.
+pub fn first_keys() -> Vec<find.Chosen> { [find.Chosen { id: c.row.id.clone(), keys: c.row.keys.clone() } for c in commands()] }
+
+/// What the window calls a key, and what people do.
+priv fn named_keys() -> [(ui.KeyIn, str); 15] { [(.Space, "Space"), (.Left, "Left"), (.Right, "Right"), (.Up, "Up"), (.Down, "Down"), (.Home, "Home"), (.End, "End"), (.Delete, "Delete"), (.Backspace, "Backspace"), (.Enter, "Enter"), (.Tab, "Tab"), (.Insert, "Insert"), (.PageUp, "Pageup"), (.PageDown, "Pagedown"), (.Escape, "Escape")] }
+
+/// "Ctrl+Shift+S" as the window knows it, once more with a capital for Caps Lock. Nothing if it isn't a key.
+pub fn pressed(key: str) -> Vec<(ui.KeyIn, ui.Mods)> {
+    let out: Vec<(ui.KeyIn, ui.Mods)> = []
+    let mods = ui.Mods {}
+    let last = ""
+    // On Windows, `cmd` is the Ctrl key. `ctrl` never comes.
+    for p in find.tidy(key).split("+") { if p == "Ctrl" { mods.cmd = true } else if p == "Alt" { mods.opt = true } else if p == "Shift" { mods.shift = true } else { last = p.clone() } }
+    for k in named_keys() { if k.1 == last { out.push((k.0, mods)); return out } }
+    if last == "Plus" { out.push((.Char { ch: 43 }, mods)); return out }
+    if last.len() > 1 && last.byte(0) == 70u8 { let n = last[1..last.len()].parse_u64() ?? 0; if n >= 1 && n <= 12 { out.push((.F { n: n.to_u8() }, mods)) }; return out }
+    for c in last.lower().chars() {
+        let ch: u32 = c
+        // Ctrl always comes with the small letter.
+        if ch >= 97u32 && ch <= 122u32 { if !(mods.shift && !mods.cmd) { out.push((.Char { ch }, mods)) }; if !mods.cmd { out.push((.Char { ch: ch - 32u32 }, mods)) } } else { out.push((.Char { ch }, mods)) }
+        break
+    }
+    out
+}
+
+/// A key that was pressed, as people write it. Nothing for Escape, which gives up, and for a held key alone.
+pub fn spelled_key(key: ui.KeyIn, mods: ui.Mods) -> Option<str> {
+    let name = ""
+    match key {
+        .Escape | .Hotkey { .. } => return .None
+        .F { n } => { name = "F$n" }
+        .Char { ch } => { if ch <= 32u32 { return .None }; if ch == 43u32 { name = "Plus" } else { name.push_char(std.text.Char.check(ch) ?? return .None) } }
+        _ => for k in named_keys() { if k.0 == key { name = k.1.clone() } }
+    }
+    .Some(find.tidy("${if mods.cmd || mods.ctrl { "Ctrl+" } else { "" }}${if mods.opt { "Alt+" } else { "" }}${if mods.shift { "Shift+" } else { "" }}$name"))
+}
+
+/// The first key of a command, for a hint beside a button.
+pub fn App.key_of(a: App, id: str) -> str { let all = a.keys.of(id); if all.is_empty() { "" } else { all[0].clone() } }
+
+/// Why a command can't do anything right now, or nothing.
+pub fn App.lacks(a: App, msg: Msg) -> str {
+    let none = a.on is .None
+    match msg {
+        .Open | .Home | .About { .. } | .Kit { .. } | .Tree | .Panel | .Mute | .Drive | .Speed { .. } | .Find { .. } => ""
+        _ => if a.frames.len() == 0 { "Open a video first" } else { match msg {
+            .Copy | .Save | .Premiere | .Into | .Free | .Unpin => if none { "Select something first" } else { "" }
+            .Along { .. } => if a.painted() is .None { "Select something painted first" } else { "" }
+            .Up => if a.within is .None { "You aren't inside anything" } else { "" }
+            .Mend { .. } => if none && a.clips.on is .None && a.noting.on is .None { "Select something first" } else { "" }
+            .Clip { what: .Keep } => if a.in_to_out() is .None { "Set In and Out first" } else { "" }
+            .Clip { what: .Beside { .. } } => if a.h_.now.ranges.is_empty() { "There are no ranges" } else { "" }
+            _ => ""
+        } }
+    }
+}

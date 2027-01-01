@@ -147,6 +147,10 @@ test "the prompt says what, where, and what there is to read" {
     a.h_.now.in_ = .Some(10)
     let said = a.prompt(0)
     assert said.contains("(project \"Cut\") with open_video, then call subject with subject: 1 to read my annotation: 2 notes, Sketch 1 and Sketch 2. Take it") && said.contains(" Only frames 10 to 99 matter to me. I am")
+    for r in [(20u64, 30u64), (40, 50)] { let _ = a.do(.Clip { clip: core.Clip { id: 0, name: a.h_.now.range_name(), first: r.0, last: r.1 } }) }
+    assert a.prompt(0).contains(" Only frames 10 to 99 matter to me. I am")
+    let _ = a.do(.Between { at: .Some((20, 30)) })
+    assert a.prompt(0).contains(" Only these ranges matter to me: Clip 1 (frames 20 to 30) and Clip 2 (frames 40 to 50). I am")
     a.doc.file = "C:/v/Clip.trackertools"
     assert a.prompt(0).contains("Open \"C:/v/Clip.trackertools\" with open_video")
 }

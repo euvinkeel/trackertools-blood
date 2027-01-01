@@ -92,10 +92,12 @@ pub fn snap(frame: f64, marks: [f64], reach: f64) -> f64 {
     best
 }
 
-/// What bars pull to: the playhead, the ends of every other bar, and the in and out points.
+/// What bars and ranges pull to: the playhead, the ends of every other one, and the in and out points, unless those are the ones of range `but`.
 pub fn Project.marks(p: Project, but: u64, head: u64) -> Vec<f64> {
     let m: Vec<f64> = [head.to_f64()]
     for o in p.objects { if o.id != but { m.push(o.first.to_f64()); m.push(o.last.to_f64() + 1.0) } }
+    for r in p.ranges { if r.id != but { m.push(r.first.to_f64()); m.push(r.last.to_f64() + 1.0) } }
+    if p.range_now() is .Some(i) && p.ranges[i].id == but { return m }
     if p.in_ is .Some(a) { m.push(a.to_f64()) }
     if p.out is .Some(b) { m.push(b.to_f64() + 1.0) }
     m

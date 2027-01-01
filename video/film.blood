@@ -37,6 +37,8 @@ pub struct Films { pub all: Vec<Film> = [], pub trouble: Option<str> = .None, pu
 priv const MOST: f64 = 921_600.0
 /// Times are rounded, so a frame may start this much early.
 priv const SLACK: i64 = 1_000
+/// Written between two looks at the free space.
+priv const STRETCH: u64 = 50_000_000
 
 pub fn Film.new(file: str) -> Film { Film { file: file.clone(), reel: Reel { path: file.clone(), dir: "" } } }
 

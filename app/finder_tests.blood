@@ -1,0 +1,121 @@
+namespace app
+
+fn look_for(mut a: App, text: str) { a.find.field.value = text.clone(); a.find.at = 0 }
+fn named_row(a: App, e: Everything, i: u64) -> str { let hits = a.listed(e); if i < hits.len() { e.rows[hits[i].row].name.clone() } else { "" } }
+
+test "every command and setting has its own name and id, one to three known tags, and no key twice" {
+    let a = App { settings: Settings.parse("") }
+    let e = a.everything()
+    let (ids, keys): (Vec<str>, Vec<str>) = ([], [])
+    for r in e.rows {
+        assert !ids.contains(r.id)
+        ids.push(r.id.clone())
+        assert r.tags.len() >= 1 && r.tags.len() <= 3
+        for t in r.tags { let known = false; for k in TAGS { if k == t { known = true } }; assert known }
+        for k in r.keys {
+            assert !keys.contains(k)
+            assert !pressed(k).is_empty()
+            // As it is written is how it is read back.
+            let p = pressed(k)[0]
+            assert spelled_key(p.0, p.1) == .Some(k.clone())
+            keys.push(k.clone())
+        }
+    }
+    // Nothing counts as changed in a new app.
+    for i in 0..e.rows.len() { assert !a.differs(e, i) }
+}
+
+test "what people call things finds them" {
+    let a = App { settings: Settings.parse("") }
+    let e = a.everything()
+    for c in [("blender", "Copy the motion for Blender"), ("shortcuts", "Settings"), ("undo", "Undo"), ("keyframe", "Manual"), ("resolution", "Proxy size"), ("mute", "Sound on or off"), ("ctrl+s", "Save"), ("contrast", "Contrast of movement on the timeline"), ("full screen", "Only the picture"), ("brush size", "Brush size"), ("mark in", "In point here"), ("lag", "Sketch: delay"), ("premire", "Save the motion for Premiere")] {
+        look_for(mut a, c.0)
+        assert "${c.0}: ${named_row(a, e, 0)}" == "${c.0}: ${c.1}"
+    }
+}
+
+test "the palette does what it says, says why it can't, and remembers what was done" {
+    let a = opened()
+    a.on(.Find { what: .Palette })
+    look_for(mut a, "paint")
+    a.on(.Find { what: .Run })
+    assert a.find.open is .Shut && a.tool is .Paint
+    a.on(.Find { what: .Palette })
+    assert named_row(a, a.everything(), 0) == "Paint"
+    // Nothing is selected, so there is nothing to copy.
+    look_for(mut a, "copy the motion")
+    a.on(.Find { what: .Run })
+    assert a.find.open is .Palette && a.asks.is_empty()
+    // A setting opens the settings at it.
+    look_for(mut a, "proxy size")
+    a.on(.Find { what: .Run })
+    assert a.find.open is .Settings && a.find.field.value == "Proxy size"
+    a.on(.Use { tool: .Sketch })
+    assert a.tool is .Paint
+    a.on(.Size { to: .P720 })
+    assert a.settings.size is .P720
+    a.on(.Escape)
+    assert a.find.open is .Shut
+}
+
+test "going down the palette takes the rows along" {
+    let a = opened()
+    a.on(.Find { what: .Palette })
+    a.on(.Find { what: .Step { by: -1 } })
+    assert a.find.at == 0
+    for _ in 0..20u64 { a.on(.Find { what: .Step { by: 1 } }) }
+    assert a.find.at == 20 && a.find.from == 20 - (SEEN - 1)
+    for _ in 0..500u64 { a.on(.Find { what: .Step { by: 1 } }) }
+    assert a.find.at == a.everything().rows.len() - 1
+}
+
+test "a key is given to a command, works at once, and can be taken from another one" {
+    let s = Bare { a: opened() }
+    s.a.on(.Find { what: .Settings })
+    s.a.on(.Find { what: .Record { id: "tool.paint", old: "P" } })
+    s.a.on(.Find { what: .Caught { key: "B" } })
+    assert s.a.keys.of("tool.paint") == ["B"] && s.a.asks.contains(Ask.Keys)
+    s.a.on(.Find { what: .Record { id: "tool.paint", old: "B" } })
+    s.a.on(.Find { what: .Caught { key: "S" } })
+    // Somebody has it, so nothing changes yet.
+    assert s.a.keys.of("tool.paint") == ["B"] && s.a.keys.of("tool.sketch") == ["S"]
+    s.a.on(.Find { what: .Swap })
+    assert s.a.keys.of("tool.paint") == ["S"] && s.a.keys.of("tool.sketch") == ["B"]
+    s.a.on(.Find { what: .Shut })
+    press(mut s, .Char { ch: 115 }, ui.Mods {})
+    assert s.a.tool is .Paint
+    press(mut s, .Char { ch: 66 }, ui.Mods {})
+    assert s.a.tool is .Sketch
+    // All of it goes back only when asked twice.
+    s.a.on(.Find { what: .Settings })
+    s.a.on(.Find { what: .ResetAll })
+    assert s.a.keys.of("tool.paint") == ["S"]
+    s.a.on(.Find { what: .ResetAll })
+    assert s.a.keys.of("tool.paint") == ["P"] && s.a.keys.own.is_empty()
+}
+
+test "typed and clicked as Windows sends it: the palette, then a key for a command that has none" {
+    let d = desked(opened())
+    d.ctrl(107)
+    d.types("sketc")
+    assert d.s.a.find.field.value == "sketc" && d.s.a.tool is .Select
+    d.key(.Enter)
+    assert d.s.a.tool is .Sketch && d.s.a.find.open is .Shut
+    d.ctrl(44)
+    assert d.s.a.find.open is .Settings
+    d.types("track both ways")
+    // The plus is at the end of the first row.
+    let (vw, vh) = (d.s.a.vw, d.s.a.vh)
+    let (wide, tall) = (std.num.min(820.0, vw - 32.0), std.num.min(640.0, vh - 32.0))
+    let (x, y) = ((vw + wide) / 2.0 - 27.0, (vh - tall) / 2.0 + 94.0 + 8.0 + 15.0)
+    d.drags(x, y, x, y)
+    assert d.s.a.find.recording is .Some(_)
+    d.ctrl(98)
+    assert d.s.a.keys.of("track.both") == ["Ctrl+B"]
+    d.drags(x, y, x, y)
+    d.key(.Char { ch: 112 })
+    assert d.s.a.find.recording is .Some(_) && d.s.a.keys.of("track.both") == ["Ctrl+B"]
+    d.key(.Escape)
+    d.key(.Escape)
+    assert d.s.a.find.open is .Shut && d.s.a.keys.of("tool.paint") == ["P"]
+}

@@ -1,0 +1,28 @@
+namespace store
+
+priv fn clip(id: u64, name: str, first: u64, last: u64) -> core.Clip { core.Clip { id, name: name.clone(), first, last } }
+priv fn said(p: core.Project) -> str { let s = ""; for r in p.ranges { s.push("${r.id}${r.name} ${r.first}-${r.last}; ") }; s }
+
+test "ranges that the owner and an agent made or changed at once are all there" {
+    let base = made(core.Project {}, [.Clip { clip: clip(0, "a", 10, 20) }, .Clip { clip: clip(0, "b", 30, 40) }, .Clip { clip: clip(0, "c", 50, 60) }])
+    let mine = made(base, [.Clip { clip: clip(0, "mine", 70, 80) }, .Reclip { clip: clip(1, "Intro", 10, 20) }, .Unclip { id: 2 }, .Reclip { clip: clip(3, "c", 50, 65) }])
+    let theirs = made(base, [.Clip { clip: clip(0, "theirs", 5, 8) }, .Add { object: point("x", 1.0) }, .Reclip { clip: clip(3, "theirs c", 50, 60) }])
+    let m = merge(base, mine, theirs)
+    // The two new ones had the same number. Where both changed one, mine stays.
+    assert said(m) == "6theirs 5-8; 1Intro 10-20; 3c 50-65; 4mine 70-80; " && m.next == 7 && names(m) == "5x "
+    assert said(merge(base, base, theirs)) == said(theirs) && said(merge(base, mine, base)) == said(mine)
+    // What was deleted while the other changed it stays.
+    let other = made(base, [.Reclip { clip: clip(2, "b!", 30, 40) }])
+    assert said(merge(base, mine, other)).contains("Intro") && said(merge(base, other, mine)).contains("2b! 30-40")
+}
+
+test "the owner's undo leaves an agent's range alone, and words say what was done to one" {
+    let h = owner([.Clip { clip: clip(0, "a", 10, 20) }])
+    let was = h.now.clone()
+    agent(mut h, [.Clip { clip: clip(0, "b", 30, 40) }])
+    assert in_words(was, h.now) == "Added the range b" && h.undo() && said(h.now) == "2b 30-40; " && h.redo() && said(h.now) == "1a 10-20; 2b 30-40; "
+    let b = h.now.clone()
+    assert in_words(b, made(b, [.Reclip { clip: clip(2, "Goal", 30, 40) }])) == "Renamed the range b to Goal"
+    assert in_words(b, made(b, [.Reclip { clip: clip(2, "b", 30, 44) }])) == "Changed the range b" && in_words(b, made(b, [.Unclip { id: 1 }])) == "Deleted the range a"
+    assert !unused(h.now, 1) && !unused(made(core.Project {}, [.Clip { clip: clip(0, "a", 1, 2) }]), 1) && unused(core.Project {}, 1)
+}

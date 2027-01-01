@@ -75,12 +75,14 @@ This is the part that has to feel great, so it comes first. DaVinci Resolve is t
 - **Usable immediately.** You can scrub whatever is built so far. If you jump ahead, FFmpeg starts building from there.
 - **Frame numbers are exact.** Frame 1,000 in the proxy is frame 1,000 in the original.
 - **Tracking never uses the proxy.** It reads the original pixels.
+- **Long videos keep what matters.** The proxy is in parts of about 256 MB. First come the frames around the playhead, then In to Out, the named ranges and whatever is tracked, then the rest. When the disk room for proxies is used up, the part that matters least and wasn't seen for the longest makes way. A frame that isn't there is made from the original when you go to it.
 
 **Settings**
 
 | Setting | Choices | Default |
 |---|---|---|
 | Proxy size | Auto, 720p, 1080p, Original | Auto: times this computer on a real frame, then picks the largest size that keeps up |
+| Disk for proxies | 10, 20, 50 or 100 GB for all videos together | 20 GB |
 | When pictures can't keep up | **Fast:** skip to the newest. **Every frame:** show each one in order, and let the playhead wait | Fast |
 | Sound while scrubbing | On, Off | On |
 
@@ -151,18 +153,22 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | Left / Right, with Shift | Step a frame, or ten |
 | S / P / T / G / D / M | Sketch / Paint / Pattern / Jev / Manual / Media |
 | [ and ], or Ctrl+wheel | Brush size |
-| F2 | Rename |
+| F2 | Rename the selected object or range |
 | Tab, Enter, or a double click | Go inside the object |
 | Shift+Tab, or Shift+Enter | Out one level |
 | Escape | Leaves the tool, then the selection, then one level |
-| I / O | In and out points |
+| I / O / X | In point / out point / clear both |
+| R | Keep In to Out as a named range |
+| Up / Down | The range before / the next one |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C | Copy the selected object's motion for Blender |
 | Ctrl+S / Ctrl+Shift+S | Save the project file / save as another one |
-| Delete | Delete the selected object |
+| Delete | Delete the selected object or range |
 | A video or project file dropped on the window | Opens it. The window lights up and says so while the file is held over it. On the setup screen it waits for Start |
 | A picture dropped on the window | Puts it on the open video, as Media does |
-| F1, or a click on the version at the top right | The card with the version, what's new, and all the keys |
+| Ctrl+K or F1 | Find anything: every command and setting, by any word for it |
+| Ctrl+, | The settings, and all the keys |
+| A click on the version at the top right | What's new |
 
 What's new comes from `CHANGELOG.md`. `tools/news` puts it into the app, and its newest version into the exe.
 
@@ -201,6 +207,13 @@ One function answers "where is this object on this frame?" The viewport, timelin
 **Undo** keeps the earlier project values. What someone else changes is worked into all of them, so undo only moves your own work. **Saving** writes the project as one readable JSON file, automatically, in `%LOCALAPPDATA%\trackertools-blood\projects`, in a folder for each video. Opening the same video brings the work back, also after it was moved. A video can have several projects, each with a name; opening it brings back the one used last, and the menu at its name has the others and New project. The start screen (without a video, or with the Open button) shows the last 12, with a picture. Tracking results are large, so they live in separate files that can be recomputed.
 
 **A project file.** Save as puts everything in one file, `Name.trackertools`: the project, its takes and its tracks, but not the video or added images. It is offered in `Documents/Trackertools`, one folder for all of them. From then on the app works on that file and keeps it up to date by itself. The video's own automatic project stays as it was. The file has a folder of its own in `projects`, where work is saved at once; the file follows a few seconds later, on Ctrl+S and on closing. If the file was changed elsewhere, the file wins and the work here is kept beside it. A file that was changed or removed while open is only written again after Ctrl+S. If the video isn't at its old place, it is looked for beside the file, then asked for once. A file from a newer version is refused and left alone.
+
+**Ranges.** A long recording has a few good moments. Set In and Out, press R, and that is a range, with a name: "Clip 1", until you call it something else. Ranges are thin bars right under the ruler, and take no room while there are none.
+
+- A click makes a range the current one: In and Out are set to it, and the playhead goes to its start. So new paint and patterns are tracked on it, and an export has its frames. A double click also fits the timeline to it.
+- Its ends can be dragged. If it is the current one, In and Out go along.
+- With nothing selected, the sidebar lists all ranges. Going from one to the next is one step of undo, however many there were.
+- Agents are told the ranges, as what matters in the video, and can add one if you ask for it.
 
 ---
 
@@ -328,7 +341,7 @@ tt pin   clip.ttp --object car --frame 240 --at 812,440
 tt track clip.ttp --object car
 ```
 
-**What was built.** `tt-mcp` offers the same work as 18 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
+**What was built.** `tt-mcp` offers the same work as 19 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
 
 **Working together.** You and several agents can be in one project. Everything here goes through the project's folder, there is no server.
 
@@ -349,6 +362,8 @@ The likely split: the model says **what and roughly where** on a few frames, and
 - **Copy for Blender** (Ctrl+C), in the format your Blender add-on already reads. Frames where the thing wasn't seen are left out, and Blender goes straight between their neighbours.
 - **Save for Premiere** writes `clip - Name for Premiere.json` beside the video, in the format the friends' panel in Premiere loads (`cotrack.tracks`, version 3, the first trackertools' own). Frames where the thing wasn't seen are left out. See `docs/PREMIERE.md`.
 - **Save JSON** puts every frame in a file beside the video, with what was seen and what was guessed. It never writes over a file.
+
+**Which frames.** Where In and Out are set, or there are ranges, a small choice above these buttons says what goes out: In to Out, everything, or each range. For each range, Save for Premiere and Save JSON write a file of its own, `clip - Name - Clip 1.json`. The clipboard holds only one thing, so Copy for Blender takes In to Out then. The formats are the same for a part: frame numbers and times count from the start of the video, and the video's length is that of all of it. If the thing isn't there on those frames, nothing is written, and it says so.
 
 **[measured]** A tracked cursor was copied from the window, pasted with your add-on in Blender 5.3, and stood in the middle of the picture in all four frames that were rendered.
 
@@ -381,6 +396,16 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 
 ---
 
+## Commands, settings and keys
+
+One list (`app/commands.blood`, `app/options.blood`) has every command and setting: its name, other words for it, one to three tags, and its keys. The palette, the settings, the keys and the hints on buttons all read that list, so nothing can be missing from one of them.
+
+- **Palette** (Ctrl+K): type, Enter. It lists what was done lately first, and says why something can't be done right now.
+- **Settings** (Ctrl+,): one search for settings and keys. Without a search, everything stands under its first tag. The tags on the left count what is left. "Changed" shows what differs from how the app came.
+- **Searching** forgives typing slips, knows other words ("shortcuts", "opacity"), first letters, and keys ("ctrl+s"). Results stand in the order of how well they fit, never in groups.
+- **Keys** are changed right in the row. If another command has the key, it says which one, and you take it, swap, or leave it. Two commands never share a key.
+- **Changes work at once.** There is no Apply. Every changed row has a button that puts it back. Only the differences are saved, in `settings.txt` and `keys.txt`.
+
 ## 13. Code layout
 
 | Folder | Holds | Touches the outside world? |
@@ -392,6 +417,7 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 | `jev` | Cuts the crops, asks Jev, and keeps the key | Yes |
 | `kit` | Downloads and installs what the app needs, unpacks the one file, connects AI agents | Yes |
 | `store` | The project's folder and the project file, shared by the window and AI agents | Yes |
+| `find` | Searching the list of commands and settings, and who has which key | No |
 | `app` | The window and the timeline. Also runs without a window | Yes |
 | `agent` | The MCP server | Yes |
 | `bench` | Measures the workers on a real clip | Yes |

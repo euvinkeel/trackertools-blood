@@ -11,6 +11,7 @@ namespace agent
 @derive(std.Json) @std.Json(deny_unknown_fields) struct OnFrame { object: u64, frame: u64, to_frame: Option<u64> = .None }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Change { object: u64, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct PutIn { object: u64, inside: Option<u64> = .None, frame: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct NewRange { name: str, first: u64, last: u64 }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Which { object: u64 }
 
 /// As in the window.
@@ -30,6 +31,7 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
         "clear_frame" => d.clear(read<OnFrame>(call)?)?
         "change" => d.change(read<Change>(call)?)?
         "put_inside" => d.put_in(read<PutIn>(call)?)?
+        "add_range" => d.add_range(read<NewRange>(call)?)?
         "delete" => d.delete(read<Which>(call)?.object)?
         "subject" => d.about_subject(read<About>(call)?, d.others())?
         _ => ""
@@ -105,6 +107,16 @@ fn Desk.add_manual(mut d: Desk, a: NewManual) -> str fails { No } {
     let end = d.frames.len() - 1
     let (o, where) = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Manual"), first: a.first ?? 0, last: a.last ?? end, pins: move pins, kind: .Point }, a.inside, a.subject)?
     "Added ${called(o)}, on frames ${o.first} to ${o.last}$where. Between pins it goes a smooth way."
+}
+
+fn Desk.add_range(mut d: Desk, a: NewRange) -> str fails { No } {
+    let _ = d.on(a.last)?
+    if a.first > a.last { fail No.No { why: "first has to come before last." } }
+    let name = if a.name.trim().is_empty() { d.now.range_name() } else { short(a.name.trim(), 60) }
+    // As with objects, so that the owner's next one has another number.
+    d.now.next += 10
+    d.do(.Clip { clip: core.Clip { id: 0, name: name.clone(), first: a.first, last: a.last } })?
+    "Added the range $name, frames ${a.first} to ${a.last}."
 }
 
 fn Desk.add_image(mut d: Desk, a: NewImage, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process } fails { No } {

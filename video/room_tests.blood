@@ -1,0 +1,63 @@
+namespace video
+
+/// 1,000 frames at 10 a second, the first 800 built in four parts of 200.
+priv fn parts() -> Reel {
+    let r = Reel { path: "", dir: "", ours: true, frames: core.Frames { at: [f * 100_000 for f in 0..1000i64] }, spots: [if f < 800 { spot_in(f / 200, f % 200 * 10, 10) } else { core.Spot {} } for f in 0..1000u64], built: 800 }
+    r.parts = [Part { n, size: 2000, used: n + 1 } for n in 0..4u64]
+    r.looks = 4
+    r
+}
+
+test "a picture's place says its file too" {
+    let s = spot_in(7, 123, 45)
+    assert part_of(s) == 7 && offset(s) == 123 && file_of("d", s) == "d/frames-7.bin" && file_of("d", core.Spot { at: 9, len: 1 }) == "d/frames.bin"
+    assert part_called("frames.bin") == .Some(0) && part_called("frames-12.bin") == .Some(12) && part_called("frames-x.bin") is .None && part_called("index.bin") is .None
+}
+
+test "what matters least makes way first, and what is round the playhead never does" {
+    let r = parts()
+    r.want = 300
+    // Part 0 has frames 15 seconds before the playhead, part 3 is 30 seconds after it.
+    assert r.rank(150) == 0 && r.rank(149) == 2 && r.rank(750) == 2 && r.rank(749) == 0
+    assert r.spare(0, 99) is .None
+    r.want = 0
+    assert r.spare(0, 99) == .Some(3) && r.spare(0, 3) is .None && r.spare(2, 99) is .None
+    r.want = 990
+    r.near = [(0, 50)]
+    // Parts 1 and 2 matter less than part 0. Part 2 was looked at just now.
+    r.touch(r.spots[450])
+    assert r.rank(50) == 1 && r.spare(0, 99) == .Some(1) && r.spare(1, 99) == .Some(1)
+    r.forget(1)
+    assert r.built == 600 && r.is_hole(200) && !r.is_hole(199) && r.parts.len() == 3 && r.spare(1, 99) == .Some(3)
+    r.forget(3); r.forget(2)
+    assert r.spare(0, 99) == .Some(0) && r.spare(1, 99) is .None
+}
+
+test "built first is what is round the playhead, then what the owner marked, then the rest if there is room" {
+    let r = parts()
+    r.forget(1)
+    r.want = 850
+    assert r.next_work(true) == .Some((850, 1000)) && r.next_work(false) == .Some((850, 1000))
+    r.want = 190
+    assert r.next_work(true) == .Some((200, 1000)) && r.next_work(false) == .Some((200, 640))
+    r.want = 500
+    assert r.next_work(true) == .Some((800, 1000)) && r.next_work(false) is .None
+    r.near = [(900, 950), (220, 240)]
+    assert r.next_work(false) == .Some((900, 951))
+    r.want = 230
+    assert r.next_work(false) == .Some((230, 680))
+    r.want = 410
+    r.back = true
+    assert r.next_work(false) == .Some((260, 410))
+    r.back = false
+    r.fill(900, 951, spot_in(0, 0, 5))
+    assert r.next_work(false) == .Some((220, 241))
+}
+
+test "a part that is gone is built again, and the others are still there" {
+    let r = parts()
+    let b = r.to_bytes()
+    let q = Reel { path: "", dir: "", parts: [Part { n: 0, size: 2000 }, Part { n: 2, size: 2000 }, Part { n: 3, size: 1000 }] }
+    assert q.from_bytes(b.view_of(), 2000)
+    assert q.built == 500 && q.spots[0] == r.spots[0] && q.is_hole(200) && q.spots[599] == r.spots[599] && q.is_built(699) && q.is_hole(700)
+}

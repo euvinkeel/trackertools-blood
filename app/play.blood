@@ -97,6 +97,7 @@ priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
 /// What the cache is doing, in a few words.
 pub fn App.doing(a: App) -> str {
     if a.frames.len() == 0 { return "" }
+    if a.full && a.built < 1.0 { return "Cached at ${a.tall}p: what you work on" }
     if a.built < 1.0 {
         let left = (1.0 - a.built) * a.frames.len().to_f64() / std.num.max(a.pace, 1.0)
         let speed = if a.pace >= 1.0 { ", ${std.f64.ceil(left).to_u64()} s left" } else { "" }

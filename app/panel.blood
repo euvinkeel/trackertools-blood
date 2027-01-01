@@ -9,10 +9,11 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
     v.row("panel", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
         edge(mut v, "edge", .Fixed { pt: EDGE.to_f32() }, .Fill, .Panel)
         // A list of its own for each thing shown, so a new one starts at the top.
-        v.scroll(if a.on is .Some(id) { "of $id" } else if a.sub.open is .Some(id) { "subject $id" } else { "all" }, ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill, gap: 5.0 }) { mut v =>
+        v.scroll(a.sheet(), ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill, gap: 5.0 }) { mut v =>
             if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) }
-            else if a.subject_open() is .Some(k) { if in_hand(a, mut v, long) { rule(mut v, "r1", long) }; subject_panel(a, mut v, k, long) }
+            else if a.subject_open() is .Some(k) { if a.clips.on is .Some(_) { ranges_list(a, mut v, long) }; if in_hand(a, mut v, long) { rule(mut v, "r1", long) }; subject_panel(a, mut v, k, long) }
             else {
+                ranges_list(a, mut v, long)
                 if in_hand(a, mut v, long) { rule(mut v, "r1", long) }
                 // Inside a sketch, its own settings are at hand without selecting it.
                 else if a.tuned() is .Some(s) && a.h_.now.index(s.0) is .Some(i) {
@@ -27,6 +28,9 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
         }
     }
 }
+
+/// What the sidebar shows, as the name of its list.
+fn App.sheet(a: App) -> str { if a.on is .Some(id) { "of $id" } else if a.sub.open is .Some(id) { "subject $id" } else { "all" } }
 
 /// What the tool in hand will make. False if it has no settings.
 priv fn in_hand(a: App, mut v: ui.View<Msg>, long: f64) -> bool {
@@ -43,11 +47,14 @@ priv fn video_settings(a: App, mut v: ui.View<Msg>, long: f64) {
     let at: u64 = 0
     for i in 0..4u64 { if sizes[i] == a.settings.size { at = i } }
     choice(mut v, "sizes", ["Auto", "720p", "1080p", "Original"], at, long) { i => .Size { to: sizes[i] } }
+    room_setting(a, mut v, long)
     named(mut v, "pictures", "When pictures can't keep up", "", long)
     choice(mut v, "paces", ["Skip some", "Show every one"], if a.settings.pace is .Fast { 0 } else { 1 }, long) { i => .Pace { to: if i == 0 { .Fast } else { .Every } } }
     switch(mut v, "slices", "Sound while scrubbing", a.settings.slices, long, .Slices)
     named(mut v, "bars", "Movement on the timeline's bars", "", long)
     setting(a, mut v, "glow", "Contrast", percent(a.settings.glow), .Glow, long)
+    rule(mut v, "r20", long)
+    action(mut v, "more", "All settings and keys", a.key_of("window.settings"), long, .Find { what: .Settings })
 }
 
 priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
@@ -65,7 +72,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     }
     // Jev's own settings say what it follows.
     if !(kind is .Jev { .. }) && a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
-    if a.within != .Some(id) { action(mut v, "into", "Go inside", "Tab", long, .Into) } else { action(mut v, "leave", "Go out", "Shift+Tab", long, .Up) }
+    if a.within != .Some(id) { action(mut v, "into", "Go inside", a.key_of("object.in"), long, .Into) } else { action(mut v, "leave", "Go out", a.key_of("object.out"), long, .Up) }
     annotate_this(a, mut v, id, long)
     rule(mut v, "r1", long)
 
@@ -108,7 +115,8 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     rule(mut v, "r3", long)
 
     group(mut v, "motion", "Motion")
-    action(mut v, "copy", "Copy for Blender", "Ctrl+C", long, .Copy)
+    cover_choice(a, mut v, long)
+    action(mut v, "copy", "Copy for Blender", a.key_of("out.blender"), long, .Copy)
     action(mut v, "premiere", "Save for Premiere", "", long, .Premiere)
     action(mut v, "save", "Save JSON", "", long, .Save)
     action(mut v, "reveal", "Show in folder", "", long, .Reveal)
@@ -116,7 +124,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     let red = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), hover_bg: .Some(ui.Color.srgb(74u8, 32u8, 34u8, 1.0)), ..bare() })
     v.row("delete", ui.Box { style: red, w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>
         v.text_box("name", "Delete", .Fill, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF07C80, 1.0)), font: small() }))
-        v.text("hint", "Del", words(mut v, FAINT))
+        v.text("hint", a.key_of("object.delete"), words(mut v, FAINT))
     }
     v.on_click(.Delete)
 }

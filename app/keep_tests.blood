@@ -1,0 +1,18 @@
+namespace app
+
+test "what the owner marked and what is tracked is kept ready first, and a whole video marks nothing" {
+    let a = opened()
+    let n = a.frames.len()
+    assert a.marked().is_empty()
+    a.h_.now.in_ = .Some(3)
+    assert a.marked() == [(3, n - 1)]
+    a.h_.now.out = .Some(5)
+    a.h_.now.objects = [core.Object { id: 1, name: "a", first: 0, last: n - 1, kind: .Pattern { looks: [] } }, core.Object { id: 2, name: "b", first: 4, last: 6, kind: .Pattern { looks: [] } }, core.Object { id: 3, name: "c", first: 4, last: 6, kind: .Point }]
+    assert a.marked() == [(3, 5), (4, 6)]
+    a.h_.now.ranges = [core.Clip { id: 9, name: "c", first: 7, last: 9 }]
+    assert a.marked() == [(3, 5), (7, 9), (4, 6)]
+}
+
+test "the room for proxies is kept" {
+    assert Settings.parse("").room == 20 && Settings.parse(Settings { room: 50 }.text()).room == 50
+}

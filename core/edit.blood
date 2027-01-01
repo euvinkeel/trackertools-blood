@@ -42,6 +42,10 @@ namespace core
     /// What the project is called.
     Title { name: str }
     Out { at: Option<u64> }
+    /// Sets In and Out together, or takes both away.
+    Between { at: Option<(u64, u64)> }
+    /// Adds a named range. Changes one: In and Out go along if it is the current one. Takes one away.
+    Clip { clip: Clip }, Reclip { clip: Clip }, Unclip { id: u64 }
 }
 
 /// The project after `c`, for a video of `count` frames, 0 while that isn't known. None if nothing changes or it can't be done.
@@ -183,6 +187,26 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         .Title { name } => { q.name = name.clone() }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
+        .Between { at } => {
+            if at is .Some(r) { let b = std.num.min(r.1, end); if r.0 > b { return .None }; q.in_ = .Some(r.0); q.out = .Some(b) } else { q.in_ = .None; q.out = .None }
+        }
+        .Clip { clip } => {
+            let c = clip.clone()
+            c.id = q.next
+            c.last = std.num.min(c.last, end)
+            if c.first > c.last { return .None }
+            q.next += 1
+            q.ranges.push(move c)
+        }
+        .Reclip { clip } => {
+            let .Some(i) = p.range(clip.id) else { return .None }
+            let c = clip.clone()
+            c.last = std.num.min(c.last, end)
+            if c.first > c.last { return .None }
+            if p.in_ == .Some(p.ranges[i].first) && p.out == .Some(p.ranges[i].last) { q.in_ = .Some(c.first); q.out = .Some(c.last) }
+            q.ranges[i] = move c
+        }
+        .Unclip { id } => { if p.range(id) is .None { return .None }; q.ranges.retain { r => r.id != id } }
     }
     q.tidy()
     if q == p { return .None }
@@ -196,6 +220,9 @@ pub struct History { pub now: Project = Project {}, past: Vec<Project> = [], fut
 /// Is `n` only other words for the note there is?
 priv fn Project.worded(p: Project, n: Note) -> bool { let .Some(i) = p.note(n.id) else { return false }; let q = p.notes[i].clone(); q.text = n.text.clone(); q == n }
 
+/// Is `c` only another name for the range there is?
+priv fn Project.renamed(p: Project, c: Clip) -> bool { let .Some(i) = p.range(c.id) else { return false }; p.ranges[i].first == c.first && p.ranges[i].last == c.last }
+
 /// Is `s` only another name for the subject there is, or only other words about it?
 priv fn Project.worded_as(p: Project, s: Subject) -> bool {
     let .Some(i) = p.subject(s.id) else { return false }
@@ -205,11 +232,11 @@ priv fn Project.worded_as(p: Project, s: Subject) -> bool {
     named == s || told == s
 }
 
-/// Does `c` as one step. False if nothing changed. Typing a name, or the words of a note or a subject, is one step, however many letters it has.
+/// Does `c` as one step. False if nothing changed. Typing a name, or the words of a note or a subject, is one step, however many letters it has. So is going from range to range.
 pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
     let .Some(next) = h.now.after(c, count) else { return false }
     // No object has the number 0, so that is the project's own name.
-    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, .Resubject { subject } => if h.now.worded_as(subject) { .Some(subject.id) } else { .None }, _ => .None }
+    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, .Resubject { subject } => if h.now.worded_as(subject) { .Some(subject.id) } else { .None }, .Reclip { clip } => if h.now.renamed(clip) { .Some(clip.id) } else { .None }, .Between { .. } => .Some(std.u64.MAX), _ => .None }
     let same = typed is .Some(_) && h.naming == typed
     h.naming = typed
     if !h.held && !same { h.keep() }
@@ -261,7 +288,7 @@ pub fn History.put(mut h: History, p: Project) -> bool {
 }
 
 /// What someone else did is worked into the steps, which can leave one with nothing in it. Those are passed over.
-priv fn alike(a: Project, b: Project) -> bool { a.objects == b.objects && a.subjects == b.subjects && a.notes == b.notes && a.in_ == b.in_ && a.out == b.out && a.name == b.name }
+priv fn alike(a: Project, b: Project) -> bool { a.objects == b.objects && a.subjects == b.subjects && a.notes == b.notes && a.ranges == b.ranges && a.in_ == b.in_ && a.out == b.out && a.name == b.name }
 
 pub fn History.undo(mut h: History) -> bool {
     if h.held { return false }

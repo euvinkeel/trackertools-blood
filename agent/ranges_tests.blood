@@ -1,0 +1,39 @@
+namespace agent
+
+test "an agent is told the owner's ranges, adds one, and takes it back" {
+    let d = sample()
+    assert d.moments() == ""
+    let _ = d.add_range(NewRange { name: "Goal", first: 50, last: 80 })?
+    let _ = d.add_range(NewRange { name: " ", first: 10, last: 20 })?
+    d.now.in_ = .Some(10)
+    d.now.out = .Some(20)
+    assert d.moments() == "The owner set In to frame 10.\nThe owner set Out to frame 20.\nThe ranges that matter to the owner: Clip 1, frames 10 to 20; Goal, frames 50 to 80.\n"
+    assert (try d.add_range(NewRange { name: "x", first: 9, last: 300 })) is .Err(_) && (try d.add_range(NewRange { name: "x", first: 9, last: 8 })) is .Err(_)
+    let before = d.now.clone()
+    let _ = d.add_range(NewRange { name: "Save", first: 90, last: 99 })?
+    d.steps.push((move before, d.now.clone()))
+    assert d.undo()?.contains("the range Save is gone") && d.now.ranges.len() == 2
+}
+
+test "an export of some frames says which, is called after the range it is, and writes nothing where there is nothing" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let d = sample()
+        d.path = "${temp.path().replace("\\", "/")}/clip.mp4"
+        let stem = "${temp.path().replace("\\", "/")}/clip - Eye"
+        let _ = d.add_manual(NewManual { pins: [Spot { frame: 10, x: 100.0, y: 100.0 }], name: .Some("Eye"), last: .Some(99) })?
+        let id = d.now.objects[0].id
+        let _ = d.add_range(NewRange { name: "Goal", first: 50, last: 80 })?
+        assert d.export(Out { object: id })? == "Saved $stem.json, with all frames, 0 to 299."
+        d.now.in_ = .Some(200)
+        assert d.export(Out { object: id, format: "premiere" })? == "Saved $stem for Premiere.json, with all frames, 0 to 299. The owner's In to Out is frames 200 to 299: give first and last to write only those."
+        assert d.export(Out { object: id, first: .Some(50), last: .Some(80) })? == "Saved $stem - Goal.json, with frames 50 to 80. The owner's In to Out is frames 200 to 299: give first and last to write only those."
+        let text = std.sys.Fs.read_text("$stem - Goal.json")?
+        assert text.contains("\"frame\": 50,") && text.contains("\"frame\": 80,") && !text.contains("\"frame\": 49,") && !text.contains("\"frame\": 81,")
+        let r = try d.export(Out { object: id, first: .Some(200), last: .Some(299) })
+        let assert .Err(No.No { why }) = r
+        assert why.contains("isn't there on frames 200 to 299, so nothing was written")
+        assert (try d.export(Out { object: id, first: .Some(300) })) is .Err(_) && !(std.sys.Fs.exists("$stem (2).json") ?? true)
+    }
+}

@@ -52,6 +52,12 @@ priv fn hour() -> App {
         took("draw everything", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
         s.a.on = .None
         took("draw, nothing selected", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        let plain = s.a.h_.now.clone()
+        for i in 0..40u64 { let _ = s.a.do(.Clip { clip: core.Clip { id: 0, name: "Clip $i", first: i * 5000, last: i * 5000 + 1500 } }) }
+        took("draw, with 40 ranges", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
+        took("from range to range, and what follows from it", 30) { => s.a.on(.Clip { what: .Beside { back: false } }); s.a.work() }
+        s.a.on(.Escape)
+        s.a.h_.now = move plain
         let full = std.mem.replace(mut s.a.paths, core.Paths {})
         took("draw, nothing tracked yet", 30) { => w.invalidate(); let _ = w.step(s, mut sh, ui.OutlineText {}) }
         let some = std.mem.replace(mut s.a.h_.now, core.Project {})

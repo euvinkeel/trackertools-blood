@@ -1,0 +1,25 @@
+/// What of the video is kept ready on the disk. All of a short one is. Of a long one it is what is round the playhead, what the owner marked, and as much of the rest as fits.
+namespace app
+
+/// How many gigabytes all proxies may have together.
+priv const ROOMS: [u64; 4] = [10, 20, 50, 100]
+
+/// The stretches of frames that matter, the most important first: from In to Out, the named ranges, what Jev was shown, and where something is tracked.
+fn App.marked(a: App) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let n = a.frames.len()
+    if n == 0 { return out }
+    let add: fn(mut Vec<(u64, u64)>, u64, u64, u64) = { mut all, from, to, n => if from <= to && from < n && (from > 0 || to + 1 < n) { all.push((from, std.num.min(to, n - 1))) } }
+    if a.h_.now.in_ is .Some(_) || a.h_.now.out is .Some(_) { add(mut out, a.h_.now.in_ ?? 0, a.h_.now.out ?? (n - 1), n) }
+    for r in a.h_.now.ranges { add(mut out, r.first, r.last, n) }
+    for o in a.h_.now.objects { if o.kind is .Jev { looks, .. } { for e in looks { add(mut out, e.frame, e.frame, n) } } }
+    for o in a.h_.now.objects { if o.tracked() { add(mut out, o.first, o.last, n) } }
+    out
+}
+
+priv fn room_setting(a: App, mut v: ui.View<Msg>, long: f64) {
+    named(mut v, "room", "Disk for proxies", "", long)
+    let at: u64 = 1
+    for i in 0..ROOMS.len() { if ROOMS[i] == a.settings.room { at = i } }
+    choice(mut v, "rooms", ["10 GB", "20 GB", "50 GB", "100 GB"], at, long) { i => .Room { to: ROOMS[i] } }
+}

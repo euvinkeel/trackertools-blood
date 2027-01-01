@@ -12,7 +12,7 @@ pub fn title(p: core.Project, n: u64) -> str { if p.name.trim().is_empty() { "Pr
 /// Did somebody give it a name?
 pub fn named(p: core.Project, n: u64) -> bool { title(p, n) != "Project $n" }
 /// Nothing was ever made in it, and it has no name. Numbers are never used twice, so the next one tells.
-pub fn unused(p: core.Project, n: u64) -> bool { p.next == 1 && p.objects.is_empty() && p.subjects.is_empty() && p.in_ is .None && p.out is .None && !named(p, n) }
+pub fn unused(p: core.Project, n: u64) -> bool { p.next == 1 && p.objects.is_empty() && p.subjects.is_empty() && p.ranges.is_empty() && p.in_ is .None && p.out is .None && !named(p, n) }
 
 /// All projects of a video, by number. One that can't be read has its number for a name.
 pub fn sisters(root: str, path: str) -> Vec<Sister> needs { std.sys.Fs } {

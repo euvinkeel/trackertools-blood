@@ -60,7 +60,7 @@ priv fn fits(r: Row, at: u64, asked: str) -> Option<Hit> {
     let score = sum / need.len().to_f64()
     for k in r.keys { if plain(k) == asked { score = std.num.max(score, 90.0) } }
     if name == asked { score += 100.0 } else if name.starts_with(asked) { score += 50.0 }
-    for s in r.also.split(",") { if plain(s.trim()) == asked { score += 90.0; via = s.trim().clone(); break } }
+    for s in r.also.split(",") { if plain(s.trim()) == asked { score += 75.0; via = s.trim().clone(); break } }
     .Some(Hit { row: at, score, via, marks })
 }
 

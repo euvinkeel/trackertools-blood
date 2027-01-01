@@ -11,7 +11,7 @@ pub fn main() -> u8 {
         let root = store.home()
         let _ = win.Os.timer_fine(1)
         defer { let _ = win.Os.timer_normal(1) }
-        let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? "") }
+        let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? ""), keys: find.Keys.parse(first_keys(), std.sys.Fs.read_text("$root/keys.txt") ?? "") }
         a.player.pace = a.settings.pace
         let check = Check { on: args.len() > 1 && args[1] == "--check", shots: if args.len() > 2 { args[2].clone() } else { "" } }
         let puppet = Puppet { on: args.contains("--headless"), sound: std.sys.Env.var("TT_SOUND") ?? "" }
@@ -59,7 +59,7 @@ pub fn main() -> u8 {
 fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store, box: std.sync.Mutex<kit.Board>, mcp: str, mut door: win.Door) -> Option<Going>
     needs { ui.WindowHost, win.Os, win.Mine, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let path = way.video.clone()
-    let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
+    let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty(), most: a.settings.room * 1_000_000_000 })
     let desk = std.sync.Mutex.new(Desk { stop: path.is_empty() })
     let board = std.sync.Mutex.new(track.Board { stop: path.is_empty() })
     let sheet = std.sync.Mutex.new(track.Sheet { stop: path.is_empty() })
@@ -108,7 +108,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.jev_start(phone.has_key(), shop.dir, again)
     board.with { mut b => b.dir = "${shop.dir}/traces" }
     // The picture stays up until there is a new one.
-    if !same { a.w = 0; a.h = 0; a.tall = 0; a.built = 0.0 }
+    if !same { a.w = 0; a.h = 0; a.tall = 0; a.built = 0.0; a.full = false }
     a.sharp = false
     a.told = .None
     a.home = path.is_empty()
@@ -148,7 +148,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if a.setup || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
+            r.set_idle_wait_ms(if a.setup || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
             if !puppet.turn(a, mut r, lines) { break }
             let came: Option<str> = if puppet.on { puppet.let_go() } else { door.dropped() }
             if came is .Some(file) { a.dropped(file) }
@@ -162,6 +162,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             for ask in std.mem.replace(mut a.asks, []) {
                 match ask {
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
+                    .Keys => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/keys.txt", a.keys.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save the keys to $root.") } } }
                     .Get { film, dots } => box.with { mut b => if film { b.want(.Film) }; if dots { b.want(.Dots) } }
                     .Join { i } => box.with { mut b => b.connect.push(i) }
                     .Words => {
@@ -177,7 +178,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                             let ok = false
                             if puppet.on { puppet.copied = m.0.clone(); ok = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(m.0) } }
                             if ok { a.note = "Copied for Blender: ${m.1}" } else { a.trouble = .Some("Windows didn't let the motion be copied. Try again.") }
-                        } else { a.trouble = .Some("There is no motion to copy yet.") }
+                        } else { a.trouble = .Some(a.no_motion("copy")) }
                     }
                     .Save => save_json(mut a, path, false)
                     .Premiere => save_json(mut a, path, true)
@@ -341,6 +342,8 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         }
         if q.spots.len() > 0 {
             a.built = q.built.to_f64() / q.spots.len().to_f64()
+            a.full = q.full
+            q.near = a.marked()
             if s.paced_at == 0 || now - s.paced_at > 500_000_000 {
                 if s.paced_at > 0 { a.pace = std.num.max(q.built.to_i64() - s.paced_built.to_i64(), 0).to_f64() * 1_000_000_000.0 / (now - s.paced_at).to_f64() }
                 s.paced_built = q.built; s.paced_at = now

@@ -2,6 +2,8 @@
 namespace app
 
 @derive(Copy, Eq) pub struct Settings { pub size: core.Size = .Auto, pub pace: core.Pace = .Fast, pub slices: bool = true, pub drive: bool = true, pub feel: core.Feel = core.Feel {}, pub brush: f64 = 0.04, pub dots: u64 = 200
+    /// How many gigabytes the proxies of all videos may have.
+    pub room: u64 = 20
     /// How loud, from 0 to 1. `mute` keeps it.
     pub loud: f64 = 0.7, pub mute: bool = false
     /// How slow and how fast auto speed may go, and how soon it finds something hard.
@@ -10,13 +12,15 @@ namespace app
     pub reach: f64 = 0.4
     /// How much brighter a bar is where the thing moves fast, from 0 to 1.
     pub glow: f64 = 0.7
+    /// Which frames go out.
+    pub cover: Cover = .InOut
     /// Which sidebars are open, their widths, and the height of the tracks, 0 for as high as they need.
     pub tree: bool = true, pub panel: bool = true, pub left: f64 = 210.0, pub right: f64 = 250.0, pub low: f64 = 0.0
 }
 
 pub fn Settings.text(s: Settings) -> str {
     let size = match s.size { .Auto => "auto", .P720 => "720", .P1080 => "1080", .Original => "original" }
-    "proxy $size\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nglow ${s.glow}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.tree { "" } else { "\nlist off" }}${if s.panel { "" } else { "\npanel off" }}\nleft ${s.left}\nright ${s.right}\ntracks ${s.low}\n"
+    "proxy $size\nframes ${match s.cover { .InOut => "in-out", .All => "all", .Each => "each" }}\nroom ${s.room}\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nglow ${s.glow}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.tree { "" } else { "\nlist off" }}${if s.panel { "" } else { "\npanel off" }}\nleft ${s.left}\nright ${s.right}\ntracks ${s.low}\n"
 }
 
 /// Reads what `text` wrote. Anything it doesn't know keeps its default.
@@ -27,6 +31,8 @@ pub fn Settings.parse(text: str) -> Settings {
             "proxy 720" => { s.size = .P720 }
             "proxy 1080" => { s.size = .P1080 }
             "proxy original" => { s.size = .Original }
+            "frames all" => { s.cover = .All }
+            "frames each" => { s.cover = .Each }
             "pictures every" => { s.pace = .Every }
             "scrub-sound off" => { s.slices = false }
             "slow-down off" => { s.drive = false }
@@ -35,6 +41,7 @@ pub fn Settings.parse(text: str) -> Settings {
             "panel off" => { s.panel = false }
             _ => {
                 if line.starts_with("brush ") { s.brush = std.num.clamp(std.num.parse_f64(line[6..line.len()].trim()) ?? s.brush, 0.001, 0.5) }
+                if line.starts_with("room ") { s.room = std.num.clamp(line[5..line.len()].trim().parse_u64() ?? s.room, 1, 10_000) }
                 if line.starts_with("dots ") { s.dots = std.num.clamp(line[5..line.len()].trim().parse_u64() ?? s.dots, LEAST, MOST) }
                 s.loud = std.num.clamp(after(line, "volume ") ?? s.loud, 0.0, 1.0)
                 s.pacing.slowest = std.num.clamp(after(line, "slowest ") ?? s.pacing.slowest, 0.1, 1.0)

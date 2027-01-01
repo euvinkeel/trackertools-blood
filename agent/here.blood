@@ -147,6 +147,7 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
     let on = match fs.len() { 0 => if g.frame is .Some(f) { "frame $f" } else { "" }, 1 => "frame ${fs[0]}", _ => "${fs.len()} frames" }
     let from = if fs.len() > 1 { "frames ${fs[0]} to ${fs[fs.len() - 1]}" } else { on.clone() }
     let it = if g.object is .Some(id) { let n = label(now, id); short(if n.is_empty() { label(was, id) } else { n }, 30) } else { "" }
+    if tool == "add_range" { let n = short((g.name ?? "").trim(), 30); return Deed { at: "Adding a range", did: if n.is_empty() { "Added a range" } else { "Added the range $n" } } }
     let plain = tool.starts_with("add_") && g.object is .None
     if plain {
         let what = if g.name is .Some(n) { short(n, 30) } else { match tool { "add_paint" => "paint", "add_pattern" => "a pattern", "add_image" => "a picture", _ => "something by hand" } }

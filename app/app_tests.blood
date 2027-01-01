@@ -22,18 +22,18 @@ test "Ctrl+O asks for a video, as Windows sends it" {
     assert s.a.asks.contains(Ask.Open)
 }
 
-test "F1 and Escape open and shut the card about the app, also on the start screen" {
-    for home in [false, true] {
+test "F1 and Ctrl+K open the palette, also on the start screen, and it holds the other keys back" {
+    for home in [false, true] { for open in [(ui.KeyIn.F { n: 1u8 }, ui.Mods {}), (ui.KeyIn.Char { ch: 107 }, ui.Mods { cmd: true })] {
         let s = Bare { a: App { settings: Settings.parse("") } }
         s.a.home = home
-        for shut in [ui.KeyIn.Escape, ui.KeyIn.F { n: 1u8 }] {
-            press(mut s, .F { n: 1u8 }, ui.Mods {})
-            assert s.a.about is .News
+        for shut in [(ui.KeyIn.Escape, ui.Mods {}), open] {
+            press(mut s, open.0, open.1)
+            assert s.a.find.open is .Palette
             press(mut s, .Char { ch: 112 }, ui.Mods {})
-            press(mut s, shut, ui.Mods {})
-            assert s.a.about is .Shut && s.a.tool is .Select && s.a.home == home
+            press(mut s, shut.0, shut.1)
+            assert s.a.find.open is .Shut && s.a.tool is .Select && s.a.home == home
         }
-    }
+    } }
 }
 
 test "the player's keys work with Caps Lock on or off" {

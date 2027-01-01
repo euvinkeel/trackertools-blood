@@ -31,14 +31,15 @@ priv fn dying(t: Tools, dir: str, args: Vec<str>) -> Tools needs { std.sys.Fs, s
 }
 
 /// Runs the workers on `path` until `over`, for at most 8 seconds, and returns how it ended.
-priv fn work(t: Tools, path: str, root: str, over: |Reel| -> bool, free: |str| -> Option<u64>) -> Reel needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let reel = std.sync.Mutex.new(Reel { path: path.clone(), dir: "" })
+priv fn work(t: Tools, path: str, root: str, over: |Reel| -> bool, free: |str| -> Option<u64>) -> Reel needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } { work_on(t, Reel { path: path.clone(), dir: "" }, root, { mut r => over(r) }, free) }
+priv fn work_on(t: Tools, move r: Reel, root: str, over: |mut Reel| -> bool, free: |str| -> Option<u64>) -> Reel needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let reel = std.sync.Mutex.new(r)
     let wake = std.sync.Channel.new<u8>(8)
     scope {
         let a = fork { build(reel, t, root, .P720, free) }
         let b = fork { listen(reel, t) }
         let c = fork { decode(reel, wake) }
-        for _ in 0..1600u64 { if (reel.with { mut r => over(r) }) { break }; let _ = wake.try_send(1u8); nap(5) }
+        for _ in 0..1600u64 { if (reel.with { mut r => over(mut r) }) { break }; let _ = wake.try_send(1u8); nap(5) }
         reel.with { mut r => r.stop = true }
         wake.close()
         a.join_ok(); b.join_ok(); c.join_ok()
@@ -137,7 +138,7 @@ test "a damaged proxy picture is built again" {
         for f in 0..60u64 { assert q.spots[f] != r.spots[f] }
     }
     // Damaged again, it is given up.
-    let r = Reel { path: "", dir: "", spots: [core.Spot { at: 0, len: 5 }, core.Spot { at: 5, len: 5 }], built: 2 }
+    let r = Reel { path: "", dir: "", ours: true, spots: [core.Spot { at: 0, len: 5 }, core.Spot { at: 5, len: 5 }], built: 2 }
     r.spoil(0, core.Spot { at: 9, len: 5 })
     assert r.built == 2
     r.spoil(0, r.spots[0])
@@ -156,7 +157,7 @@ test "the proxy stops while the disk is nearly full" {
         clip(t, ["-f", "lavfi", "-i", "nullsrc=s=1920x1080:r=30:d=0.5,noise=alls=100:allf=t", "-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"], "$dir/a.mov")
         clip(t, ["-stream_loop", "19", "-i", "$dir/a.mov", "-c", "copy"], "$dir/b.mov")
         let asked = std.sync.Atomic.new(0u64)
-        let r = work(t, "$dir/b.mov", dir, { r => r.trouble is .Some(_) }, { _ => if asked.fetch_add(1, .SeqCst) == 0 { .Some(11_000_000_000) } else { .Some(1_000_000) } })
+        let r = work_on(t, Reel { path: "$dir/b.mov", dir: "", each: 20_000_000 }, dir, { r => r.trouble is .Some(_) }, { _ => if asked.fetch_add(1, .SeqCst) == 0 { .Some(11_000_000_000) } else { .Some(1_000_000) } })
         let _ = std.sync.Atomic.into_inner(move asked)
         assert r.trouble is .Some(_) && r.built > 0 && r.built < r.spots.len()
     }
@@ -204,5 +205,32 @@ test "closing doesn't wait for ffprobe" {
         }
         let _ = std.sync.Mutex.into_inner(move reel)
         assert waited && took < 1_000_000_000
+    }
+}
+
+test "a video that doesn't fit has what is looked at and what was marked, and old parts make way" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(t) = find_tools("") else { return }
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        let dir = home.path()
+        // Ten minutes at 5 frames a second. All of it has about 20 MB.
+        clip(t, ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=5:d=600", "-c:v", "mjpeg", "-g", "1", "-pix_fmt", "yuvj420p"], "$dir/a.mov")
+        let stage: u64 = 0
+        let sizes: Vec<u64> = []
+        let r = work_on(t, Reel { path: "$dir/a.mov", dir: "", most: 8_000_000, each: 1_000_000 }, dir, { mut r =>
+            if r.spots.is_empty() { return false }
+            let all: fn(Reel, u64, u64) -> bool = { r, a, b => for f in a..b { if !r.is_built(f) { return false } }; true }
+            if stage == 0 && r.full { sizes.push(r.size()); stage = 1; r.near = [(2000, 2300)] }
+            else if stage == 1 && all(r, 2000, 2301) { sizes.push(r.size()); stage = 2; r.want = 2900 }
+            else if stage == 2 && all(r, 2900, 3000) && all(r, 2000, 2301) { sizes.push(r.size()); stage = 3 }
+            stage == 3 && r.saved
+        }, { _ => .None })
+        assert stage == 3 && r.trouble is .None && r.built < 3000
+        for s in sizes { assert s <= 9_000_000 }
+        // No file is left that no picture is in, and what is said to be there is.
+        let parts = parts_in(r.dir)
+        assert parts.len() == r.parts.len()
+        for f in [2000u64, 2150, 2300, 2950] { let px: Vec<u8> = []; assert picture(file_of(r.dir, r.spots[f]), r.spots[f], mut px) == .Some((320, 180)) }
     }
 }

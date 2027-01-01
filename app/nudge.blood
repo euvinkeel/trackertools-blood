@@ -125,7 +125,7 @@ priv fn hill(a: App, mut c: ui.canvas.Ctx, rows: core.Rows) {
     if a.grab is .Dot { id, frame, moved: true, .. } && a.mend.reach > 0.0 { p = (id, frame, 0.0, 0.0); reach = a.mend.reach * a.frames.rate() }
     let .Some(i) = a.h_.now.index(p.0) else { return }
     let .Some(row) = rows.row(i) else { return }
-    let foot = rows.y(row) - HEAD + rows.each - 4.0
+    let foot = rows.y(row) - rows.top + rows.each - 4.0
     let top = rows.each - 8.0
     let mid = p.1.to_f64() + 0.5
     let was = (a.lens.x(mid - reach - 1.0), foot)

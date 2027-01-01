@@ -337,7 +337,7 @@ priv fn strips(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64
             let i = rows.all[row]
             let id = a.h_.now.objects[i].id
             let far = if a.within is .Some(w) { id != w && !a.h_.now.above(id).contains(w) } else { false }
-            for r in a.hand_runs(i, apart) { all.push((r.0, r.1, rows.y(row) - HEAD + rows.each, if far || a.h_.now.objects[i].hidden { 0.4 } else { 1.0 })) }
+            for r in a.hand_runs(i, apart) { all.push((r.0, r.1, rows.y(row) - rows.top + rows.each, if far || a.h_.now.objects[i].hidden { 0.4 } else { 1.0 })) }
         }
         if all.len() <= 500 { break }
     }
@@ -359,7 +359,7 @@ priv fn strips(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64
     let .Some(i) = a.h_.now.index(h.0) else { return }
     let .Some(row) = rows.row(i) else { return }
     let (l, t) = a.strip_ends((h.1, h.2))
-    let y = rows.y(row) - HEAD + rows.each
+    let y = rows.y(row) - rows.top + rows.each
     v.canvas("strip-ends", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
         for q in [(l, true), (t, false)] {
             let on = q.1 == h.3

@@ -38,9 +38,10 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         guest_card(a, mut v)
         project_menu(a, mut v)
         if !(a.about is .Shut) { about(a, mut v) }
+        match a.find.open { .Shut => {}, .Palette => palette(a, mut v), .Settings => settings_card(a, mut v) }
         if a.held is .Some(f) { held_over(a, mut v, f) }
     }
-    keys(mut v)
+    if a.find.open is .Shut { all_keys_of(a, mut v) }
 }
 
 /// A message too long for its row, whole, just above it.
@@ -50,56 +51,5 @@ priv fn all_of(a: App, mut v: ui.View<Msg>, text: str) {
     v.col("whole", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: false }), w: .Fill, h: .Fixed { pt: (TOP + a.room() - 6.0).to_f32() }, justify: .End, align: .End, pad: ui.Insets { right: 12.0 } }) { mut v =>
         v.decorative()
         v.stack("card", ui.Box { style: card, w: .Fixed { pt: wide.to_f32() }, h: .Hug }) { mut v => v.text_box("text", text, .Fill, .Hug, words(mut v, BRIGHT)) }
-    }
-}
-
-priv fn keys(mut v: ui.View<Msg>) {
-    let none = ui.Mods {}
-    let shift = ui.Mods { shift: true }
-    // On Windows, `cmd` is the Ctrl key. `ctrl` never comes.
-    let ctrl = ui.Mods { cmd: true }
-    v.key(.Space, none, .Toggle)
-    v.key(.Left, none, .Step { by: -1 })
-    v.key(.Right, none, .Step { by: 1 })
-    v.key(.Left, shift, .Step { by: -10 })
-    v.key(.Right, shift, .Step { by: 10 })
-    v.key(.Home, none, .Edge { end: false })
-    v.key(.End, none, .Edge { end: true })
-    v.key(.Delete, none, .Mend { what: .Del })
-    v.key(.Backspace, none, .Mend { what: .Del })
-    v.key(.Escape, none, .Escape)
-    v.key(.F { n: 1u8 }, none, .About { to: .News })
-    v.key(.Enter, none, .Into)
-    v.key(.Enter, shift, .Up)
-    v.key(.Tab, none, .Into)
-    v.key(.Tab, shift, .Up)
-    v.key(.Char { ch: 111 }, ctrl, .Open)
-    v.key(.Char { ch: 115 }, ctrl, .Keep)
-    v.key(.Char { ch: 115 }, ui.Mods { cmd: true, shift: true }, .KeepAs)
-    v.key(.Char { ch: 122 }, ctrl, .Undo)
-    v.key(.Char { ch: 99 }, ctrl, .Copy)
-    v.key(.Char { ch: 121 }, ctrl, .Redo)
-    v.key(.Char { ch: 122 }, ui.Mods { cmd: true, shift: true }, .Redo)
-    v.key(.Char { ch: 44 }, none, .Speed { up: false })
-    v.key(.Char { ch: 46 }, none, .Speed { up: true })
-    v.key(.Char { ch: 91 }, none, .Knob { what: .Brush, up: false })
-    v.key(.Char { ch: 93 }, none, .Knob { what: .Brush, up: true })
-    // Small letters, and capitals for when Caps Lock is on.
-    for caps in [0u32, 32u32] {
-        v.key(.Char { ch: 106u32 - caps }, none, .Shuttle { back: true })
-        v.key(.Char { ch: 107u32 - caps }, none, .Toggle)
-        v.key(.Char { ch: 108u32 - caps }, none, .Shuttle { back: false })
-        v.key(.Char { ch: 105u32 - caps }, none, .In)
-        v.key(.Char { ch: 111u32 - caps }, none, .Out)
-        v.key(.Char { ch: 113u32 - caps }, none, .Speed { up: false })
-        v.key(.Char { ch: 101u32 - caps }, none, .Speed { up: true })
-        v.key(.Char { ch: 100u32 - caps }, none, .Use { tool: .Point })
-        v.key(.Char { ch: 115u32 - caps }, none, .Use { tool: .Sketch })
-        v.key(.Char { ch: 112u32 - caps }, none, .Use { tool: .Paint })
-        v.key(.Char { ch: 116u32 - caps }, none, .Use { tool: .Pattern })
-        v.key(.Char { ch: 103u32 - caps }, none, .Use { tool: .Jev })
-        v.key(.Char { ch: 109u32 - caps }, none, .Media)
-        v.key(.Char { ch: 110u32 - caps }, none, .Use { tool: .Note })
-        v.key(.Char { ch: 118u32 - caps }, none, .Use { tool: .Select })
     }
 }

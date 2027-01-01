@@ -13,10 +13,10 @@ test "the app's list of news is CHANGELOG.md, and the exe has its version" {
 
 test "the card about the app holds everything else back until it is shut" {
     let a = opened()
-    a.on(.About { to: .Keys })
+    a.on(.About { to: .News })
     a.on(.Toggle)
     a.on(.Use { tool: .Paint })
-    assert a.about is .Keys && a.tool is .Select && !(a.player.motion is .Play { .. })
+    assert a.about is .News && a.tool is .Select && !(a.player.motion is .Play { .. })
     a.on(.Escape)
     assert a.about is .Shut
     a.on(.Use { tool: .Paint })

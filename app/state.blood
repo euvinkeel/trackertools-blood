@@ -6,12 +6,14 @@ namespace app
 pub enum Msg {
     /// The start screen, or back from it; and going on with one of what is on it.
     Home, GoOn { i: u64 }
-    /// The card with the version, what's new and the keys.
+    /// The card with the version and what's new.
     About { to: About }
+    /// The palette and the settings.
+    Find { what: Finding }
     Open
     /// Saves the project's file, or asks for a new one.
     Keep, KeepAs
-    Size { to: core.Size }, Pace { to: core.Pace }, Slices
+    Room { to: u64 }, Size { to: core.Size }, Pace { to: core.Pace }, Slices
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     // The mouse on the picture and on the timeline, in points from that area's corner.
     Press { x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods }, Move { x: f64, y: f64, mods: ui.Mods }, Let, Look { x: f64, y: f64, by: f64, mods: ui.Mods }
@@ -22,6 +24,8 @@ pub enum Msg {
     Free
     Named
     Undo, Redo, In, Out, Escape
+    /// A named range, and In and Out together.
+    Clip { what: Clipped }
     Speed { up: bool }, Knob { what: Knob, up: bool }, Drive
     /// Takes the paint off this frame.
     Rub
@@ -51,6 +55,8 @@ pub enum Msg {
     Into, Dive { x: f64, y: f64 }, Up, Within { id: Option<u64> }
     /// The selected object's motion, to the clipboard for Blender or to a file.
     Copy, Save, Premiere
+    /// Which frames of it.
+    Cover { to: Cover }
     /// Opens the folder with the file written last, or with the video.
     Reveal
     /// Something in Jev's settings.
@@ -62,7 +68,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -87,6 +93,8 @@ pub enum Msg {
     Dot { id: u64, frame: u64, x: f64, y: f64, sx: f64, sy: f64, moved: bool }
     /// An end of a stretch by hand, from frame `from` to `to`, held at `x` on the timeline.
     Hand { id: u64, from: u64, to: u64, left: bool, x: f64, moved: bool }
+    /// An end of a range, held at `x` on the timeline.
+    Range { id: u64, left: bool, x: f64, moved: bool }
     /// A corner of an image: its place when taken, and the mouse then.
     Corner { id: u64, at: core.Pose, x: f64, y: f64 }
     /// Something is followed by hand.
@@ -127,6 +135,8 @@ pub struct App {
     /// The rate the file states, as a fraction, or 0 of 1.
     pub fps: (u64, u64) = core.NO_RATE
     pub built: f64 = 0.0
+    /// No more of it is built for now: there is no room.
+    pub full: bool = false
     /// Frames made ready each second, lately.
     pub pace: f64 = 0.0
     pub sharp: bool = false
@@ -159,6 +169,9 @@ pub struct App {
     pub mouse: Option<(f64, f64)> = .None
     /// How far the bars are scrolled up.
     pub rolled: f64 = 0.0
+    /// The keys as the owner wants them, and the palette and the settings that show them.
+    pub keys: find.Keys = find.Keys { first: first_keys(), own: [] }
+    pub find: Finder = Finder {}
     /// The start screen is up. What is on it, the time it is, in nanoseconds, and the video to go on with.
     pub home: bool = false
     pub lately: Vec<Lately> = []
@@ -200,6 +213,7 @@ pub struct App {
     pub around: Around = Around {}
     pub mend: Mending = Mending {}
     pub noting: Noting = Noting {}
+    pub clips: Clips = Clips {}
     pub sub: Annotating = Annotating {}
     pub binder: Binder = Binder {}
     /// The setup screen is up, over everything else. What it knows.
@@ -226,7 +240,7 @@ pub const RULER: f64 = 26.0
 /// The video's own track, and the sound's.
 pub const FILM: f64 = 26.0
 pub const WAVE: f64 = 50.0
-/// Where the objects' tracks start, from the top of the timeline.
+/// Where the objects' tracks start, from the top of the timeline, while there are no ranges. `App.tracks_y` always says.
 pub const HEAD: f64 = CACHE + RULER + FILM + WAVE
 /// How high an object's track is, and how thin it gets when there are many.
 pub const ROW: f64 = 34.0
@@ -258,6 +272,7 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.around = Around {}
     a.mend = Mending {}
     a.noting = Noting {}
+    a.clips = Clips {}
     a.sub = Annotating {}
     a.note = ""
 }
@@ -288,7 +303,7 @@ pub fn App.rows(a: App) -> core.Rows {
     let all = a.open_rows()
     let n = std.num.max(all.len(), 1).to_f64()
     let each = std.f64.floor(std.num.clamp(a.rows_most() / n, THIN, ROW))
-    core.Rows { top: HEAD, each, from: std.f64.round(std.num.clamp(a.rolled, 0.0, std.num.max(n * each - a.rows_tall(), 0.0))), all: move all }
+    core.Rows { top: a.tracks_y(), each, from: std.f64.round(std.num.clamp(a.rolled, 0.0, std.num.max(n * each - a.rows_tall(), 0.0))), all: move all }
 }
 
 /// The height set aside for the objects' tracks.
@@ -298,10 +313,10 @@ pub fn App.rows_tall(a: App) -> f64 {
     // Room for a few from the start, so the first ones don't make the picture smaller.
     std.num.clamp((n - std.num.min(a.tracks.shut, n)).to_f64() * ROW, std.num.min(3.0 * ROW, a.rows_most()), a.rows_most())
 }
-priv fn App.rows_most(a: App) -> f64 { if a.settings.low > 0.0 { std.num.clamp(a.settings.low, ROW, std.num.max(a.vh - TOP - PLAY - HEAD - FOOT - 80.0, ROW)) } else { std.num.max(std.f64.round(a.vh * 0.32), ROW) } }
+priv fn App.rows_most(a: App) -> f64 { if a.settings.low > 0.0 { std.num.clamp(a.settings.low, ROW, std.num.max(a.vh - TOP - PLAY - a.tracks_y() - FOOT - 80.0, ROW)) } else { std.num.max(std.f64.round(a.vh * 0.32), ROW) } }
 
 /// The timeline's height, and what is left for the picture.
-pub fn App.time_tall(a: App) -> f64 { HEAD + a.rows_tall() + FOOT }
+pub fn App.time_tall(a: App) -> f64 { a.tracks_y() + a.rows_tall() + FOOT }
 pub fn App.room(a: App) -> f64 { std.num.max(a.vh - TOP - PLAY - a.time_tall(), 10.0) }
 
 /// The sidebars' widths. In a small window the picture comes first, then the settings.
@@ -400,6 +415,10 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64, long: i64) {
 
 pub fn App.on(mut a: App, move msg: Msg) {
     if a.setup { match msg { .Kit { what } => a.fit_on(what), .Into | .Escape => a.fit_on(.Done), _ => {} }; return }
+    // So do the palette and the settings, but for what is set there.
+    let setting = a.find.open is .Settings && from_settings(msg)
+    if msg is .Find { what } { a.find_on(what.clone()); return }
+    if !(a.find.open is .Shut) && !setting { if msg is .Escape { a.find_on(.Shut) }; return }
     // The card about the app holds everything else back.
     match msg {
         .About { to } => { if a.idle() { a.about = to }; return }
@@ -407,7 +426,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         _ => if !(a.about is .Shut) { return }
     }
     // Under the start screen nothing is changed that can't be seen.
-    if a.home {
+    if a.home && !setting {
         match msg {
             .Home | .GoOn { .. } | .Open | .Kit { .. } => {}
             .Into => { a.go_on(0); return }
@@ -426,11 +445,12 @@ pub fn App.on(mut a: App, move msg: Msg) {
     match move msg {
         .Home => if a.home { if !a.name.is_empty() { a.home = false } } else { a.player.rest(); a.asks.push(.Home) }
         .GoOn { i } => a.go_on(i)
-        .About { .. } => {}
+        .About { .. } | .Find { .. } => {}
         .Open => a.asks.push(.Open)
         .Keep => if !a.name.is_empty() { a.asks.push(.Keep) }
         .KeepAs => if !a.name.is_empty() { a.asks.push(.KeepAs) }
         .Media => if ready { a.asks.push(.Media) }
+        .Room { to } => if to != a.settings.room { a.settings.room = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }
         .Size { to } => if to != a.settings.size { a.settings.size = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }
         .Pace { to } => { a.settings.pace = to; a.player.pace = to; a.asks.push(.Settings) }
         .Slices => { a.settings.slices = !a.settings.slices; a.asks.push(.Settings) }
@@ -478,9 +498,9 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Drop => a.drop()
         .Use { tool } => { a.tool = if a.tool == tool { .Select } else { tool } }
         .Name { text } => if a.on is .Some(id) { let _ = a.do(.Rename { id, name: text }) }
-        .Delete => if a.on is .Some(_) || !a.note_gone() { a.delete() }
+        .Delete => if a.on is .Some(_) || !a.range_gone() && !a.note_gone() { a.delete() }
         .Into => if a.on is .Some(id) { a.enter(.Some(id)) }
-        .Dive { x, y } => { a.drop(); if a.roll_bar(x, y) { a.hold(x, y, .Left) } else if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) { a.enter(.Some(h.0)) } else if on_film(y) { a.enter(.None) } else { a.hold(x, y, .Left) } }
+        .Dive { x, y } => { a.drop(); if a.roll_bar(x, y) { a.hold(x, y, .Left) } else if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) { a.enter(.Some(h.0)) } else if a.range_dive(x, y) {} else if a.on_film(y) { a.enter(.None) } else { a.hold(x, y, .Left) } }
         .Up => a.leave()
         .Within { id } => a.enter(id)
         .Named => {}
@@ -505,17 +525,20 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Free => if a.on is .Some(id) { a.out_of(id) }
         .Undo => { if a.h_.undo() { a.check_on(); a.work() } }
         .Redo => { if a.h_.redo() { a.check_on(); a.work() } }
-        .In => if ready { let f = a.player.head(); let _ = a.do(.In { at: if a.h_.now.in_ == .Some(f) { .None } else { .Some(f) } }) }
-        .Out => if ready { let f = a.player.head(); let _ = a.do(.Out { at: if a.h_.now.out == .Some(f) { .None } else { .Some(f) } }) }
+        .In => if ready { a.clips.on = .None; let f = a.player.head(); let _ = a.do(.In { at: if a.h_.now.in_ == .Some(f) { .None } else { .Some(f) } }) }
+        .Out => if ready { a.clips.on = .None; let f = a.player.head(); let _ = a.do(.Out { at: if a.h_.now.out == .Some(f) { .None } else { .Some(f) } }) }
+        .Clip { what } => if ready { a.clip_on(move what) }
+        .Cover { to } => { a.settings.cover = to; a.asks.push(.Settings) }
         .Escape => {
             if a.dial_back() { return }
             // One thing at a time: the tool, then what is selected, then one level up.
-            if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.mend.dot is .Some(_) { a.mend.dot = .None } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else if a.within is .Some(_) { a.leave() } else { a.subject_on(.Shut) } }
+            if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.mend.dot is .Some(_) { a.mend.dot = .None } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else if a.clips.on is .Some(_) { a.clips.on = .None } else if a.within is .Some(_) { a.leave() } else { a.subject_on(.Shut) } }
             // A drag given up leaves everything as it was.
             else { a.h_.cancel(); a.own_pace(); a.live = Live {}; a.paint.stroke = .None; a.grab = .Nothing; a.landing = .Nowhere; a.player.release(); a.work() }
         }
     }
     a.note_after()
+    a.clip_after()
     a.mend_after()
     a.subject_after()
     // What was just folded, or taken away from there, has no row from now on.
@@ -647,7 +670,8 @@ priv fn App.hold(mut a: App, x: f64, y: f64, button: ui.Button) {
         a.grab = .Bar { id: h.0, grip: h.1, at: a.lens.frame(x), y, up: false }
         return
     }
-    if y >= HEAD { a.on = .None }
+    if y >= a.tracks_y() { a.on = .None; a.clips.on = .None }
+    if a.range_press(x, y) { return }
     if a.flag_press(x, y) { return }
     a.grab = .Scrub
     a.player.scrub(a.frames, a.frame_at(x))
@@ -658,6 +682,7 @@ priv fn App.drag(mut a: App, x: f64, y: f64) {
     match a.grab {
         .Roll { y: y0, from } => { a.rolled = from + (y - y0) * a.rows().all.len().to_f64() * a.rows().each / a.rows_tall(); a.rolled = a.rows().from }
         .Hand { .. } => a.hand_on(x)
+        .Range { .. } => a.range_drag(x)
         .Scrub => if !a.flag_rests(x) { a.player.scrub(a.frames, a.frame_at(x)) }
         .Bar { id, grip, at, y: y0, up } => {
             let n = a.frames.len()
@@ -697,6 +722,8 @@ priv fn App.drop(mut a: App) {
     let _ = a.h_.let_go()
     let land = a.landing
     a.landing = .Nowhere
+    // An end that was pressed and not pulled: a click like any other.
+    if was is .Range { id, moved: false, .. } { a.range_go(id) }
     if was is .Bar { id, .. } {
         match land {
             .Between { on, before, .. } => a.put_between(id, on, before)
@@ -739,7 +766,7 @@ priv fn App.part(mut a: App, edge: Edge, to: f64) {
     match edge {
         .Tree => { a.settings.left = std.num.clamp(to + EDGE, 140.0, std.num.clamp(a.vw - a.right() - LEFT_OVER, 140.0, 480.0)) }
         .Panel => { a.settings.right = std.num.clamp(a.vw - to, 200.0, std.num.clamp(a.vw - a.left_() - LEFT_OVER, 200.0, 480.0)) }
-        .Timeline => { a.settings.low = std.num.clamp(a.vh - to - EDGE - HEAD - FOOT, ROW, std.num.max(a.vh - TOP - PLAY - HEAD - FOOT - 80.0, ROW)) }
+        .Timeline => { a.settings.low = std.num.clamp(a.vh - to - EDGE - a.tracks_y() - FOOT, ROW, std.num.max(a.vh - TOP - PLAY - a.tracks_y() - FOOT - 80.0, ROW)) }
     }
 }
 

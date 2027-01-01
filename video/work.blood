@@ -16,7 +16,7 @@ priv fn save(reel: std.sync.Mutex<Reel>) needs { std.sys.Fs } {
 }
 
 /// Opens the video, then builds the proxy: nearest the playhead first, jumping when it jumps.
-pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Size, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Size, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     if stopped(reel) { return }
     let path = reel.with { mut r => r.path.clone() }
     let .Some(info) = probe(tools, path) { stopped(reel) } else { reel.with { mut r => r.fail("FFmpeg can't read this video.") }; return }
@@ -25,7 +25,12 @@ pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Siz
     let dir = "$root/${core.fingerprint(mark)}"
     try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => { reel.with { mut r => r.fail("Can't write to $root.") }; return } }
     reel.with { mut r => r.dir = dir.clone() }
-    tidy(root, dir, 20_000_000_000)
+    // Half of the room is for this video at least, and all that the others leave.
+    let own: u64 = 0
+    for p in parts_in(dir) { own += p.size }
+    let most = reel.with { mut r => r.most }
+    let others = tidy(root, dir, most / 2 + own)
+    reel.with { mut r => r.most = std.num.max(most / 2, if others < most { most - others } else { 0 }) }
     // One window builds. Any other on the same video reads along, and takes over when that one closes.
     let seen: i64 = 0
     while !stopped(reel) {
@@ -36,23 +41,25 @@ pub fn build(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, size: core.Siz
             return
         }
         let new: i64 = try { std.sys.Fs.stat("$dir/index.bin")?.modified.ns } catch { std.sys.IoError { .. } => 0 }
-        if new != seen && take(reel, dir) is .Some(_) { seen = new }
+        if new != seen && take(reel, dir) { seen = new }
         nap(100)
     }
 }
 
-/// Takes up what is saved in `dir`. Returns the length of the proxy file.
-priv fn take(reel: std.sync.Mutex<Reel>, dir: str) -> Option<u64> needs { std.sys.Fs } {
+/// Takes up what is saved in `dir`, if there is something.
+priv fn take(reel: std.sync.Mutex<Reel>, dir: str) -> bool needs { std.sys.Fs } {
     let list = std.sys.Fs.read("$dir/index.bin") ?? []
-    let big: u64 = try { std.sys.Fs.stat("$dir/frames.bin")?.len } catch { std.sys.IoError { .. } => 0 }
-    if (reel.with { mut r => r.adopt(list, big) }) { .Some(big) } else { .None }
+    let parts = parts_in(dir)
+    let big: u64 = 0
+    for p in parts { if p.n == 0 { big = p.size } }
+    reel.with { mut r => r.parts = parts.clone(); r.adopt(list, big) }
 }
 
 /// Builds the proxy in `dir`, whose lock is held.
-priv fn make(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, dir: str, size: core.Size, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+priv fn make(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, dir: str, size: core.Size, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let (path, info) = reel.with { mut r => (r.path.clone(), r.info) }
     let had = take(reel, dir)
-    if had is .None {
+    if !had {
         let .Some(frames) = times_until(tools, path) { stopped(reel) } else { reel.with { mut r => r.fail("FFmpeg found no frames in this video.") }; return }
         // Auto needs to know how fast this computer decodes, which the first sharp picture tells.
         while size is .Auto && (reel.with { mut r => r.sharp_ns == 0 && !r.stop }) { nap(2) }
@@ -66,115 +73,172 @@ priv fn make(reel: std.sync.Mutex<Reel>, tools: Tools, root: str, dir: str, size
             r.make_room()
         }
     }
-    let out: std.os.Fd = std.sys.Fs.open("$dir/frames.bin", if had is .Some(_) { .Append } else { .Truncate }) catch { std.sys.IoError { .. } => { reel.with { mut r => r.fail("Can't write to $root.") }; return } }
-    defer std.sys.Fs.close_quiet(move out)
-    let tail = had ?? 0
+    // Files that no picture is in any more, or that nobody knows.
+    reel.with { mut r => if !had { r.parts = [] } }
+    sweep(reel, dir)
     reel.with { mut r => r.ours = true; r.saved = false }
     save(reel)
     while !stopped(reel) {
-        let .Some(from) = next_hole(reel) else { save(reel); nap(50); continue }
-        if low(free(root)) {
-            reel.with { mut r => r.fail("Less than 10 GB free, so the proxy stops here.") }
+        let .Some(w) = (reel.with { mut r => r.next_work(!r.full) }) else {
             save(reel)
-            nap(200)
+            nap(50)
+            if (reel.with { mut r => r.full && r.size() + r.each <= r.most }) && !low(free(root)) { reel.with { mut r => r.full = false } }
             continue
         }
-        tail = run(reel, tools, path, from, out, tail) { low(free(root)) }
+        let some = run(reel, tools, path, dir, w) { low(free(root)) }
+        if !some { nap(200) }
         save(reel)
     }
     save(reel)
 }
 
-/// Deletes the proxies opened longest ago until the rest fit in `most` bytes. It only touches folders this app named, and never `keep` or one that another window builds in.
-pub fn tidy(root: str, keep: str, most: u64) needs { std.sys.Fs } {
+/// Deletes the files in `dir` that look like parts and aren't.
+priv fn sweep(reel: std.sync.Mutex<Reel>, dir: str) needs { std.sys.Fs } {
+    let known = reel.with { mut r => r.parts.clone() }
+    for p in parts_in(dir) { if !(known.any { k => k.n == p.n }) { drop_file("$dir/${part_name(p.n)}") } }
+}
+priv fn drop_file(path: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} } }
+
+/// Makes sure there is room for another part with pictures like frame `f`. False: there is none, and nothing that matters less.
+priv fn make_way(reel: std.sync.Mutex<Reel>, dir: str, f: u64, but: u64, low: bool) -> bool needs { std.sys.Fs } {
+    while true {
+        let (ok, n): (bool, Option<u64>) = reel.with { mut r =>
+            let rank = r.rank(f)
+            if !low && r.size() + r.each <= r.most { return (true, .None) }
+            let n = r.spare(rank, but)
+            if n is .Some(k) { r.forget(k) }
+            // What is round the playhead is always shown, unless the disk is full.
+            (rank == 0 && !low, n)
+        }
+        let .Some(k) = n else { if !ok { reel.with { mut r => r.full = true } }; return ok }
+        drop_file("$dir/${part_name(k)}")
+        // Somebody may just be reading it. It goes the next time.
+        sweep(reel, dir)
+        if low { return true }
+    }
+    false
+}
+
+/// Deletes the proxies opened longest ago until the rest fit in `most` bytes, and returns how many bytes those beside `keep` have. It only touches folders this app named, and never `keep` or one that another window builds in.
+pub fn tidy(root: str, keep: str, most: u64) -> u64 needs { std.sys.Fs } {
     let old: Vec<(i64, u64, str)> = []
     let total: u64 = 0
+    let kept: u64 = 0
     for e in std.sys.Fs.list(root) ?? [] {
         let dir = "$root/${e.name}"
-        if e.name.len() != 16 || !(e.kind is .Dir) || !there("$dir/frames.bin") { continue }
+        if e.name.len() != 16 || !(e.kind is .Dir) || !there("$dir/index.bin") { continue }
         let size: u64 = 0
         let when: i64 = 0
-        for name in ["frames.bin", "index.bin", "sound.pcm"] {
-            let s = try { std.sys.Fs.stat("$dir/$name")? } catch { std.sys.IoError { .. } => continue }
+        for file in std.sys.Fs.list(dir) ?? [] {
+            let s = try { std.sys.Fs.stat("$dir/${file.name}")? } catch { std.sys.IoError { .. } => continue }
             size += s.len
             when = std.num.max(when, s.modified.ns)
         }
         total += size
-        if dir != keep { old.push((when, size, dir)) }
+        if dir == keep { kept = size } else { old.push((when, size, dir)) }
     }
     old.sort_by { a, b => a.0.cmp(b.0) }
     for o in old {
-        if total <= most { return }
+        if total <= most { break }
         let lock: Option<std.sys.Fs.Lock> = std.sys.Fs.try_lock_path("${o.2}/index.bin") catch { std.sys.IoError { .. } => continue }
         if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) } else { continue }
         let gone = try { std.sys.Fs.remove_tree(o.2)?; true } catch { std.sys.IoError { .. } => false }
         if gone { total -= o.1 }
     }
-}
-
-/// The first frame not built, from the playhead on, then from the start.
-priv fn next_hole(reel: std.sync.Mutex<Reel>) -> Option<u64> {
-    reel.with { mut r =>
-        let n = r.spots.len()
-        if r.built >= n { return .None }
-        for k in 0..n { let f = (r.want + k) % n; if r.is_hole(f) { return .Some(f) } }
-        .None
-    }
+    total - kept
 }
 
 priv fn low(left: Option<u64>) -> bool { (left ?? std.u64.MAX) < 10_000_000_000 }
 
-/// Written between two looks at the free space. The list is saved then too, for other windows and in case of a crash.
-priv const STRETCH: u64 = 50_000_000
+/// The list is saved this often, in nanoseconds, for other windows and in case of a crash. For an hour of video it has megabytes.
+priv const OFTEN: u64 = 5_000_000_000
 
-/// Builds from `from` until frames already built, the end, a jump of the playhead, or `full` says the disk is. Returns the proxy file's new length.
-priv fn run(reel: std.sync.Mutex<Reel>, tools: Tools, path: str, from: u64, out: std.os.Fd, tail: u64, full: || -> bool) -> u64 needs { std.sys.Fs, std.sys.Process } {
-    let end = tail
-    let mark = tail
-    let args = reel.with { mut r => jpegs(tools, path, r.info, r.start(from), r.tall, false) }
-    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => { reel.with { mut r => r.fail("FFmpeg didn't start."); r.stop = true }; return end } }
+/// What FFmpeg gives while building: the next frame expected, and the last picture written.
+priv struct Flow { stream: core.Stream, next: u64, spare: core.Spot = core.Spot {}, saved: u64 }
+
+/// The part to go on writing in, for pictures like frame `f`. None: there is no room.
+priv fn next_part(reel: std.sync.Mutex<Reel>, dir: str, f: u64, tight: bool) -> Option<Part> needs { std.sys.Fs } {
+    if tight { reel.with { mut r => r.fail("Less than 10 GB free on the disk, so little of the video is kept ready.") } }
+    // The last part goes on if it isn't large yet.
+    let old: Option<Part> = reel.with { mut r =>
+        let last: Option<Part> = .None
+        for p in r.parts { if last is .None || p.n > (last ?? p).n { last = .Some(p) } }
+        if last is .Some(p) { r.top = std.num.max(r.top, p.n + 1) }
+        if last is .Some(p) && p.size < r.each / 2 { last } else { .None }
+    }
+    if (old is .None || tight) && !make_way(reel, dir, f, if old is .Some(p) { p.n } else { std.u64.MAX }, tight) { return .None }
+    if old is .Some(_) { return old }
+    .Some(reel.with { mut r =>
+        r.looks += 1
+        let p = Part { n: r.top, used: r.looks }
+        r.top += 1
+        r.parts.push(p)
+        p
+    })
+}
+
+/// Builds from `w.0` until `w.1`, frames already built, a jump of the playhead, or the end of the room for it. False if there is no room at all.
+priv fn run(reel: std.sync.Mutex<Reel>, tools: Tools, path: str, dir: str, w: (u64, u64), low: || -> bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(first) = next_part(reel, dir, w.0, low()) else { return false }
+    let part = first
+    let (args, near) = reel.with { mut r => (jpegs(tools, path, r.info, r.start(w.0), r.tall, false), r.near.clone()) }
+    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => { reel.with { mut r => r.fail("FFmpeg didn't start."); r.stop = true }; return false } }
     defer std.sys.IoChild.abort(move child)
-    let stream = core.Stream.new()
+    let flow = Flow { stream: core.Stream.new(), next: w.0, saved: std.sys.Clock.now() }
+    while write_part(reel, mut child, mut flow, dir, part, w, near) {
+        let .Some(p) = next_part(reel, dir, flow.next, low()) else { break }
+        part = p
+    }
+    true
+}
+
+/// Fills a part. True if it is full and there is more.
+priv fn write_part(reel: std.sync.Mutex<Reel>, mut child: std.sys.IoChild, mut flow: Flow, dir: str, part: Part, w: (u64, u64), near: [(u64, u64)]) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let out: std.os.Fd = std.sys.Fs.open("$dir/${part_name(part.n)}", if part.size > 0 { .Append } else { .Truncate }) catch { std.sys.IoError { .. } => { reel.with { mut r => r.fail("Can't write the proxy."); r.stop = true }; return false } }
+    defer std.sys.Fs.close_quiet(move out)
+    let end = part.size
+    let from = w.0
     let into = std.bytes.Bytes.new()
-    // The next frame expected, and the last picture written.
-    let next = from
-    let spare = core.Spot {}
     while true {
-        into.clear()
-        match pull(mut child, mut into) { .Data => {}, .Wait => { if stopped(reel) { return end }; continue }, .End => break }
-        stream.feed(into.view_of())
-        while stream.next() is .Some(shot) {
-            let bytes = stream.held.view_range(shot.from, shot.to)
+        while flow.stream.next() is .Some(shot) {
+            let bytes = flow.stream.held.view_range(shot.from, shot.to)
             let f = reel.with { mut r => r.frames.nearest(shot.ms * 1000) }
-            if f < next { continue }
-            if spare.len == 0 && f > from && (reel.with { mut r => r.lead_more(from) }) { return end }
-            if (reel.with { mut r => r.is_built(f) }) { return end }
+            if f < flow.next { continue }
+            if flow.spare.len == 0 && f > from && (reel.with { mut r => r.lead_more(from) }) { return false }
+            if f >= w.1 || (reel.with { mut r => r.is_built(f) }) { return false }
             let wrote = try { std.sys.Fs.write_all(out, bytes)?; true } catch { std.sys.IoError { .. } => false }
-            if !wrote { reel.with { mut r => r.fail("Can't write the proxy."); r.stop = true }; return end }
-            let spot = core.Spot { at: end, len: bytes.len }
+            if !wrote { reel.with { mut r => r.fail("Can't write the proxy."); r.stop = true }; return false }
+            let spot = spot_in(part.n, end, bytes.len)
             end += bytes.len
-            let on = reel.with { mut r =>
+            let (on, each) = reel.with { mut r =>
                 // A frame the file lists but FFmpeg can't decode shows the picture before it.
-                r.fill(next, f, if spare.len > 0 { spare } else { spot })
+                r.fill(flow.next, f, if flow.spare.len > 0 { flow.spare } else { spot })
                 r.fill(f, f + 1, spot)
                 r.fails = 0
-                !r.stop && (!r.is_hole(r.want) || (r.want >= f && r.want < f + 240))
+                if r.part(part.n) is .Some(i) { r.parts[i].size = end }
+                // What the owner marked is looked at now and then, not while it is being dragged.
+                let same = f % 240 != 0 || r.near.len() == near.len && { let eq = true; for k in 0..near.len { if r.near[k] != near[k] { eq = false } }; eq }
+                (!r.stop && same && (!r.is_hole(r.want) || (r.want >= f && r.want < f + 240)), r.each)
             }
-            spare = spot
-            next = f + 1
-            if !on { return end }
-            if end > mark + STRETCH { mark = end; save(reel); if full() { return end } }
+            flow.spare = spot
+            flow.next = f + 1
+            if !on { return false }
+            if std.sys.Clock.now() > flow.saved + OFTEN { save(reel); flow.saved = std.sys.Clock.now() }
+            if end >= each { return true }
         }
+        into.clear()
+        match pull(mut child, mut into) { .Data => {}, .Wait => { if stopped(reel) { return false }; continue }, .End => break }
+        flow.stream.feed(into.view_of())
     }
     let well = ended_well(mut child)
     reel.with { mut r =>
-        if well && spare.len > 0 { r.fill(next, r.spots.len(), spare); return }
+        if well && flow.spare.len > 0 { r.fill(flow.next, r.spots.len(), flow.spare); return }
         // It crashed after some pictures: go on from there.
-        if spare.len > 0 || r.lead_more(from) { return }
+        if flow.spare.len > 0 || r.lead_more(from) { return }
         r.fails += 1
         if well || r.fails >= 3 { r.skip(from); r.fail("FFmpeg can't read this video from frame $from on.") }
     }
-    end
+    false
 }
 
 /// Decodes the pictures around the playhead. `wake` gets a token whenever there may be work.
@@ -186,7 +250,8 @@ pub fn decode(reel: std.sync.Mutex<Reel>, wake: std.sync.Channel<u8>) needs { st
             let .Some(j) = core.to_decode(r.held, r.want, r.back, r.ahead, r.shown, r.spots) else { return .None }
             r.held[j.place] = .Busy { frame: j.frame }
             px = std.mem.take(mut r.pictures[j.place].px)
-            .Some((j, r.spots[j.frame], "${r.dir}/frames.bin"))
+            r.touch(r.spots[j.frame])
+            .Some((j, r.spots[j.frame], file_of(r.dir, r.spots[j.frame])))
         }
         let .Some(t) = task else {
             if stopped(reel) { break }
@@ -213,7 +278,7 @@ priv fn picture(file: str, s: core.Spot, mut px: Vec<u8>) -> Option<(u32, u32)> 
     px.clear()
     let fd: std.os.Fd = std.sys.Fs.open(file, .Read) catch { std.sys.IoError { .. } => return .None }
     defer std.sys.Fs.close_quiet(move fd)
-    try { .Some(image.decode_jpeg_into(std.sys.Fs.read_exact_at(fd, s.at, s.len)?, image.Caps.default(), image.JpegOptions {}, mut px)?) } catch { _ => .None }
+    try { .Some(image.decode_jpeg_into(std.sys.Fs.read_exact_at(fd, offset(s), s.len)?, image.Caps.default(), image.JpegOptions {}, mut px)?) } catch { _ => .None }
 }
 
 /// Fetches the original frame where the playhead rests, and drops the search as soon as it moves on.

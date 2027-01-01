@@ -3,7 +3,7 @@ namespace agent
 
 @derive(std.Json) struct Wait { wait_seconds: f64 = 0.0 }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Along { object: u64, first: Option<u64> = .None, last: Option<u64> = .None, every: Option<u64> = .None }
-@derive(std.Json) @std.Json(deny_unknown_fields) struct Out { object: u64, format: str = "json" }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Out { object: u64, format: str = "json", first: Option<u64> = .None, last: Option<u64> = .None }
 
 /// Longer than this, and the agent's side may give up on the answer.
 priv const LONGEST: f64 = 45.0
@@ -19,8 +19,7 @@ fn fine(v: f64) -> str { let r = std.f64.round(v * 1000.0) / 1000.0; if r == std
 pub fn Desk.about(d: Desk, board: std.sync.Mutex<track.Board>) -> str needs { std.sys.Fs, std.sys.Clock } {
     let n = d.frames.len()
     let s = "${d.path}\n${d.info.width} x ${d.info.height} pixels, $n frames (0 to ${n - 1}), ${fine(d.frames.rate())} frames a second, ${tenth((d.frames.end() - d.frames.time(0)).to_f64() / 1_000_000.0)} seconds.\n"
-    if d.now.in_ is .Some(a) { s.push("The owner set In to frame $a.\n") }
-    if d.now.out is .Some(b) { s.push("The owner set Out to frame $b.\n") }
+    s.push(d.moments())
     if d.trouble is .Some(t) { s.push("$t\n") }
     s.push(d.which())
     s.push(d.around())
@@ -36,6 +35,19 @@ priv fn Desk.which(d: Desk) -> str needs { std.sys.Fs } {
     for t in store.sisters(d.root, d.path) { if t.n != d.shop.n && !t.unused { more.push("${t.n} ${t.name}") } }
     if !more.is_empty() { s.push(" It is number ${d.shop.n}. This video's other projects: ${joined(more, ", ")}. Open one with project.") }
     "$s\n"
+}
+
+/// What of the video the owner marked: In and Out, and the named ranges.
+fn Desk.moments(d: Desk) -> str {
+    let s = ""
+    if d.now.in_ is .Some(a) { s.push("The owner set In to frame $a.\n") }
+    if d.now.out is .Some(b) { s.push("The owner set Out to frame $b.\n") }
+    if d.now.ranges.is_empty() { return s }
+    let all: Vec<str> = []
+    for r in d.now.ranges[0..std.num.min(d.now.ranges.len(), 100)] { all.push("${r.name}, frames ${r.first} to ${r.last}") }
+    if d.now.ranges.len() > 100 { all.push("and ${d.now.ranges.len() - 100} more") }
+    s.push("The ranges that matter to the owner: ${joined(all, "; ")}.\n")
+    s
 }
 
 /// Who is here, and what the owner wants done.
@@ -142,7 +154,7 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
             _ => if to_seek > 0 { "Searching for patterns: $sought of $to_seek frames, ${seek_rate.to_u64()} a second." } else { "Following paint: $done of $total frames of this run, ${rate.to_u64()} a second." }
         }
     }
-    "${d.around()}$how\n${d.listed(board)}"
+    "${d.moments()}${d.around()}$how\n${d.listed(board)}"
 }
 
 /// Where an object is: which frames it was seen on, and a table of places.
@@ -192,21 +204,28 @@ priv fn Desk.ranges(d: Desk, id: u64, lo: u64, hi: u64) -> str {
     s
 }
 
-/// Writes the object's motion to a file beside the video.
-fn Desk.export(d: Desk, call: mcp.Tool.Call) -> str needs { std.sys.Fs } fails { No } {
-    let a = read<Out>(call)?
+/// Writes the object's motion to a file beside the video: all of it, or only some frames.
+fn Desk.export(d: Desk, a: Out) -> str needs { std.sys.Fs } fails { No } {
     let o = d.now.objects[d.find(a.object)?]
     let from = core.Source { path: d.path.clone(), width: d.info.width.to_f64(), height: d.info.height.to_f64(), frames: d.frames.clone(), fps: if d.info.fps.0 > 0 { d.info.fps } else { d.frames.fraction() } }
+    let end_ = d.frames.len() - 1
+    let (lo, hi) = (a.first ?? 0, std.num.min(a.last ?? end_, end_))
+    if lo > hi { fail No.No { why: "first and last have to be frames of the video, 0 to $end_, in this order." } }
     let (text, end) = match a.format {
-        "json" => (core.as_json(d.now, d.paths, o.id, from), ".json")
-        "blender" => (core.for_blender(o.name, from, d.now.track(d.paths, o.id)), " for Blender.json")
-        "premiere" => (core.for_premiere(o.name, from, o.id, d.now.track(d.paths, o.id)), " for Premiere.json")
+        "json" => (core.as_json(d.now, d.paths, o.id, from, lo, hi), ".json")
+        "blender" => (core.for_blender(o.name, from, d.now.track(d.paths, o.id, lo, hi)), " for Blender.json")
+        "premiere" => (core.for_premiere(o.name, from, o.id, d.now.track(d.paths, o.id, lo, hi)), " for Premiere.json")
         _ => fail No.No { why: "format is \"json\", \"premiere\" or \"blender\"." }
     }
-    let .Some(t) = text else { fail No.No { why: "${called(o)} has no motion yet." } }
-    let .Some(file) = store.free_file(d.path, o.name, end) else { fail No.No { why: "There are too many exports beside the video." } }
+    let whole = lo == 0 && hi == end_
+    let .Some(t) = text else { fail No.No { why: if whole { "${called(o)} has no motion yet." } else { "${called(o)} isn't there on frames $lo to $hi, so nothing was written." } } }
+    // One of the ranges gives the file its name, as in the window.
+    let name = if d.now.range_of((lo, hi)) is .Some(i) { "${o.name} - ${d.now.ranges[i].name}" } else { o.name.clone() }
+    let .Some(file) = store.free_file(d.path, name, end) else { fail No.No { why: "There are too many exports beside the video." } }
     try { std.sys.Fs.write_atomic(file, t)? } catch { std.sys.IoError { .. } => fail No.No { why: "Can't write $file." } }
-    "Saved $file"
+    let marked = d.now.in_to_out(d.frames.len())
+    let other = if marked is .Some(r) && (r.0 != lo || r.1 != hi) { " The owner's In to Out is frames ${r.0} to ${r.1}: give first and last to write only those." } else { "" }
+    "Saved $file, with ${if whole { "all frames, $lo to $hi" } else { "frames $lo to $hi" }}.$other"
 }
 
 fn joined(all: [str], by: str) -> str { let s = ""; for i in 0..all.len { if i > 0 { s.push(by) }; s.push(all[i]) }; s }

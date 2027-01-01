@@ -3,6 +3,16 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.19, 2027-01-01
+
+- Ctrl+K finds anything: type what you want to do in any words, and press Enter.
+- Ctrl+, opens the settings: everything in one list with a search, tags, and what you changed.
+- Every key can be changed there. If another command has the key, it asks whether to take it or swap.
+- Hour-long videos: the app gets ready what you work on first, and never uses more of the disk than you allow (20 GB at first, in the settings).
+- Ranges: mark In and Out, then press R to keep them as a range with a name. Up and Down go from one to the next.
+- Exports: choose In to Out, everything, or a file for each range.
+- F hides everything but the picture and the timeline, and shows it again.
+
 ## 0.18.2, 2026-12-31
 
 - Save as starts in one folder for all your projects, Documents\Trackertools. Before, it started beside the video.

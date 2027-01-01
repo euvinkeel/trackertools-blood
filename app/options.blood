@@ -1,0 +1,60 @@
+/// The settings, each with its control, and how to put it back.
+namespace app
+
+/// What a setting is changed with. `does` of a choice: one message for each name.
+pub enum Control { Switch { on: bool, does: Msg }, Dial { what: Dial, says: str }, Pick { names: Vec<str>, at: u64, does: Vec<Msg> } }
+
+/// `back`: what puts it back, if it was changed.
+pub struct Setting { pub row: find.Row, pub with: Control, pub back: Option<Msg> }
+
+priv fn told_as(id: str, name: str, also: str, tags: str, what: str) -> find.Row { find.Row { id: id.clone(), name: name.clone(), also: also.clone(), tags: apart(tags), about: what.clone() } }
+priv fn flip(r: find.Row, on: bool, was: bool, does: Msg) -> Setting { Setting { row: r.clone(), with: .Switch { on, does: does.clone() }, back: if on != was { .Some(does.clone()) } else { .None } } }
+priv fn pick(r: find.Row, names: Vec<str>, at: u64, was: u64, does: Vec<Msg>) -> Setting { Setting { row: r.clone(), with: .Pick { names: names.clone(), at, does: does.clone() }, back: if at != was { .Some(does[was].clone()) } else { .None } } }
+priv fn turn(r: find.Row, what: Dial, says: str, same: bool) -> Setting { Setting { row: r.clone(), with: .Dial { what, says: says.clone() }, back: if same { .None } else { .Some(.Undial { what }) } } }
+priv fn near(x: f64) -> i64 { std.f64.round(x).to_i64() }
+
+pub fn App.options(a: App) -> Vec<Setting> {
+    let (s, first) = (a.settings, Settings {})
+    let (f, was) = (a.settings.feel, core.Feel {})
+    let sizes: [core.Size; 4] = [.Auto, .P720, .P1080, .Original]
+    let size: u64 = 0
+    for i in 0..4u64 { if sizes[i] == s.size { size = i } }
+    let room: u64 = 1
+    for i in 0..ROOMS.len() { if ROOMS[i] == s.room { room = i } }
+    let all: Vec<Setting> = []
+    all.push(pick(told_as("video.proxy", "Proxy size", "resolution, quality, smooth playback, cache", "Video", "The small copy that plays while you work. Smaller is faster; exports always use the original."), ["Auto", "720p", "1080p", "Original"], size, 0, [.Size { to: z } for z in sizes]))
+    all.push(pick(told_as("video.room", "Disk for proxies", "storage, space, cache limit, gigabytes", "Video Files", "How much all proxies may take together. Of long videos, only what matters most is kept."), ["10 GB", "20 GB", "50 GB", "100 GB"], room, 1, [.Room { to: g } for g in ROOMS]))
+    all.push(pick(told_as("play.pace", "When pictures can't keep up", "drop frames, lag, stutter", "Play Video", "Skip some to stay in time, or show every one and play slower."), ["Skip some", "Show every one"], if s.pace is .Fast { 0 } else { 1 }, 0, [.Pace { to: .Fast }, .Pace { to: .Every }]))
+    all.push(turn(told_as("play.volume", "Volume", "loudness, sound level", "Play", ""), .Volume, percent(s.loud), s.loud == first.loud))
+    all.push(flip(told_as("play.scrubsound", "Sound while scrubbing", "audio scrub", "Play Timeline", ""), s.slices, first.slices, .Slices))
+    all.push(flip(told_as("auto.on", "Auto speed", "slow down, easier to follow", "Play Tools", "While you sketch, it plays slower where the thing moves fast."), s.drive, first.drive, .Drive))
+    all.push(turn(told_as("auto.slowest", "Auto speed: slowest", "minimum", "Play Tools", ""), .Slowest, percent(s.pacing.slowest), s.pacing.slowest == first.pacing.slowest))
+    all.push(turn(told_as("auto.fastest", "Auto speed: fastest", "maximum", "Play Tools", ""), .Fastest, percent(s.pacing.fastest), s.pacing.fastest == first.pacing.fastest))
+    all.push(turn(told_as("auto.keen", "Auto speed: sensitivity", "how soon it slows down", "Play Tools", ""), .Keen, percent(s.pacing.keen), s.pacing.keen == first.pacing.keen))
+    all.push(turn(told_as("sketch.delay", "Sketch: delay", "lag, latency, reaction time", "Tools Tracking", "How far your hand is behind the picture."), .Delay, "${near(f.lag * 1000.0)} ms", f.lag == was.lag))
+    all.push(turn(told_as("sketch.smooth", "Sketch: smoothing", "steady, shaky hand, stabilize", "Tools Tracking", ""), .Steady, "${near(100.0 / f.steady)}%", f.steady == was.steady))
+    all.push(turn(told_as("sketch.jiggle", "Sketch: jiggle", "box size, wiggle", "Tools Tracking", "How much bigger the box gets when you jiggle the mouse."), .Jiggle, "${near(f.gain * 100.0)}%", f.gain == was.gain))
+    all.push(turn(told_as("sketch.pad", "Sketch: padding", "margin, box size", "Tools Tracking", ""), .Pad, "${f.pad.to_i64()} px", f.pad == was.pad))
+    all.push(turn(told_as("sketch.reach", "Correcting: reach", "falloff, frames around, pull", "Tracking Tools", "How many seconds around a frame come along when you pull it."), .Reach, a.reach_words(), s.reach == first.reach))
+    all.push(turn(told_as("paint.brush", "Brush size", "radius", "Tools", ""), .Brush, "${near(s.brush * (if a.high > 1.0 { a.high } else { 1080.0 }))} px", s.brush == first.brush))
+    all.push(turn(told_as("paint.dots", "Dots in new paint", "points, accuracy, cotracker", "Tracking Tools", "More dots hold on better and take longer."), .Dots, "${s.dots}", s.dots == first.dots))
+    all.push(turn(told_as("time.glow", "Contrast of movement on the timeline", "bars, brightness, waveform", "Timeline Window", "How much brighter a bar is where its thing moves fast."), .Glow, percent(s.glow), s.glow == first.glow))
+    all.push(pick(told_as("out.cover", "Frames to export", "in out, range, whole video", "Export Timeline", "Used if the video has In and Out points, or ranges."), ["In to Out", "Everything", "Each range"], match s.cover { .InOut => 0, .All => 1, .Each => 2 }, 0, [.Cover { to: .InOut }, .Cover { to: .All }, .Cover { to: .Each }]))
+    all.push(flip(told_as("window.tree", "Show the list of objects", "left sidebar, outliner", "Window", ""), s.tree, first.tree, .Tree))
+    all.push(flip(told_as("window.side", "Show the sidebar on the right", "inspector, properties", "Window", ""), s.panel, first.panel, .Panel))
+    all
+}
+
+/// A setting's control, `wide` points long.
+priv fn control(a: App, mut v: ui.View<Msg>, with: Control, wide: f64) {
+    match with {
+        .Switch { on, does } => { v.row("switch", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, justify: .End }) { mut v => switch(mut v, "flip", "", on, 30.0, does.clone()) } }
+        .Dial { what, says } => {
+            v.row("dial", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, align: .Center }) { mut v =>
+                slider(mut v, "slider", wide - 58.0, a.slid(what), what)
+                v.text_box("value", says, .Fixed { pt: 58.0 }, .Hug, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: small(), text_align: .Some(.Right) }))
+            }
+        }
+        .Pick { names, at, does } => choice(mut v, "pick", names.view_of(), at, wide) { i => does[i].clone() }
+    }
+}

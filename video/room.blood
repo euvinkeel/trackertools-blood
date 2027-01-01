@@ -1,0 +1,124 @@
+/// Room for the proxy. It lies in files of a few hundred megabytes, its parts, and when there are enough of them, the one that matters least makes way: an hour of video doesn't fit, but what the owner works on does.
+namespace video
+
+/// A file of the proxy. `used`: when the playhead was last in it, or when it was written, counted in looks.
+@derive(Copy, Eq, Show) pub struct Part { pub n: u64 = 0, pub size: u64 = 0, pub used: u64 = 0 }
+
+/// A spot says its part in its upper digits. The first part has the old name, from when there was only one.
+priv const FAR: u64 = 0x100_0000_0000
+pub fn part_of(s: core.Spot) -> u64 { s.at / FAR }
+pub fn offset(s: core.Spot) -> u64 { s.at % FAR }
+pub fn spot_in(part: u64, at: u64, len: u64) -> core.Spot { core.Spot { at: part * FAR + at, len } }
+pub fn part_name(n: u64) -> str { if n == 0 { "frames.bin" } else { "frames-$n.bin" } }
+/// The file a picture is in, in the proxy's folder `dir`.
+pub fn file_of(dir: str, s: core.Spot) -> str { "$dir/${part_name(part_of(s))}" }
+
+/// The number of the part called `name`.
+priv fn part_called(name: str) -> Option<u64> {
+    if name == "frames.bin" { return .Some(0) }
+    if !name.starts_with("frames-") || !name.ends_with(".bin") { return .None }
+    try { .Some(name[7..name.len() - 4].parse_u64()?) } catch { _ => .None }
+}
+
+/// The parts that are in `dir`.
+pub fn parts_in(dir: str) -> Vec<Part> needs { std.sys.Fs } {
+    let out: Vec<Part> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let .Some(n) = part_called(e.name) else { continue }
+        out.push(Part { n, size: try { std.sys.Fs.stat("$dir/${e.name}")?.len } catch { std.sys.IoError { .. } => 0 } })
+    }
+    out.sort_by { a, b => a.n.cmp(b.n) }
+    out
+}
+
+pub fn Reel.size(r: Reel) -> u64 { let sum: u64 = 0; for p in r.parts { sum += p.size }; sum }
+
+fn Reel.part(r: Reel, n: u64) -> Option<u64> {
+    for i in 0..r.parts.len() { if r.parts[i].n == n { return .Some(i) } }
+    .None
+}
+
+/// Somebody looks at the picture at `s`.
+pub fn Reel.touch(mut r: Reel, s: core.Spot) {
+    let .Some(i) = r.part(part_of(s)) else { return }
+    if r.parts[i].used == r.looks && r.looks > 0 { return }
+    r.looks += 1
+    r.parts[i].used = r.looks
+}
+
+/// Seconds before and after the playhead that always have room. New pictures are made once fewer than `SOON` are ready.
+priv const BEFORE: f64 = 15.0
+priv const AFTER: f64 = 45.0
+priv const SOON: f64 = 12.0
+
+priv fn Reel.many(r: Reel, seconds: f64) -> u64 { (seconds * 1_000_000.0 / std.num.max(r.frames.step(), 1.0)).to_u64() }
+
+/// How little frame `f` matters. 0: the playhead is there. 1: the owner marked it. 2: the rest.
+pub fn Reel.rank(r: Reel, f: u64) -> u64 {
+    if f + r.many(BEFORE) >= r.want && f < r.want + r.many(AFTER) { return 0 }
+    for n in r.near { if f >= n.0 && f <= n.1 { return 1 } }
+    2
+}
+
+/// The part to give up for pictures that matter as much as `rank`, if there is one that matters less: the least first, then the one that wasn't looked at for longest. `but` is being written.
+pub fn Reel.spare(r: Reel, rank: u64, but: u64) -> Option<u64> {
+    let worth: Vec<u64> = Vec.filled<u64>(r.parts.len(), 3)
+    let i: u64 = 0
+    for f in 0..r.spots.len() {
+        if r.spots[f].len == 0 { continue }
+        let n = part_of(r.spots[f])
+        // Neighbours are mostly in the same part.
+        if i >= r.parts.len() || r.parts[i].n != n { let .Some(k) = r.part(n) else { continue }; i = k }
+        worth[i] = std.num.min(worth[i], 2)
+    }
+    for s in r.near { r.lower(mut worth, s.0, s.1 + 1, 1) }
+    r.lower(mut worth, if r.want > r.many(BEFORE) { r.want - r.many(BEFORE) } else { 0 }, r.want + r.many(AFTER), 0)
+    let best: Option<u64> = .None
+    for k in 0..r.parts.len() {
+        if r.parts[k].n == but || worth[k] <= rank { continue }
+        if best is .Some(b) && (worth[k] < worth[b] || worth[k] == worth[b] && r.parts[k].used >= r.parts[b].used) { continue }
+        best = .Some(k)
+    }
+    if best is .Some(b) { .Some(r.parts[b].n) } else { .None }
+}
+
+priv fn Reel.lower(r: Reel, mut worth: Vec<u64>, from: u64, to: u64, rank: u64) {
+    let i: u64 = 0
+    for f in from..std.num.max(std.num.min(to, r.spots.len()), from) {
+        if r.spots[f].len == 0 { continue }
+        let n = part_of(r.spots[f])
+        if i >= r.parts.len() || r.parts[i].n != n { let .Some(k) = r.part(n) else { continue }; i = k }
+        worth[i] = std.num.min(worth[i], rank)
+    }
+}
+
+/// Forgets part `n`: its frames are holes again.
+pub fn Reel.forget(mut r: Reel, n: u64) {
+    for f in 0..r.spots.len() { if r.spots[f].len > 0 && part_of(r.spots[f]) == n { r.spots[f] = core.Spot {}; r.built -= 1 } }
+    r.parts.retain { p => p.n != n }
+    r.saved = false
+}
+
+/// What to build next: the first frame, and the one to stop before. Around the playhead first, then what the owner marked, then everything else if there is room for it.
+pub fn Reel.next_work(r: Reel, room: bool) -> Option<(u64, u64)> {
+    let n = r.spots.len()
+    if r.built >= n { return .None }
+    let want = std.num.min(r.want, n - 1)
+    let end = std.num.min(want + r.many(AFTER), n)
+    let free = room && r.near.is_empty()
+    for f in want..std.num.min(want + r.many(SOON), n) { if r.is_hole(f) { return .Some((f, if free { n } else { end })) } }
+    if r.back {
+        let gap = false
+        for f in (if want > r.many(SOON) { want - r.many(SOON) } else { 0 })..want { if r.is_hole(f) { gap = true; break } }
+        if gap { for f in (if want > r.many(BEFORE) { want - r.many(BEFORE) } else { 0 })..want { if r.is_hole(f) { return .Some((f, want)) } } }
+    }
+    // The one the playhead is in goes first.
+    for inside in [true, false] { for s in r.near {
+        if (want >= s.0 && want <= s.1) != inside { continue }
+        let last = std.num.min(s.1 + 1, n)
+        for f in s.0..last { if r.is_hole(f) { return .Some((f, last)) } }
+    } }
+    if !room { return .None }
+    for k in 0..n { let f = (want + k) % n; if r.is_hole(f) { return .Some((f, n)) } }
+    .None
+}

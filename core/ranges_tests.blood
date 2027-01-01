@@ -1,0 +1,72 @@
+namespace core
+
+priv fn moment(first: u64, last: u64, name: str) -> Clip { Clip { id: 0, name: name.clone(), first, last } }
+priv fn three() -> History {
+    let h = History {}
+    for r in [(50u64, 60u64, "b"), (10, 30, "a"), (80, 400, "c")] { let _ = h.do(.Clip { clip: moment(r.0, r.1, r.2) }, 100) }
+    h
+}
+priv fn spelled(p: Project) -> str { let s = ""; for r in p.ranges { s.push(r.name) }; s }
+
+test "ranges stay in the order of the video, inside it, and old projects have none" {
+    let h = three()
+    assert spelled(h.now) == "abc" && h.now.ranges[2].last == 99 && h.now.next == 4
+    assert !h.do(.Clip { clip: moment(100, 120, "behind the end") }, 100) && !h.do(.Clip { clip: moment(9, 8, "backwards") }, 100)
+    assert Project.read(h.now.text()) == .Some(h.now.clone())
+    let .Some(p) = Project.read("{\"format\":1,\"next\":3,\"in_\":4}") else { assert false; return }
+    assert p.ranges.is_empty() && p.in_ == .Some(4) && p.range_name() == "Clip 1"
+    // Dragged before the first one, it is the first one.
+    let c = h.now.ranges[1].clone()
+    c.first = 5
+    assert h.do(.Reclip { clip: move c }, 100) && spelled(h.now) == "bac"
+    assert h.undo() && h.do(.Unclip { id: 2 }, 100) && spelled(h.now) == "bc" && !h.do(.Unclip { id: 2 }, 100)
+}
+
+test "going through ranges is one step of undo, and In and Out follow the current one's ends" {
+    let h = three()
+    assert h.do(.In { at: .Some(3) }, 100)
+    for r in [(10u64, 30u64), (50, 60), (80, 99)] { assert h.do(.Between { at: .Some(r) }, 100) }
+    assert h.now.range_now() == .Some(2) && h.now.in_to_out(100) == .Some((80, 99))
+    let c = h.now.ranges[2].clone()
+    c.first = 70
+    assert h.do(.Reclip { clip: c.clone() }, 100) && h.now.in_ == .Some(70) && h.now.range_now() == .Some(2)
+    // One that isn't the current one leaves them alone.
+    let d = h.now.ranges[0].clone()
+    d.last = 20
+    assert h.do(.Reclip { clip: move d }, 100) && h.now.in_ == .Some(70) && h.now.out == .Some(99)
+    for s in ["I", "In", "Intro"] { let e = h.now.ranges[0].clone(); e.name = s.clone(); assert h.do(.Reclip { clip: move e }, 100) }
+    assert h.undo() && h.now.ranges[0].name == "a" && h.undo() && h.undo() && h.now.in_ == .Some(80)
+    assert h.undo() && h.now.in_ == .Some(3) && h.now.out == .None && h.now.range_now() == .None
+    assert h.do(.Between { at: .None }, 100) && h.now.in_to_out(100) == .None && !h.do(.Between { at: .None }, 100)
+}
+
+test "the next and the one before, from the current range or from the playhead" {
+    let p = three().now.clone()
+    assert p.range_beside(0, false) == .Some(0) && p.range_beside(10, false) == .Some(1) && p.range_beside(90, false) == .None
+    assert p.range_beside(0, true) == .None && p.range_beside(55, true) == .Some(1) && p.range_beside(50, true) == .Some(0)
+    p.in_ = .Some(50)
+    p.out = .Some(60)
+    assert p.range_beside(99, false) == .Some(2) && p.range_beside(99, true) == .Some(0)
+    assert p.marks(3, 7) == [7.0, 10.0, 31.0, 50.0, 61.0, 50.0, 61.0] && p.marks(1, 7) == [7.0, 10.0, 31.0, 80.0, 100.0]
+}
+
+test "an export of a part has only its frames, and still speaks of the whole video" {
+    let o = Object { id: 1, name: "Eye", first: 5, last: 90, pins: [Pin { frame: 0, at: Pose { x: 10.0, y: 20.0 } }], kind: .Point }
+    let p = Project { objects: [o] }
+    let s = Source { path: "a.mp4", width: 100.0, height: 50.0, frames: even(100, 40_000.0), fps: (25, 1) }
+    let paths = Paths {}
+    assert [k.0 for k in p.track(paths, 1, 0, 7)] == [5, 6, 7] && p.track(paths, 1, 88).len() == 3 && p.track(paths, 1).len() == 86 && p.track(paths, 1, 0, 4).is_empty() && p.track(paths, 1, 95, 99).is_empty()
+    let assert .Some(j) = as_json(p, paths, 1, s, 50, 51)
+    assert j.contains("\"frame\": 50, \"seconds\": 2,") && j.contains("\"frame\": 51,") && !j.contains("\"frame\": 49") && !j.contains("\"frame\": 52") && as_json(p, paths, 1, s, 95, 99) == .None
+    let assert .Some(q) = for_premiere("Eye", s, 1, p.track(paths, 1, 50, 51))
+    assert q.contains("\"frame\": [50, 51]") && q.contains("\"frameCount\": 100, \"durationSeconds\": 4 ")
+    let assert .Some(b) = for_blender("Eye", s, p.track(paths, 1, 50, 51))
+    assert b.contains("\"frame_count\": 100 }") && b.contains("\"reference_frame\": 50,")
+    // Everything is what it was before there were parts.
+    assert as_json(p, paths, 1, s, 0, 99) == as_json(p, paths, 1, s)
+}
+
+test "ranges in a file that isn't in order are put in order" {
+    let .Some(p) = Project.read("{\"format\":1,\"next\":5,\"ranges\":[{\"id\":3,\"name\":\"b\",\"first\":50,\"last\":60},{\"id\":4,\"name\":\"a\",\"first\":5,\"last\":99}]}") else { assert false; return }
+    assert spelled(p) == "ab"
+}

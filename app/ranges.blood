@@ -1,0 +1,371 @@
+/// Named ranges: the owner sets In and Out, keeps that as a range, and goes from one to the next. Each is a thin bar right under the ruler. The one In and Out are set to is the current one.
+namespace app
+
+pub enum Clipped {
+    /// In to Out becomes a range. In and Out are taken away.
+    Keep, Clear
+    Go { id: u64 }, Beside { back: bool }, Drop { id: u64 }
+    /// Its name is typed: the keys go there; a key was typed; it is kept; it isn't.
+    Type { id: u64 }, Typed { change: ui.FieldChange }, Named, Unnamed
+}
+
+pub struct Clips {
+    /// The selected one.
+    pub on: Option<u64> = .None
+    typing: Option<Typing> = .None
+}
+
+/// How high the ranges are. They take no room while there are none.
+pub const LANE: f64 = 18.0
+fn App.lane(a: App) -> f64 { if a.h_.now.ranges.is_empty() { 0.0 } else { LANE } }
+
+/// Where the video's own track starts, and where the objects' tracks do, from the top of the timeline.
+pub fn App.film_y(a: App) -> f64 { CACHE + RULER + a.lane() }
+pub fn App.tracks_y(a: App) -> f64 { a.film_y() + FILM + WAVE }
+
+pub fn App.clip_on(mut a: App, move what: Clipped) {
+    match move what {
+        .Keep => a.range_keep()
+        .Clear => { a.clips.on = .None; let _ = a.do(.Between { at: .None }) }
+        .Go { id } => a.range_go(id)
+        .Beside { back } => {
+            if a.h_.now.ranges.is_empty() { return }
+            if a.h_.now.range_beside(a.player.head(), back) is .Some(i) {
+                // What is selected stays selected, so its path can be looked at range by range.
+                let on = a.on
+                a.range_go(a.h_.now.ranges[i].id)
+                if on is .Some(_) { a.on = on; a.clips.on = .None }
+            } else { a.note = if back { "No range before this one." } else { "No range after this one." } }
+        }
+        .Drop { id } => { let _ = a.do(.Unclip { id }) }
+        .Type { id } => if a.h_.now.range(id) is .Some(i) {
+            a.on = .None
+            a.clips.on = .Some(id)
+            if a.right() == 0.0 { a.settings.panel = true; a.asks.push(.Settings) }
+            let field = ui.TextField {}
+            field.set(a.h_.now.ranges[i].name)
+            field.select_all()
+            a.clips.typing = .Some(Typing { id, field: move field })
+        }
+        .Typed { change } => if move std.mem.take(mut a.clips.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.clips.typing = .Some(move q) }
+        .Named => if move std.mem.take(mut a.clips.typing) is .Some(t) && a.h_.now.range(t.id) is .Some(i) {
+            let c = a.h_.now.ranges[i].clone()
+            c.name = t.field.value.trim().clone()
+            if !c.name.is_empty() { a.h_.hold(); let _ = a.do(.Reclip { clip: move c }); let _ = a.h_.let_go() }
+        }
+        .Unnamed => { a.clips.typing = .None }
+    }
+}
+
+/// From In to Out, or None if neither is set.
+fn App.in_to_out(a: App) -> Option<(u64, u64)> { a.h_.now.in_to_out(a.frames.len()) }
+
+/// Can In to Out be kept as a range?
+fn App.keeps(a: App) -> bool { if a.in_to_out() is .Some(r) { a.h_.now.range_of(r) is .None } else { false } }
+
+priv fn App.range_keep(mut a: App) {
+    let .Some(r) = a.in_to_out() else { a.note = "Set In and Out first, with I and O."; return }
+    if a.h_.now.range_of(r) is .Some(i) { a.note = "That is ${a.h_.now.ranges[i].name} already."; return }
+    let id = a.h_.now.next
+    let name = a.h_.now.range_name()
+    // Where only one of the two was set, now both are: it is the current range.
+    a.h_.hold()
+    let _ = a.do(.Clip { clip: core.Clip { id: 0, name: name.clone(), first: r.0, last: r.1 } })
+    let _ = a.do(.Between { at: .Some(r) })
+    let _ = a.h_.let_go()
+    if a.on is .None { a.clips.on = .Some(id); a.noting.on = .None }
+    a.note = "Kept as $name"
+}
+
+/// Makes a range the current one: In and Out are set to it, and the playhead goes to its start.
+fn App.range_go(mut a: App, id: u64) {
+    let .Some(i) = a.h_.now.range(id) else { return }
+    let c = a.h_.now.ranges[i].clone()
+    a.on = .None
+    a.noting.on = .None
+    a.clips.on = .Some(id)
+    let _ = a.do(.Between { at: .Some((c.first, c.last)) })
+    a.player.scrub(a.frames, c.first)
+    a.player.release()
+    // Zoomed in, it may be somewhere else.
+    let l = a.lens.x(c.first.to_f64())
+    if l < 0.0 || l > a.lanes() - 20.0 { a.lens = core.Lens { from: c.first.to_f64() - a.lanes() * 0.1 * a.lens.each, each: a.lens.each }.settle(a.frames.len(), a.lanes()) }
+}
+
+/// Takes the selected range away. False if there is none.
+fn App.range_gone(mut a: App) -> bool { if a.clips.on is .Some(id) { a.clips.on = .None; a.do(.Unclip { id }) } else { false } }
+
+/// After every message: a range is let go when something else is selected, or when it is gone.
+fn App.clip_after(mut a: App) {
+    if a.clips.on is .Some(id) && (a.on is .Some(_) || a.noting.on is .Some(_) || a.h_.now.range(id) is .None) { a.clips.on = .None }
+    if a.clips.typing is .Some(t) && a.clips.on != .Some(t.id) { a.clips.typing = .None }
+}
+
+/// What the window does after a message: the keys go to the name.
+fn App.clip_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
+    if move std.mem.take(mut a.clips.typing) is .Some(t) {
+        let q = move t
+        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("panel").child(a.sheet()).child("ranges").child("open").child("name")) }
+        a.clips.typing = .Some(move q)
+    }
+}
+
+/// The left and right end of a range on screen. Never so far out that a number gets too big to draw.
+priv fn App.range_ends(a: App, i: u64) -> (f64, f64) {
+    let l = a.lens.x(a.h_.now.ranges[i].first.to_f64())
+    let r = std.num.max(a.lens.x(a.h_.now.ranges[i].last.to_f64() + 1.0), l + 5.0)
+    (std.num.clamp(l, -20.0, a.lanes() + 20.0), std.num.clamp(r, -20.0, a.lanes() + 20.0))
+}
+
+/// The range under the mouse, and which part of it. Where there are more, the one that starts last, but the ends of the current one come first.
+fn App.range_hit(a: App, x: f64, y: f64) -> Option<(u64, core.Grip)> {
+    if y < CACHE + RULER || y >= a.film_y() || x < 0.0 { return .None }
+    let out: Option<(u64, core.Grip)> = .None
+    let now = a.h_.now.range_now()
+    for i in 0..a.h_.now.ranges.len() {
+        let (l, r) = a.range_ends(i)
+        if x < l - 2.0 || x > r + 2.0 { continue }
+        let edge = std.num.min(6.0, (r - l) / 4.0)
+        let grip = if x < l + edge { core.Grip.Left } else if x > r - edge { core.Grip.Right } else { core.Grip.Body }
+        if now == .Some(i) && !(grip is .Body) { return .Some((a.h_.now.ranges[i].id, grip)) }
+        out = .Some((a.h_.now.ranges[i].id, grip))
+    }
+    out
+}
+
+/// Is the mouse on an end of a range?
+fn App.range_end(a: App, x: f64, y: f64) -> bool { if a.range_hit(x, y) is .Some(h) { !(h.1 is .Body) } else { false } }
+
+/// How wide the button beside In and Out is.
+priv const KEEP: f64 = 84.0
+/// Where that button is: right behind Out, or before In if there is no room. None if there is nothing to keep, or In and Out are out of sight.
+fn App.keep_at(a: App) -> Option<f64> {
+    if !a.keeps() { return .None }
+    let .Some(r) = a.in_to_out() else { return .None }
+    let (l, e) = (a.lens.x(r.0.to_f64()), a.lens.x(r.1.to_f64() + 1.0))
+    let wide = a.lanes()
+    if e >= 0.0 && e + 9.0 + KEEP <= wide { .Some(e + 9.0) } else if l - 7.0 - KEEP >= 0.0 && l <= wide { .Some(l - 7.0 - KEEP) } else if l >= 0.0 && l + 8.0 + KEEP <= wide { .Some(l + 8.0) } else { .None }
+}
+/// Is the mouse on it? It is as high as the times on the ruler; under it the ruler scrubs.
+priv fn App.on_keep(a: App, x: f64, y: f64) -> bool { y >= CACHE && y < CACHE + 15.0 && a.keep_at() is .Some(l) && x >= l && x < l + KEEP }
+
+/// A press on the button, or on a range. Pulled on from there, a range's middle scrubs as everywhere on the ruler, and its ends move. False if there is nothing of that here.
+fn App.range_press(mut a: App, x: f64, y: f64) -> bool {
+    a.clip_on(.Named)
+    if a.on_keep(x, y) { a.range_keep(); return true }
+    let .Some(h) = a.range_hit(x, y) else { return false }
+    if h.1 is .Body {
+        a.range_go(h.0)
+        a.noting.flag = .Some(x)
+        a.grab = .Scrub
+        return true
+    }
+    a.on = .None
+    a.noting.on = .None
+    a.clips.on = .Some(h.0)
+    a.h_.hold()
+    a.grab = .Range { id: h.0, left: h.1 is .Left, x, moved: false }
+    true
+}
+
+/// A double click fits the timeline to a range. False if there is none here.
+fn App.range_dive(mut a: App, x: f64, y: f64) -> bool {
+    let .Some(h) = a.range_hit(x, y) else { return false }
+    a.range_go(h.0)
+    let .Some(i) = a.h_.now.range(h.0) else { return true }
+    let c = a.h_.now.ranges[i].clone()
+    let long = (c.last + 1 - c.first).to_f64()
+    a.lens = core.Lens { from: c.first.to_f64() - long * 0.04, each: long * 1.08 / a.lanes() }.settle(a.frames.len(), a.lanes())
+    a.near = a.lens != core.Lens.fit(a.frames.len(), a.lanes())
+    true
+}
+
+/// An end is pulled to `x`. It snaps to what bars snap to.
+fn App.range_drag(mut a: App, x: f64) {
+    let .Range { id, left, x: x0, moved } = a.grab else { return }
+    // A click is not a move.
+    if !moved && std.f64.abs(x - x0) < 3.0 { return }
+    a.grab = .Range { id, left, x: x0, moved: true }
+    let was = a.h_.before()
+    let .Some(i) = was.range(id) else { return }
+    let c = was.ranges[i].clone()
+    let by = (x - x0) * a.lens.each
+    let marks = was.marks(id, a.player.head())
+    let reach = 8.0 * a.lens.each
+    if left { c.first = std.f64.round(std.num.clamp(core.snap(c.first.to_f64() + by, marks, reach), 0.0, c.last.to_f64())).to_u64() }
+    else { c.last = std.f64.round(std.num.clamp(core.snap(c.last.to_f64() + 1.0 + by, marks, reach) - 1.0, c.first.to_f64(), a.frames.len().to_f64() - 1.0)).to_u64() }
+    a.h_.redo_held(.Reclip { clip: move c }, a.frames.len())
+}
+
+/// `0:12 to 0:31`. Something short says its frames too.
+fn App.span_words(a: App, r: (u64, u64)) -> str {
+    let us: fn(App, u64) -> i64 = { a, f => a.frames.time(f) - a.frames.time(0) }
+    if us(a, r.1) - us(a, r.0) < 10_000_000 { "${a.time_of(r.0)} to ${a.time_of(r.1)}" } else { "${core.clock(us(a, r.0))} to ${core.clock(us(a, r.1))}" }
+}
+
+/// How long that is: `12 frames`, `4.2 s`, `19 s`, or `2:07`.
+fn App.span_long(a: App, r: (u64, u64)) -> str {
+    let us = (if r.1 + 1 < a.frames.len() { a.frames.time(r.1 + 1) } else { a.frames.end() }) - a.frames.time(r.0)
+    let s = us.to_f64() / 1_000_000.0
+    if s < 1.0 { if r.0 == r.1 { "1 frame" } else { "${r.1 + 1 - r.0} frames" } } else if s < 9.95 { "${std.f64.round(s * 10.0) / 10.0} s" } else if s < 59.5 { "${std.f64.round(s).to_u64()} s" } else { core.clock(us + 500_000) }
+}
+
+/// The ranges on the timeline, and the button beside In and Out.
+priv fn ranges(a: App, mut v: ui.View<Msg>) {
+    let wide = a.lanes()
+    let n = a.h_.now.ranges.len()
+    let m: (f64, f64) = if a.grab is .Nothing && a.tracks.mouse is .Some(m) { m } else { (-1.0, -1.0) }
+    let over = a.range_hit(m.0, m.1)
+    let held: Option<u64> = if a.grab is .Range { id, .. } { .Some(id) } else { .None }
+    let now = a.h_.now.range_now()
+    let top = CACHE + RULER
+    let said = false
+    // While the list on the left is there, F2 is its key.
+    if a.left_() == 0.0 && a.clips.on is .Some(id) { v.key(.F { n: 2u8 }, ui.Mods {}, .Clip { what: .Type { id } }) }
+    v.stack("lane", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        for i in 0..n {
+            let (l, r) = a.range_ends(i)
+            if r <= 0.0 || l >= wide { continue }
+            let id = a.h_.now.ranges[i].id
+            let on = a.clips.on == .Some(id)
+            let lit = over is .Some(h) && h.0 == id
+            let fill = if on { ui.Color.from_rgb(LIT, 1.0) } else if now == .Some(i) { grey(165u8) } else { grey(if lit { 104u8 } else { 84u8 }) }
+            v.stack_at("range", id, ui.Box { pad: at_pad(l, top + 1.0), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(fill), radius: 3.0, border_w: 1.0, border: .Some(grey(18u8)) }), w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (LANE - 3.0).to_f32() } }) }
+            // Its name goes on it, or behind it up to the next one.
+            let next = wide
+            for k in i + 1..n { let (q, _) = a.range_ends(k); if q > l { next = std.num.min(next, q); break } }
+            let x = std.num.max(l, 0.0) + 6.0
+            let in_ = std.num.min(std.num.min(r, next), wide) - x - 5.0
+            let name = a.h_.now.ranges[i].name.clone()
+            let need = v.measure_text(name, small()).to_f64()
+            let whole = true
+            if in_ >= std.num.min(need, 26.0) { v.stack_at("name", id, ui.Box { pad: at_pad(0.0, top), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", name, x, LANE - 1.0, in_, grey(if on { 255u8 } else if now == .Some(i) { 14u8 } else { 232u8 })) }; whole = need <= in_ }
+            else if next - r - 8.0 >= std.num.min(need, 26.0) { v.stack_at("name", id, ui.Box { pad: at_pad(0.0, top), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", name, r + 4.0, LANE - 1.0, next - r - 8.0, grey(if on || lit { 240u8 } else { 190u8 })) }; whole = need <= next - r - 8.0 }
+            else { whole = false }
+            if (lit && !whole || held == .Some(id)) { said = true }
+        }
+        // Both ends of the one under the mouse can be dragged.
+        if over is .Some(h) && a.h_.now.range(h.0) is .Some(i) {
+            let (l, r) = a.range_ends(i)
+            if r - l > 20.0 { v.canvas("ends", ui.Size { w: wide.to_f32(), h: a.film_y().to_f32() }) { mut c, _ => for q in [(l + 3.0, core.Grip.Left), (r - 3.0, core.Grip.Right)] { c.line(pt(q.0, top + 5.0), pt(q.0, top + LANE - 6.0), ui.canvas.StrokeStyle { width: if h.1 == q.1 { 3.0 } else { 1.5 }, ink: grey(if h.1 == q.1 { 255u8 } else { 20u8 }).with_alpha(if h.1 == q.1 { 1.0 } else { 0.6 }), caps: ui.CAP_ROUND }) } } }
+        }
+        // A name there was no room for, and the times while an end is pulled.
+        let about: Option<u64> = if held is .Some(id) { a.h_.now.range(id) } else if over is .Some(h) { a.h_.now.range(h.0) } else { .None }
+        if said && about is .Some(i) {
+            let c = a.h_.now.ranges[i].clone()
+            let text = "${c.name}   ${a.span_words((c.first, c.last))}"
+            let long = v.measure_text(text, small()).to_f64() + 16.0
+            let at = std.num.clamp(a.range_ends(i).0, 2.0, std.num.max(wide - long - 2.0, 2.0))
+            v.stack("tag", ui.Box { pad: at_pad(at, a.film_y() + 2.0), w: .Hug, h: .Hug }) { mut v => v.row("box", ui.Box { style: v.style(ui.Style { bg: .Some(grey(46u8)), radius: 5.0, border_w: 1.0, border: .Some(grey(78u8)) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 21.0 }, align: .Center, pad: at_pad(8.0, 0.0) }) { mut v => v.text("text", text, words(mut v, BRIGHT)) } }
+        }
+        if a.keep_at() is .Some(x) {
+            let st = ui.Style { radius: 4.0, bg: .Some(grey(if a.on_keep(m.0, m.1) { 74u8 } else { 52u8 })) }
+            v.stack("keep", ui.Box { pad: at_pad(x, CACHE), w: .Hug, h: .Hug }) { mut v => v.row("box", ui.Box { style: v.style(st), w: .Fixed { pt: KEEP.to_f32() }, h: .Fixed { pt: 15.0 }, align: .Center, pad: at_pad(7.0, 0.0), gap: 6.0 }) { mut v =>
+                v.text("text", "Keep range", v.style(ui.Style { color: .Some(grey(225u8)), font: ui.Font.sized(11.0, 0u8) }))
+                v.text("key", "R", v.style(ui.Style { color: .Some(grey(135u8)), font: ui.Font.sized(10.5, 0u8) }))
+            } }
+        }
+    }
+}
+
+/// In the sidebar: In to Out, and every range. Nothing while there are none and In and Out aren't set.
+priv fn ranges_list(a: App, mut v: ui.View<Msg>, long: f64) {
+    if a.h_.now.ranges.is_empty() && a.in_to_out() is .None { return }
+    v.col("ranges", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 4.0 }) { mut v =>
+        // The selected one stands above the list, so that it is in sight however many there are.
+        let on: Option<u64> = if a.clips.on is .Some(id) { a.h_.now.range(id) } else { .None }
+        if on is .Some(i) { range_open(a, mut v, a.h_.now.ranges[i], long) }
+        if a.in_to_out() is .Some(r) {
+            if on is .None || on != a.h_.now.range_of(r) {
+                group(mut v, "part", "In to Out")
+                v.row("times", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+                    v.text_box("at", a.span_words(r), .Fill, .Hug, words(mut v, SOFT))
+                    v.text("long", a.span_long(r), words(mut v, FAINT))
+                }
+            }
+            if a.keeps() { action(mut v, "keep", "Keep as a range", "R", long, .Clip { what: .Keep }) }
+            action(mut v, "clear", "Clear In and Out", "X", long, .Clip { what: .Clear })
+        }
+        if !a.h_.now.ranges.is_empty() {
+            v.row("head", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, pad: at_pad(0.0, if a.in_to_out() is .Some(_) { 8.0 } else { 0.0 }) }) { mut v => group(mut v, "all", "Ranges"); v.space(); v.text("keys", "Up  Down", words(mut v, FAINT)) }
+            for c in a.h_.now.ranges { v.stack_ix(c.id, ui.Box { w: .Hug, h: .Hug }) { mut v => range_line(a, mut v, c, long) } }
+        }
+    }
+    rule(mut v, "r14", long)
+}
+
+/// One range, in a line: when, its name, and how long it is. A press goes there.
+priv fn range_line(a: App, mut v: ui.View<Msg>, c: core.Clip, long: f64) {
+    let (at, lasts) = (core.clock(a.frames.time(c.first) - a.frames.time(0)), a.span_long((c.first, c.last)))
+    let wide = long - 26.0 - v.measure_text(at, small()).to_f64() - v.measure_text(lasts, small()).to_f64()
+    let on = a.clips.on == .Some(c.id)
+    let now = a.h_.now.in_ == .Some(c.first) && a.h_.now.out == .Some(c.last)
+    v.row("line", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(5.0, 0.0), ..(if a.clips.on == .Some(c.id) { face(true) } else { bare() }) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        v.text("at", at, words(mut v, if on { 235u8 } else { FAINT }))
+        v.text_box("name", shorter(mut v, c.name, wide), .Fill, .Hug, words(mut v, if now || on { 250u8 } else { SOFT }))
+        v.text("long", lasts, words(mut v, if on { 235u8 } else { FAINT }))
+    }
+    v.on_click(.Clip { what: .Go { id: c.id } })
+}
+
+/// The selected one, with its name to change.
+priv fn range_open(a: App, mut v: ui.View<Msg>, c: core.Clip, long: f64) {
+    let st = v.style(ui.Style { bg: .Some(grey(31u8)), radius: 6.0, border_w: 1.0, border: .Some(ui.Color.from_rgb(LIT, 0.9)), pad: ui.Insets.all(7.0) })
+    let wide = long - 14.0
+    let id = c.id
+    v.col("open", ui.Box { style: st, w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, align: .Center }) { mut v =>
+            v.text_box("at", "${a.span_words((c.first, c.last))}, ${a.span_long((c.first, c.last))}", .Fill, .Hug, words(mut v, SOFT))
+            quiet(mut v, "delete", "Delete", 52.0, false, .Clip { what: .Drop { id } })
+        }
+        let (w, h): (ui.Sizing, ui.Sizing) = (.Fixed { pt: wide.to_f32() }, .Fixed { pt: 27.0 })
+        if a.clips.typing is .Some(t) {
+            v.text_field("name", "Name", t.field, ui.FieldSpec { w, h, font: .Some(small()), style: typing_style(mut v) }) { move change => .Clip { what: .Typed { change: move change } } }
+            v.on_key(.Enter, ui.Mods {}, .Clip { what: .Named })
+            v.on_key(.Escape, ui.Mods {}, .Clip { what: .Unnamed })
+            v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Clip { what: .Named }) }
+        } else {
+            v.row("called", ui.Box { style: v.style(ui.Style { bg: .Some(grey(14u8)), hover_bg: .Some(grey(20u8)), radius: 5.0, pad: ui.Insets.xy(8.0, 0.0) }), w, h, align: .Center }) { mut v =>
+                v.text_box("text", shorter(mut v, c.name, wide - 46.0), .Fill, .Hug, words(mut v, BRIGHT))
+                v.text("key", "F2", words(mut v, FAINT))
+            }
+            v.on_click(.Clip { what: .Type { id } })
+        }
+    }
+}
+
+/// Which frames of an object's motion go out.
+@derive(Copy, Eq, Show) pub enum Cover { InOut, All, Each }
+
+/// What there is to choose from. One is no choice.
+fn App.covers(a: App) -> Vec<Cover> {
+    let all: Vec<Cover> = []
+    if a.in_to_out() is .Some(_) { all.push(.InOut) }
+    all.push(.All)
+    if !a.h_.now.ranges.is_empty() { all.push(.Each) }
+    all
+}
+/// What is chosen, or the first there is.
+fn App.cover(a: App) -> Cover { let all = a.covers(); if all.contains(a.settings.cover) { a.settings.cover } else { all[0] } }
+/// The frames of one export, or None for everything. For the clipboard, which holds only one, "Each range" is In to Out.
+fn App.piece(a: App) -> Option<(u64, u64)> { if a.cover() is .All { .None } else { a.in_to_out() } }
+
+/// Over the buttons that export: In to Out, everything or each range, and how long that is.
+priv fn cover_choice(a: App, mut v: ui.View<Msg>, long: f64) {
+    let all = a.covers()
+    if all.len() < 2 { return }
+    let now = a.cover()
+    let n = a.h_.now.ranges.len()
+    let name: fn(Cover) -> str = { c => match c { .InOut => "In to Out", .All => "Everything", .Each => "Each range" } }
+    let names: Vec<str> = [name(c) for c in all]
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == now { at = i } }
+    choice(mut v, "cover", names, at, long) { i => .Cover { to: all[i] } }
+    let whole = (0u64, a.frames.len() - 1)
+    let said = match now {
+        .InOut => { let r = a.in_to_out() ?? whole; "${a.span_words(r)}, ${a.span_long(r)}" }
+        .All => "The whole video, ${a.span_long(whole)}"
+        .Each => if n == 1 { "A file for the 1 range" } else { "$n ranges, a file for each" }
+    }
+    v.text_box("covers", said, .Fixed { pt: long.to_f32() }, .Hug, v.style(ui.Style { color: .Some(grey(FAINT)), font: small(), pad: ui.Insets { left: 2.0, bottom: 3.0 } }))
+}

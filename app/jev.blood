@@ -332,12 +332,12 @@ fn tend(rack: std.sync.Mutex<Rack>, reel: std.sync.Mutex<video.Reel>) needs { st
 
 /// The inside of a look, from the proxy, small. None while its frame isn't there yet.
 priv fn cut_out(reel: std.sync.Mutex<video.Reel>, e: core.Example) -> Option<Cut> needs { std.sys.Fs } {
-    let (spot, file, wide, wait) = reel.with { mut r => (if r.is_built(e.frame) { r.spots[e.frame] } else { core.Spot {} }, "${r.dir}/frames.bin", r.info.width.to_f64(), r.spots.is_empty() || r.is_hole(e.frame)) }
+    let (spot, file, wide, wait) = reel.with { mut r => (if r.is_built(e.frame) { r.spots[e.frame] } else { core.Spot {} }, if r.is_built(e.frame) { video.file_of(r.dir, r.spots[e.frame]) } else { "" }, r.info.width.to_f64(), r.spots.is_empty() || r.is_hole(e.frame)) }
     if spot.len == 0 { return if wait { .None } else { .Some(Cut { look: e }) } }
     let fd: std.os.Fd = std.sys.Fs.open(file, .Read) catch { std.sys.IoError { .. } => return .Some(Cut { look: e }) }
     defer std.sys.Fs.close_quiet(move fd)
     let px: Vec<u8> = []
-    let size = try { image.decode_jpeg_into(std.sys.Fs.read_exact_at(fd, spot.at, spot.len)?, image.Caps.default(), image.JpegOptions {}, mut px)? } catch { _ => return .Some(Cut { look: e }) }
+    let size = try { image.decode_jpeg_into(std.sys.Fs.read_exact_at(fd, video.offset(spot), spot.len)?, image.Caps.default(), image.JpegOptions {}, mut px)? } catch { _ => return .Some(Cut { look: e }) }
     let (w, h, small) = inside_of(px, size.0.to_u64(), size.1.to_u64(), e, size.0.to_f64() / std.num.max(wide, 1.0))
     .Some(Cut { look: e, w, h, px: move small })
 }
@@ -663,7 +663,7 @@ priv fn asked(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64)
         let i = rows.all[row]
         let .Jev { looks: _, ask } = a.h_.now.objects[i].kind else { continue }
         let id = a.h_.now.objects[i].id
-        let y = rows.y(row) - HEAD + 5.0
+        let y = rows.y(row) - rows.top + 5.0
         let dim: f32 = if a.h_.now.objects[i].hidden { 0.35 } else { 1.0 }
         let light: f32 = if a.on == .Some(id) { 0.95 * dim } else { 0.5 * dim }
         let (l, r) = (a.lens.x(ask.from.to_f64()), a.lens.x(ask.to.to_f64() + 1.0))

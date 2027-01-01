@@ -95,11 +95,13 @@ namespace core
     pub video: str = ""
     /// What the owner calls it, or "". A video can have many projects.
     pub name: str = ""
-    /// The next number for an object, a subject or a note.
+    /// The next number for an object, a subject, a note or a range.
     pub next: u64 = 1
     pub objects: Vec<Object> = []
     pub subjects: Vec<Subject> = []
     pub notes: Vec<Note> = []
+    /// The moments the owner marked, in the order of the video.
+    pub ranges: Vec<Clip> = []
     pub in_: Option<u64> = .None
     pub out: Option<u64> = .None
 }
@@ -146,6 +148,7 @@ pub fn Project.tidy(mut p: Project) {
     }
     let all: Vec<u64> = [s.id for s in p.subjects]
     p.notes.retain { n => all.contains(n.of) }
+    in_order(mut p.ranges)
 }
 
 /// What this object is inside of.
@@ -212,6 +215,7 @@ pub fn Project.read(text: str) -> Option<Project> {
     // Older versions kept things in any order.
     let q = p.clone()
     q.objects = p.sorted()
+    in_order(mut q.ranges)
     // In 0.15 a note stood alone. Now it has a subject, called by the note's own words.
     for i in 0..q.notes.len() {
         if q.notes[i].of != 0 { continue }

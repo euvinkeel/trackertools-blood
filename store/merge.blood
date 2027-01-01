@@ -12,6 +12,7 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
     if mine.name == base.name { q.name = t.name.clone() }
     q.subjects = subjects(base, mine, t)
     q.notes = notes(base, mine, t)
+    q.ranges = ranges(base, mine, t)
     // The order comes from whoever changed it. What only the other one has goes behind what it was behind.
     let kept = order(mine) == order(base)
     let ids = if kept { order(t) } else { order(mine) }
@@ -74,10 +75,11 @@ priv fn apart(base: core.Project, mine: core.Project, theirs: core.Project) -> c
 priv fn same(a: core.Project, b: core.Project, id: u64) -> bool {
     if a.index(id) is .Some(i) { return b.index(id) is .Some(k) && a.objects[i] == b.objects[k] }
     if a.subject(id) is .Some(i) { return b.subject(id) is .Some(k) && a.subjects[i] == b.subjects[k] }
+    if a.range(id) is .Some(i) { return b.range(id) is .Some(k) && a.ranges[i] == b.ranges[k] }
     a.note(id) is .Some(i) && b.note(id) is .Some(k) && a.notes[i] == b.notes[k]
 }
 
-/// Gives object, subject or note `id` another number, also where others speak of it.
+/// Gives object, subject, note or range `id` another number, also where others speak of it.
 fn renumber(mut p: core.Project, id: u64, to: u64) {
     for i in 0..p.objects.len() {
         if p.objects[i].id == id { p.objects[i].id = to }
@@ -88,17 +90,19 @@ fn renumber(mut p: core.Project, id: u64, to: u64) {
         if p.subjects[i].id == id { p.subjects[i].id = to }
         for k in 0..p.subjects[i].uses.len() { if p.subjects[i].uses[k] == id { p.subjects[i].uses[k] = to } }
     }
+    for i in 0..p.ranges.len() { if p.ranges[i].id == id { p.ranges[i].id = to } }
     for i in 0..p.notes.len() { if p.notes[i].id == id { p.notes[i].id = to }; if p.notes[i].of == id { p.notes[i].of = to } }
 }
 
 /// Is there anything with this number?
-fn has(p: core.Project, id: u64) -> bool { p.index(id) is .Some(_) || p.subject(id) is .Some(_) || p.note(id) is .Some(_) }
+fn has(p: core.Project, id: u64) -> bool { p.index(id) is .Some(_) || p.subject(id) is .Some(_) || p.note(id) is .Some(_) || p.range(id) is .Some(_) }
 
 /// Everything there is, by number.
 fn numbers(p: core.Project) -> Vec<u64> {
     let v = order(p)
     for s in p.subjects { v.push(s.id) }
     for n in p.notes { v.push(n.id) }
+    for r in p.ranges { v.push(r.id) }
     v
 }
 
@@ -140,6 +144,20 @@ priv fn notes(base: core.Project, mine: core.Project, theirs: core.Project) -> V
         out.push(move q)
     }
     for t in theirs.notes { if mine.note(t.id) is .None && base.note(t.id) is .None { out.push(t.clone()) } }
+    out
+}
+
+/// The ranges of both, in the same way as the notes.
+priv fn ranges(base: core.Project, mine: core.Project, theirs: core.Project) -> Vec<core.Clip> {
+    let out: Vec<core.Clip> = []
+    for m in mine.ranges {
+        let same = base.range(m.id) is .Some(b) && base.ranges[b] == m
+        match theirs.range(m.id) {
+            .Some(k) => out.push(if same { theirs.ranges[k].clone() } else { m.clone() })
+            .None => if !same { out.push(m.clone()) }
+        }
+    }
+    for t in theirs.ranges { if mine.range(t.id) is .None && base.range(t.id) is .None { out.push(t.clone()) } }
     out
 }
 

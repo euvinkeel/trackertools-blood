@@ -85,6 +85,12 @@ pub fn in_words(was: core.Project, now: core.Project) -> str {
             return "Changed a note about ${now.name_of(n.of)}"
         }
         if now.notes.len() < was.notes.len() { return "Deleted a note" }
+        for r in now.ranges {
+            let .Some(i) = was.range(r.id) else { return "Added the range ${r.name}" }
+            let b = was.ranges[i].clone()
+            if b != r { return if b.name != r.name { "Renamed the range ${b.name} to ${r.name}" } else { "Changed the range ${r.name}" } }
+        }
+        for r in was.ranges { if now.range(r.id) is .None { return "Deleted the range ${r.name}" } }
         if now.name != was.name { return if now.name.is_empty() { "Took the project's name away" } else { "Named the project ${now.name}" } }
         if now.in_ != was.in_ || now.out != was.out { return "Changed the in and out points" }
         return if order(now) != order(was) { "Changed the order" } else { "" }

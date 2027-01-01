@@ -34,6 +34,17 @@ pub struct Reel {
     pub ours: bool = false
     /// Frames whose proxy picture was damaged once.
     pub bad: Vec<u64> = []
+    /// The files the proxy is in, how many bytes they may have together, and about how many each.
+    pub parts: Vec<Part> = []
+    pub most: u64 = 20_000_000_000
+    pub each: u64 = 256_000_000
+    /// Stretches of frames that matter to the owner, such as from In to Out.
+    pub near: Vec<(u64, u64)> = []
+    /// Nothing more is built for now: all there is room for is there.
+    pub full: bool = false
+    pub looks: u64 = 0
+    /// The number of the next part. None is used twice, so nobody reads the wrong picture.
+    pub top: u64 = 0
     /// How many times in a row FFmpeg failed without giving a picture.
     pub fails: u64 = 0
     pub trouble: Option<str> = .None
@@ -62,6 +73,8 @@ pub fn Reel.skip(mut r: Reel, from: u64) {
 /// The picture of frame `f` at `s` is damaged. Damage is seldom alone, so the stretch after it is built again too. The second time, `f` is given up.
 pub fn Reel.spoil(mut r: Reel, f: u64, s: core.Spot) {
     if f >= r.spots.len() || r.spots[f] != s { return }
+    // The window that builds may have given this part up.
+    if !r.ours && part_of(s) > 0 { r.spots[f] = core.Spot {}; r.built -= 1; return }
     let twice = r.bad.contains(f)
     for k in f..if twice { f + 1 } else { std.num.min(f + 240, r.spots.len()) } { if r.is_built(k) { r.spots[k] = core.Spot {}; r.built -= 1; r.saved = false } }
     if twice { r.skip(f); r.fail("Frame $f can't be shown.") } else { r.bad.push(f) }
@@ -111,7 +124,7 @@ priv fn u64_at(b: [u8], at: u64) -> u64 {
     v
 }
 
-/// Takes up what an earlier visit built. False if the bytes are not a whole list, or point past `size`, the proxy file's length.
+/// Takes up what an earlier visit built. False if the bytes are not a whole list, or point past `size`, the length of the first part. What was in other parts, and isn't there in `parts`, is a hole.
 pub fn Reel.from_bytes(mut r: Reel, b: [u8], size: u64) -> bool {
     if b.len < 80 || u64_at(b, 0) != MAGIC { return false }
     let n = u64_at(b, 72)
@@ -119,11 +132,17 @@ pub fn Reel.from_bytes(mut r: Reel, b: [u8], size: u64) -> bool {
     let at: Vec<i64> = []
     let spots: Vec<core.Spot> = []
     let built: u64 = 0
+    let here = Part {}
     for i in 0..n {
         let p = 80 + i * 20
         let len = u64_at(b, p + 12) >> 32
         let s = core.Spot { at: if len > 0 { u64_at(b, p + 8) } else { 0 }, len }
-        if s.len > 0 { built += 1; if s.at > size || s.at + s.len > size { return false } }
+        if s.len > 0 && part_of(s) == 0 && offset(s) + s.len > size { return false }
+        if s.len > 0 && part_of(s) > 0 {
+            if here.n != part_of(s) { here = if r.part(part_of(s)) is .Some(k) { r.parts[k] } else { Part { n: part_of(s) } } }
+            if offset(s) + s.len > here.size { s = core.Spot {} }
+        }
+        if s.len > 0 { built += 1 }
         at.push(u64_at(b, p).to_i64())
         spots.push(s)
     }

@@ -1,16 +1,14 @@
-/// The card about the app: its version, what's new, and all the keys.
+/// The card about the app: its version and what's new.
 namespace app
 
 /// What the card shows.
-@derive(Copy, Eq) pub enum About { Shut, News, Keys }
+@derive(Copy, Eq) pub enum About { Shut, News }
 
 /// The newest version in the changelog.
 pub fn version() -> str {
     for line in NEWS.lines() { if line.starts_with("## ") { return line[3..line.len()].clone().split(",")[0].clone() } }
     ""
 }
-
-priv const ALL_KEYS: str = "## Video\nSpace: Play and stop\nJ  K  L: Play back, stop, play forward\nLeft  Right: One frame. With Shift, ten\nHome  End: First and last frame\nQ  E: Slower and faster\nI  O: In and out points\nWheel: Zoom the picture\nMiddle drag: Move the picture\n## Tools\nV: Select\nS: Sketch\nP: Paint\nT: Pattern\nG: Jev\nD: Manual, placed by hand\nN: Annotate something for an agent\nM: Media\n[  ]: Brush size\nShift+draw: Start another one\n## Objects\nTab: Go inside\nShift+Tab: Out again\nF2: Rename\nDelete: Delete, or give a corrected frame back to the tracker\nEscape: Put the tool away, then select nothing, then go out, then close the subject\n## Timeline\nDrag the ruler: Scrub\nWheel: Zoom\nShift+wheel: Move along\nCtrl+wheel: Move through the tracks\n## Everything\nCtrl+O: Open. Or drop the file on the window\nCtrl+S: Save. With Shift, save as\nCtrl+Z  Ctrl+Y: Undo and redo\nCtrl+C: Copy the motion for Blender\nF1: This card"
 
 /// The card, over everything else, which is darker and out of reach meanwhile.
 priv fn about(a: App, mut v: ui.View<Msg>) {
@@ -22,7 +20,6 @@ priv fn about(a: App, mut v: ui.View<Msg>) {
         v.on_click(.About { to: .Shut })
         // The window's own keys don't work under this.
         v.key(.Escape, ui.Mods {}, .About { to: .Shut })
-        v.key(.F { n: 1u8 }, ui.Mods {}, .About { to: .Shut })
         v.stack("place", ui.Box { pad: at_pad((a.vw - wide) / 2.0, (a.vh - tall) / 2.0), w: .Hug, h: .Hug }) { mut v =>
             let card = v.style(ui.Style { bg: .Some(grey(26u8)), radius: 10.0, border_w: 1.0, border: .Some(grey(58u8)), clip_children: true })
             v.col("card", ui.Box { style: card, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
@@ -30,15 +27,12 @@ priv fn about(a: App, mut v: ui.View<Msg>) {
                     v.text("name", "trackertools", v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(18.0, 2u8) }))
                     v.text("version", version(), v.style(ui.Style { color: .Some(grey(FAINT)), font: ui.Font.sized(13.0, 0u8) }))
                     v.space()
-                    choice(mut v, "what", ["What's new", "Keys"], if a.about is .Keys { 1 } else { 0 }, 190.0) { i => .About { to: if i == 1 { .Keys } else { .News } } }
+                    button(mut v, "keys", "Settings and keys", 126.0, false, .Find { what: .Settings })
                     button(mut v, "close", "Close", 58.0, false, .About { to: .Shut })
                 }
                 v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(42u8)) }), w: .Fill, h: .Fixed { pt: 1.0 } })
-                // A list of its own for each, so it starts at the top.
                 let body = v.style(ui.Style { clip_children: true, pad: ui.Insets.xy(20.0, 14.0) })
-                v.scroll(if a.about is .Keys { "keys" } else { "news" }, ui.Box { style: body, w: .Fill, h: .Fixed { pt: (tall - 61.0).to_f32() }, gap: 6.0 }) { mut v =>
-                    if a.about is .Keys { all_keys(mut v, wide - 40.0) } else { news(mut v, wide - 40.0) }
-                }
+                v.scroll("news", ui.Box { style: body, w: .Fill, h: .Fixed { pt: (tall - 61.0).to_f32() }, gap: 6.0 }) { mut v => news(mut v, wide - 40.0) }
             }
         }
     }
@@ -60,22 +54,6 @@ priv fn news(mut v: ui.View<Msg>, long: f64) {
             v.row_ix(i, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 8.0 }) { mut v =>
                 v.text("dot", "•", words(mut v, FAINT))
                 v.text_box("text", line[2..line.len()], .Fill, .Hug, words(mut v, SOFT))
-            }
-        }
-    }
-}
-
-priv fn all_keys(mut v: ui.View<Msg>, long: f64) {
-    let i: u64 = 0
-    for line in ALL_KEYS.lines() {
-        i += 1
-        if line.starts_with("## ") {
-            v.row_ix(i, ui.Box { w: .Hug, h: .Hug, pad: at_pad(0.0, if i == 1 { 0.0 } else { 10.0 }) }) { mut v => group(mut v, "part", line[3..line.len()].clone()) }
-        } else {
-            let parts = line.clone().split(": ")
-            v.row_ix(i, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 12.0 }) { mut v =>
-                v.text_box("key", parts[0], .Fixed { pt: 116.0 }, .Hug, words(mut v, BRIGHT))
-                v.text_box("does", parts[1], .Fill, .Hug, words(mut v, SOFT))
             }
         }
     }

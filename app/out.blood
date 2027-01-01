@@ -3,20 +3,29 @@ namespace app
 
 priv fn App.source(a: App, path: str) -> core.Source { core.Source { path: path.clone(), width: a.wide, height: a.high, frames: a.frames.clone(), fps: if a.fps.0 > 0 { a.fps } else { a.frames.fraction() } } }
 
-/// `312 frames of Paint 1, 14 not seen`.
-priv fn App.count(a: App, i: u64, seen: u64) -> str {
+/// `312 frames of Paint 1, 14 not seen`, and which part of the video that is, if it isn't all of it.
+priv fn App.count(a: App, i: u64, seen: u64, part: Option<(u64, u64)>) -> str {
     let o = a.h_.now.objects[i]
-    let all = std.num.min(o.last, a.frames.len() - 1) + 1 - o.first
-    "$seen frames of ${o.name}${if seen < all { ", ${all - seen} not seen" } else { "" }}"
+    let end = a.frames.len() - 1
+    let (lo, hi) = part ?? (0, end)
+    let all = std.num.min(std.num.min(o.last, end), hi) + 1 - std.num.max(o.first, lo)
+    "$seen frames of ${o.name}${if seen < all { ", ${all - seen} not seen" } else { "" }}${a.part_words(part)}"
 }
+/// ` (0:12 to 0:31)`, or nothing for everything.
+priv fn App.part_words(a: App, part: Option<(u64, u64)>) -> str { if part is .Some(r) && (r.0 > 0 || r.1 + 1 < a.frames.len()) { " (${a.span_words(r)})" } else { "" } }
 
 /// The selected object's motion as Blender's add-on reads it, and what is in it.
 pub fn App.motion(a: App, path: str) -> Option<(str, str)> {
     let .Some(id) = a.on else { return .None }
     let .Some(i) = a.h_.now.index(id) else { return .None }
-    let keys = a.h_.now.track(a.paths, id)
+    let (lo, hi) = a.piece() ?? (0, std.u64.MAX)
+    let keys = a.h_.now.track(a.paths, id, lo, hi)
     let .Some(text) = core.for_blender(a.h_.now.objects[i].name, a.source(path), keys) else { return .None }
-    .Some((text, a.count(i, keys.len())))
+    .Some((text, a.count(i, keys.len(), a.piece())))
+}
+/// Why there was nothing: `Eye isn't there from 0:12 to 0:31.`, or that there is no motion yet.
+fn App.no_motion(a: App, to: str) -> str {
+    if a.piece() is .Some(r) && a.on is .Some(id) && a.h_.now.track(a.paths, id).len() > 0 { "${a.h_.now.name_of(id)} isn't there from ${a.span_words(r)}, so there is nothing to $to." } else { "There is no motion to $to yet." }
 }
 
 /// Says that a file was written, with a button that shows it in its folder.
@@ -28,14 +37,36 @@ fn App.to_show(a: App, video: str) -> str needs { std.sys.Fs } {
     video.clone()
 }
 
-/// Saves the selected object beside the video as `clip - Paint 1.json`, or ` for Premiere.json`. Nothing already there is written over.
+/// Saves the selected object beside the video as `clip - Paint 1.json`, or ` for Premiere.json`. For each range that is a file of its own, `clip - Paint 1 - Clip 1.json`. Nothing already there is written over.
 fn save_json(mut a: App, path: str, premiere: bool) needs { std.sys.Fs } {
     let .Some(id) = a.on else { return }
     let .Some(i) = a.h_.now.index(id) else { return }
-    let made = if premiere { core.for_premiere(a.h_.now.objects[i].name, a.source(path), id, a.h_.now.track(a.paths, id)) } else { core.as_json(a.h_.now, a.paths, id, a.source(path)) }
-    let .Some(text) = made else { a.trouble = .Some("There is no motion to save yet."); return }
-    let .Some(file) = store.free_file(path, a.h_.now.objects[i].name, if premiere { " for Premiere.json" } else { ".json" }) else { return }
-    let ok = try { std.sys.Fs.write_atomic(file, text)?; true } catch { std.sys.IoError { .. } => false }
-    let name = file[(last(file, 47u8) ?? 0)..file.len()].clone()
-    if ok { a.wrote_to("Saved beside the video: $name", file) } else { a.trouble = .Some("Can't save $name beside the video.") }
+    let name = a.h_.now.objects[i].name.clone()
+    let end = if premiere { " for Premiere.json" } else { ".json" }
+    let from = a.source(path)
+    let text: fn(App, core.Source, str, u64, bool, (u64, u64)) -> Option<str> = { a, from, name, id, premiere, r => if premiere { core.for_premiere(name, from, id, a.h_.now.track(a.paths, id, r.0, r.1)) } else { core.as_json(a.h_.now, a.paths, id, from, r.0, r.1) } }
+    if !(a.cover() is .Each) {
+        let .Some(t) = text(a, from, name, id, premiere, a.piece() ?? (0, std.u64.MAX)) else { a.trouble = .Some(a.no_motion("save")); return }
+        let .Some(file) = put_beside(path, name, end, t) else { a.trouble = .Some("Can't save $name beside the video."); return }
+        a.wrote_to("Saved beside the video: ${store.name_of(file)}${a.part_words(a.piece())}", file)
+        return
+    }
+    let files: Vec<str> = []
+    let without: Vec<str> = []
+    let bad = false
+    for c in a.h_.now.ranges {
+        let .Some(t) = text(a, from, name, id, premiere, (c.first, c.last)) else { without.push(c.name.clone()); continue }
+        let .Some(file) = put_beside(path, "$name - ${c.name}", end, t) else { bad = true; break }
+        files.push(file)
+    }
+    if bad { a.trouble = .Some("Can't save $name beside the video.") }
+    if files.is_empty() { if !bad { a.trouble = .Some("$name isn't there in any of the ranges, so nothing was saved.") }; return }
+    let rest = if without.is_empty() { "" } else if without.len() > 3 { ". It isn't there in ${without.len()} ranges" } else { ". It isn't there in ${and_so(without)}" }
+    a.wrote_to("Saved ${if files.len() == 1 { store.name_of(files[0]) } else { "${files.len()} files, one for each range" }}$rest", files[0])
+}
+
+/// Writes a new file about `name` beside the video, and returns its path. None if that can't be done.
+priv fn put_beside(video: str, name: str, end: str, text: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(file) = store.free_file(video, name, end) else { return .None }
+    try { std.sys.Fs.write_atomic(file, text)?; .Some(file) } catch { std.sys.IoError { .. } => .None }
 }

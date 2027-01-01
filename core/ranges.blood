@@ -1,0 +1,52 @@
+/// Named ranges: the good moments of a long recording. Each is some frames and a name. The one that In and Out are set to is the current one.
+namespace core
+
+/// Frames `first` up to and including `last`.
+@derive(Eq, Show, std.Json) pub struct Clip { pub id: u64, pub name: str = "", pub first: u64 = 0, pub last: u64 = 0 }
+
+pub fn Project.range(p: Project, id: u64) -> Option<u64> {
+    for i in 0..p.ranges.len() { if p.ranges[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The frames from In to Out, in a video of `count` frames. None if neither is set.
+pub fn Project.in_to_out(p: Project, count: u64) -> Option<(u64, u64)> {
+    if count == 0 || p.in_ is .None && p.out is .None { return .None }
+    let last = std.num.min(p.out ?? (count - 1), count - 1)
+    .Some((std.num.min(p.in_ ?? 0, last), last))
+}
+
+/// The place in the list of the range that is exactly these frames.
+pub fn Project.range_of(p: Project, at: (u64, u64)) -> Option<u64> {
+    for i in 0..p.ranges.len() { if p.ranges[i].first == at.0 && p.ranges[i].last == at.1 { return .Some(i) } }
+    .None
+}
+
+/// The current range's place in the list: the one that In and Out are set to.
+pub fn Project.range_now(p: Project) -> Option<u64> { if p.in_ is .Some(a) && p.out is .Some(b) { p.range_of((a, b)) } else { .None } }
+
+/// The next range from frame `head` on, or the one before. From the current one that is its neighbour.
+pub fn Project.range_beside(p: Project, head: u64, back: bool) -> Option<u64> {
+    if p.range_now() is .Some(i) { return if back { if i > 0 { .Some(i - 1) } else { .None } } else if i + 1 < p.ranges.len() { .Some(i + 1) } else { .None } }
+    let out: Option<u64> = .None
+    for i in 0..p.ranges.len() { if back && p.ranges[i].first < head { out = .Some(i) }; if !back && out is .None && p.ranges[i].first > head { out = .Some(i) } }
+    out
+}
+
+/// `Clip 3`: the first number no range has.
+pub fn Project.range_name(p: Project) -> str {
+    for n in 1..100000u64 {
+        let used = false
+        for r in p.ranges { if r.name == "Clip $n" { used = true } }
+        if !used { return "Clip $n" }
+    }
+    "Clip"
+}
+
+/// In the order of the video. Of two that start together the longer one comes first.
+pub fn in_order(mut all: Vec<Clip>) {
+    for i in 1..all.len() {
+        let k = i
+        while k > 0 && (all[k - 1].first > all[k].first || all[k - 1].first == all[k].first && all[k - 1].last < all[k].last) { let c = all[k].clone(); all[k] = all[k - 1].clone(); all[k - 1] = move c; k -= 1 }
+    }
+}

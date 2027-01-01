@@ -216,7 +216,11 @@ pub fn App.prompt(a: App, k: u64) -> str {
     for i in 0..s.uses.len() { if i == 4 && s.uses.len() > 5 { holds.push("${s.uses.len() - 4} more"); break }; holds.push(a.h_.now.name_of(s.uses[i])) }
     let has = if holds.is_empty() { "" } else { ": ${and_so(holds)}" }
     let (first, last) = (a.h_.now.in_ ?? 0, a.h_.now.out ?? (std.num.max(a.frames.len(), 1) - 1))
-    let range = if a.h_.now.in_ is .None && a.h_.now.out is .None { "" } else { " Only frames $first to $last matter to me." }
+    // While In and Out stand on one of the ranges, or nowhere, all of them count. Set to something else, that does.
+    let all: Vec<str> = []
+    for i in 0..a.h_.now.ranges.len() { if i == 6 && a.h_.now.ranges.len() > 7 { all.push("${a.h_.now.ranges.len() - 6} more, which status lists"); break }; let r = a.h_.now.ranges[i].clone(); all.push("${r.name} (frames ${r.first} to ${r.last})") }
+    let none = a.h_.now.in_ is .None && a.h_.now.out is .None
+    let range = if !all.is_empty() && (none || a.h_.now.range_now() is .Some(_)) { " Only ${if all.len() == 1 { "this range matters" } else { "these ranges matter" }} to me: ${and_so(all)}." } else if none { "" } else { " Only frames $first to $last matter to me." }
     "Track \"${s.name}\" for me with the trackertools MCP tools. Open \"$file\"$which with open_video, then call subject with subject: ${s.id} to read my annotation$has. Take it and track it as its own object. You are on this for your eyes and your judgement: look closely at enlarged frames, question what the automatic trackers say, and where they are wrong, put it right by hand. Where it is hidden or out of the picture, work out where it must be when that makes sense, and mark those places as guesses. Check it with look, and mark it done with one sentence for me.$range I am working in the same project, so leave my other things alone."
 }
 
