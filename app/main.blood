@@ -200,8 +200,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                     .Twin => if !path.is_empty() { next = .Some(Going { video: path.clone(), like: shop.dir.clone() }); a.again = false }
                     .Other { n } => if !path.is_empty() { next = .Some(Going { video: path.clone(), n }); a.again = false }
-                    .Keep => if a.doc.file.is_empty() { a.ask_new(mut puppet) } else { a.doc.asked = true }
-                    .KeepAs => a.ask_new(mut puppet)
+                    .Keep => if a.doc.file.is_empty() { a.ask_new(mut puppet, (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/")) } else { a.doc.asked = true }
+                    .KeepAs => a.ask_new(mut puppet, (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/"))
                     .Home => { a.look_back(root); a.home = true }
                     .Go => if std.mem.replace(mut a.to, .None) is .Some(to) { next = a.way_to(mut puppet, shop.held, root, to); a.again = false }
                     .Open => {

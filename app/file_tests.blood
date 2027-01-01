@@ -34,7 +34,6 @@ test "Save as moves the work to a file, which is kept up to date by itself, and 
         let now: u64 = 1_000_000_000
         let file = "$root/Cut.trackertools"
         let heads: Vec<bool> = []
-        assert a.new_file() == "$root/clip.trackertools"
         scope {
             let t = fork { write_files(post, root) }
             a.doc.to = file.clone()
@@ -135,4 +134,24 @@ test "a card of a project file opens the file, also when it is gone" {
     a.to = .None
     a.on(.GoOn { i: 0 })
     assert a.to is .None && !a.home
+}
+
+test "a new project file is offered in the folder for them, and never over one that is there" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = temp.path().replace("\\", "/")
+        // Somebody without Documents gets it beside the video.
+        assert room_in("") == "" && room_in(root) == ""
+        std.sys.Fs.make_dir_all("$root/Documents")?
+        let room = room_in(root)
+        assert room == "$root/Documents/Trackertools" && std.sys.Fs.exists(room)?
+        let a = opened()
+        a.h_.now.video = "$root/clip.mp4"
+        assert a.new_file("") == "$root/clip.trackertools" && a.new_file(room) == "$room/clip.trackertools"
+        std.sys.Fs.write_atomic("$room/clip.trackertools", "taken")?
+        assert a.new_file(room) == "$room/clip 2.trackertools"
+        a.doc.file = "$root/mine.trackertools"
+        assert a.new_file(room) == "$root/mine.trackertools"
+    }
 }

@@ -166,12 +166,24 @@ fn App.seal(mut a: App, s: store.Store, board: std.sync.Mutex<track.Board>, ask:
 /// What is open: the project file's name, or else the video's.
 pub fn App.called(a: App) -> str { if a.doc.file.is_empty() { a.name.clone() } else { store.name_of(a.doc.file) } }
 
-/// The name offered for a new project file: the one there is, or else the video's, beside it.
-pub fn App.new_file(a: App) -> str {
+/// The name offered for a new project file: the one there is, or else the video's in the folder `room`, or beside the video if there is none. One that is there already isn't offered.
+pub fn App.new_file(a: App, room: str) -> str needs { std.sys.Fs } {
     if !a.doc.file.is_empty() { return a.doc.file.clone() }
     let video = a.h_.now.video.clone()
     let dot = last(video, 46u8) ?? 0
-    "${if dot > (last(video, 47u8) ?? 0) + 1 { video[0..dot - 1].clone() } else { video }}${store.ENDING}"
+    let plain = if dot > (last(video, 47u8) ?? 0) + 1 { video[0..dot - 1].clone() } else { video }
+    if !room.is_empty() { plain = "$room/${store.name_of(plain)}" }
+    for n in 2..100u64 {
+        let file = if n == 2 { "$plain${store.ENDING}" } else { "$plain ${n - 1}${store.ENDING}" }
+        if !(std.sys.Fs.exists(file) ?? false) { return file }
+    }
+    "$plain${store.ENDING}"
+}
+
+/// The folder for the owner's project files, made if it isn't there, or "" if it can't be.
+fn room_in(user: str) -> str needs { std.sys.Fs } {
+    if user.is_empty() || !(std.sys.Fs.exists("$user/Documents") ?? false) { return "" }
+    try { std.sys.Fs.make_dir_all("$user/Documents/Trackertools")?; "$user/Documents/Trackertools" } catch { std.sys.IoError { .. } => "" }
 }
 
 /// A video to open, and the project file it belongs to, or "". `n`: which of the video's projects, or 0 for the last one. `like`: a new one, a copy of what is in this folder by then.
@@ -196,9 +208,11 @@ fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Op
     }
 }
 
-/// Asks for the name of a new project file.
-fn App.ask_new(mut a: App, mut p: Puppet) needs { std.sys.Fs, win.Os } {
-    match p.pick_new("Project", "*${store.ENDING}", a.new_file()) {
+/// Asks for the name of a new project file. `user`: the owner's own folder.
+fn App.ask_new(mut a: App, mut p: Puppet, user: str) needs { std.sys.Fs, win.Os } {
+    // Without a window nothing of the owner's is touched.
+    let room = if p.on || !a.doc.file.is_empty() { "" } else { room_in(user) }
+    match p.pick_new("Project", "*${store.ENDING}", a.new_file(room)) {
         .Chosen { path } => {
             let file = path.replace("\\", "/")
             // Windows only asked about the name as it was typed.

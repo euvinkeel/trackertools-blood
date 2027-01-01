@@ -3,6 +3,10 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.18.2, 2026-12-31
+
+- Save as starts in one folder for all your projects, Documents\Trackertools. Before, it started beside the video.
+
 ## 0.18.1, 2026-12-31
 
 - The start screen shows the pictures of your projects right away. Before, they came only after Open.
