@@ -20,6 +20,7 @@ Track things in videos. Read `docs/SPEC.md` first: it holds the owner's decision
 - `bench CLIP CACHE [auto|720|1080|original] [first number|gaps]` runs the video workers on a real clip without a window. Clips made by `tools/clips` have each frame's number painted in, so it checks every picture.
 - `bench CLIP CACHE dots …` and `bench CLIP CACHE pattern …` run the trackers without a window. `TT_PYTHON` and `TT_WEIGHTS` point them, and the app, at a CoTracker that is already installed.
 - There are two CoTrackers that do the same: `track/worker.py`, and `track/brain` in Blood, a program of its own (`tools/blood build brain.main -o build/tt-brain.exe`, beside the app). Blood's is used when it and its files are there. `TT_BRAIN=python` or `blood` forces one, and `TT_RUNTIME` is the folder with `onnxruntime.dll` and `DirectML.dll`. A change to one belongs in the other too.
+- What agents are told about tracking is `docs/AGENT-PROMPT.md`, in the owner's words. After a change run `tools/prompt`, which puts it into `tt-mcp` and the guide.
 - What the owner would notice goes into `CHANGELOG.md`, in plain words, before a new exe is given out: a new version on top, or more lines under today's. Then run `tools/news`, which puts it into the app.
 - The file for Premiere (`core.for_premiere`) is what a friend's panel reads. Ask before changing it.
 - The text for Blender is agreed with the euvinvse add-on. Tell it before changing `core.for_blender`.

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Puts docs/AGENT-PROMPT.md into tt-mcp and into the guide for agents. Run it after changing the prompt.
+cd "$(dirname "$0")/.." || exit 1
+text=docs/AGENT-PROMPT.md
+guide=docs/AGENTS-GUIDE.md
+[ -s "$text" ] || { echo "$text is missing or empty"; exit 1; }
+{
+    echo '/// Made by tools/prompt from docs/AGENT-PROMPT.md. Change that, not this.'
+    echo 'namespace agent'
+    echo
+    echo "/// What agents are here for, and when to use which tool, in the owner's words. They read it when they connect, and with their first subject."
+    printf 'const WHICH: str = "'
+    tr -d '\r' < "$text" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/$$/g; s/{/\\{/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'
+    echo '"'
+} > agent/prompt.blood
+awk -v text="$text" '
+    /^<!-- prompt -->/ { print; print ""; while ((getline line < text) > 0) { sub(/\r$/, "", line); print line }; print ""; skip = 1; next }
+    /^<!-- \/prompt -->/ { skip = 0 }
+    !skip { print }
+' "$guide" > "$guide.new" && mv "$guide.new" "$guide"
+echo "prompt: $(wc -w < "$text") words"

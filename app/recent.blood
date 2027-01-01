@@ -9,18 +9,25 @@ priv const CARD: f64 = 232.0
 priv const FACE: f64 = 130.0
 priv const TALL: f64 = 178.0
 
-/// Something worked on lately. `seen`: its picture is on the graphics card.
-pub struct Lately { pub what: store.Recent, pub seen: bool = false }
+/// Something worked on lately. `face`: its picture, until that is on the graphics card. Then it is `seen`.
+pub struct Lately { pub what: store.Recent, pub face: Option<Vec<u8>> = .None, pub seen: bool = false }
 
-/// Looks again what there is, and puts the pictures on the graphics card.
-fn App.look_back(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, root: str) needs { ui.WindowHost, std.sys.Fs } {
-    a.lately = []
-    for what in store.recent(root, LATELY) {
-        let seen = false
-        let slot = ui.ExternalSlot { raw: FACES + a.lately.len().to_u32() }
-        if what.picture() is .Some(px) { let _ = r.with_window(ui.app.MAIN) { mut w => seen = w.upload_external(slot, px, store.LOOK_W, store.LOOK_H, ui.PixelOrder.Rgba8) } }
-        a.lately.push(Lately { what: what.clone(), seen })
+/// Looks again what there is.
+fn App.look_back(mut a: App, root: str) needs { std.sys.Fs } { a.lately = [Lately { what: what.clone(), face: what.picture() } for what in store.recent(root, LATELY)] }
+
+/// Puts the pictures on the graphics card that aren't there yet. When the app starts there is no window to do it with, so it is tried again. Returns whether there is something new to show.
+fn App.show_faces(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost } {
+    let new = false
+    for i in 0..a.lately.len() {
+        let .Some(px) = a.lately[i].face else { continue }
+        let ok = false
+        let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.upload_external(ui.ExternalSlot { raw: FACES + i.to_u32() }, px, store.LOOK_W, store.LOOK_H, ui.PixelOrder.Rgba8) }
+        if !ok { break }
+        a.lately[i].face = .None
+        a.lately[i].seen = true
+        new = true
     }
+    new
 }
 
 /// Goes on with number `i` of the list.

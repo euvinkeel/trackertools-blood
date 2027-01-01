@@ -3,6 +3,10 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.18.1, 2026-12-31
+
+- The start screen shows the pictures of your projects right away. Before, they came only after Open.
+
 ## 0.18, 2026-12-31
 
 - Put a tracker right, frame by frame: select it and drag any dot of its path. Only that frame changes. Turn the wheel while you drag to bring the frames around it along.
