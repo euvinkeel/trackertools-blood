@@ -1,0 +1,17 @@
+#!/bin/sh
+# Puts the packed app, build/share/trackertools.exe, on GitHub as a release, where the app looks for newer versions. Run tools/pack first.
+# With --dry it only makes the files, in build/share/release.
+set -e
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^## \([0-9.]*\),.*/\1/p' CHANGELOG.md | head -1)
+out=build/share/release
+mkdir -p "$out"
+cp build/share/trackertools.exe "$out/trackertools.exe"
+# What's new in this version only.
+news=$(tr -d '\r' < CHANGELOG.md | awk '/^## /{n++} n==1')
+{ echo "trackertools $version $(wc -c < "$out/trackertools.exe" | tr -d ' ') $(sha256sum < "$out/trackertools.exe" | cut -d' ' -f1)"; printf '%s\n' "$news"; } > "$out/latest.txt"
+head -1 "$out/latest.txt"
+[ "$1" = "--dry" ] && exit 0
+git fetch -q origin
+[ -z "$(git status --porcelain)" ] && git merge-base --is-ancestor HEAD origin/main || { echo "Commit and push first."; exit 1; }
+printf '%s\n' "$news" | tail -n +2 | gh release create "v$version" "$out/trackertools.exe" "$out/latest.txt" --target "$(git rev-parse HEAD)" --title "trackertools $version" --notes-file - --latest

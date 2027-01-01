@@ -11,12 +11,16 @@ fn agents_of(user: str) -> Vec<Agent> needs { std.sys.Fs } {
     if video.there("$user/.codex") { out.push(Agent { name: "Codex", file: "$user/.codex/config.toml", toml: true }) }
     if video.there("$user/.gemini") { out.push(Agent { name: "Antigravity", file: "$user/.gemini/config/mcp_config.json", also: "$user/.gemini/antigravity/mcp_config.json" }) }
     if video.there("$user/.cursor") { out.push(Agent { name: "Cursor", file: "$user/.cursor/mcp.json" }) }
-    for i in 0..out.len() { out[i].on = listed(out[i].toml, std.sys.Fs.read_text(out[i].file) ?? "") }
+    for i in 0..out.len() {
+        let text = std.sys.Fs.read_text(out[i].file) ?? ""
+        out[i].on = listed(out[i].toml, text) && lost(out[i].toml, text) is .None
+    }
     out
 }
 
 /// Puts this app on the agent's list. All else in the file stays as it is, and a copy of it from before is kept beside it.
 fn Agent.join(a: Agent, mcp: str) -> Option<str> needs { std.sys.Fs } {
+    if !video.there(mcp) { return .Some("This copy of trackertools isn't complete: tt-mcp.exe is missing. Get the whole one from github.com/euvinkeel/trackertools-blood, under Releases.") }
     if a.join_in(a.file, mcp) is .Some(why) { return .Some(why) }
     if !a.also.is_empty() && video.there(a.also) { return a.join_in(a.also, mcp) }
     .None
@@ -25,8 +29,9 @@ fn Agent.join(a: Agent, mcp: str) -> Option<str> needs { std.sys.Fs } {
 priv fn Agent.join_in(a: Agent, file: str, mcp: str) -> Option<str> needs { std.sys.Fs } {
     let was = ""
     if video.there(file) { was = std.sys.Fs.read_text(file) catch { _ => return .Some("$file can't be read.") } }
-    if listed(a.toml, was) { return .None }
-    let .Some(now) = (if a.toml { Option<str>.Some(with_toml(was, mcp)) } else { with_json(was, mcp) }) else { return .Some("$file isn't written as expected, so it was left alone. Use the instructions below.") }
+    let gone = lost(a.toml, was)
+    if gone is .None && listed(a.toml, was) { return .None }
+    let .Some(now) = (if gone is .Some(old) { pointed(a.toml, was, old, mcp) } else if a.toml { Option<str>.Some(with_toml(was, mcp)) } else { with_json(was, mcp) }) else { return .Some("$file isn't written as expected, so it was left alone. Use the instructions below.") }
     let cut: u64 = 0
     for i in 0..file.len() { if file.byte(i) == 47u8 { cut = i } }
     try {
@@ -41,6 +46,32 @@ fn listed(toml: bool, text: str) -> bool {
     if toml { for line in text.lines() { let t = line.trim(); if t.starts_with("[mcp_servers.trackertools]") || t.starts_with("[mcp_servers.\"trackertools\"]") { return true } }; return false }
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return false }
     if v.get_view("mcpServers") is .Some(s) { s.get_view("trackertools") is .Some(_) } else { false }
+}
+
+/// The command of this app's entry, as it is written there, if it is a program of ours that is gone: the app was moved since.
+priv fn lost(toml: bool, text: str) -> Option<str> needs { std.sys.Fs } {
+    let old = ""
+    if toml {
+        let inside = false
+        for line in text.lines() {
+            let t = line.trim()
+            if t.starts_with("[") { inside = t.starts_with("[mcp_servers.trackertools]") || t.starts_with("[mcp_servers.\"trackertools\"]") }
+            else if inside && t.starts_with("command") && t.contains("=") {
+                let v = t.split("=")[1].trim().clone()
+                if v.len() > 2 && v.starts_with("'") && v.ends_with("'") { old = v[1..v.len() - 1].clone() } else { old = std.json.decode<str>(v) catch { std.json.Bad { .. } => "" } }
+            }
+        }
+    } else {
+        let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+        if v.get_view("mcpServers") is .Some(s) { if s.get_view("trackertools") is .Some(t) { if t.get_view("command") is .Some(c) { old = c.as_str() ?? "" } } }
+    }
+    if !old.ends_with("tt-mcp.exe") || video.there(old.replace("\\", "/")) { .None } else { .Some(old) }
+}
+
+/// The same settings with our program's new place instead of `old`. None: it isn't written there as expected.
+priv fn pointed(toml: bool, text: str, old: str, mcp: str) -> Option<str> {
+    for was in [std.json.encode(old), "\"$old\"", "'$old'"] { if text.contains(was) && (toml || !was.starts_with("'")) { return .Some(text.replace(was, quoted(mcp))) } }
+    .None
 }
 
 /// A path as both TOML and JSON write it.

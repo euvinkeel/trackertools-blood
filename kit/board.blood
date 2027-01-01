@@ -1,8 +1,8 @@
 /// What the window, or an agent, and the thread that gets things tell each other.
 namespace kit
 
-/// What is got: FFmpeg, and CoTracker with all it needs.
-@derive(Copy, Eq, Show) pub enum Part { Film, Dots }
+/// What is got: FFmpeg, CoTracker with all it needs, and a newer version of the app itself.
+@derive(Copy, Eq, Show) pub enum Part { Film, Dots, App }
 
 @derive(Eq, Show) pub enum Step {
     Missing
@@ -19,6 +19,11 @@ pub fn Step.busy(s: Step) -> bool { s is .Waiting || s is .Getting { .. } || s i
 pub struct Board {
     pub film: Step = .Missing
     pub dots: Step = .Missing
+    /// Ready: it is in its place, and runs from the next start on.
+    pub app: Step = .Missing
+    /// The version that looks for a newer one. Empty: it doesn't look.
+    pub mine: str = ""
+    pub newer: Option<Newer> = .None
     /// What is wanted, in this order.
     pub ask: Vec<Part> = []
     /// AI programs on this computer, and the ones to connect, by their places in the list.
@@ -29,8 +34,8 @@ pub struct Board {
     pub stop: bool = false
 }
 
-pub fn Board.step(b: Board, p: Part) -> Step { match p { .Film => b.film.clone(), .Dots => b.dots.clone() } }
-fn Board.put(mut b: Board, p: Part, move s: Step) { match p { .Film => { b.film = move s }, .Dots => { b.dots = move s } } }
+pub fn Board.step(b: Board, p: Part) -> Step { match p { .Film => b.film.clone(), .Dots => b.dots.clone(), .App => b.app.clone() } }
+fn Board.put(mut b: Board, p: Part, move s: Step) { match p { .Film => { b.film = move s }, .Dots => { b.dots = move s }, .App => { b.app = move s } } }
 
 /// The first thing asked for is done.
 fn Board.asked(mut b: Board) { let _ = b.ask.remove(0) catch { std.NotFound { .. } => return } }

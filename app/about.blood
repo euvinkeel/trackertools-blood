@@ -30,18 +30,51 @@ priv fn about(a: App, mut v: ui.View<Msg>) {
                     button(mut v, "keys", "Settings and keys", 126.0, false, .Find { what: .Settings })
                     button(mut v, "close", "Close", 58.0, false, .About { to: .Shut })
                 }
+                if a.kit.newer is .Some(n) { renewing(a, mut v, n, wide - 40.0) }
                 v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(42u8)) }), w: .Fill, h: .Fixed { pt: 1.0 } })
                 let body = v.style(ui.Style { clip_children: true, pad: ui.Insets.xy(20.0, 14.0) })
-                v.scroll("news", ui.Box { style: body, w: .Fill, h: .Fixed { pt: (tall - 61.0).to_f32() }, gap: 6.0 }) { mut v => news(mut v, wide - 40.0) }
+                v.scroll("news", ui.Box { style: body, w: .Fill, h: .Fixed { pt: (tall - 61.0 - (if a.kit.newer is .Some(_) { 62.0 } else { 0.0 })).to_f32() }, gap: 6.0 }) { mut v => news(mut v, if a.kit.newer is .Some(n) { "${n.news}\n$NEWS" } else { NEWS }, wide - 40.0) }
             }
         }
     }
 }
 
-priv fn news(mut v: ui.View<Msg>, long: f64) {
+/// What the top bar says about a newer version. Empty: there is none.
+fn App.fresh_words(a: App) -> str {
+    let .Some(n) = a.kit.newer else { return "" }
+    match a.kit.app {
+        .Getting { got, of } => "Getting ${n.version}: ${got * 100 / std.num.max(of, 1)}%"
+        .Waiting | .Unpacking => "Getting ${n.version}"
+        .Ready => "Restart for ${n.version}"
+        _ => "${n.version} is ready"
+    }
+}
+
+/// The newer version, and the one button that gets it.
+priv fn renewing(a: App, mut v: ui.View<Msg>, n: kit.Newer, long: f64) {
+    v.row("newer", ui.Box { style: v.style(ui.Style { bg: .Some(grey(33u8)), clip_children: true }), w: .Fill, h: .Fixed { pt: 62.0 }, pad: ui.Insets.xy(20.0, 0.0), align: .Center, gap: 10.0 }) { mut v =>
+        let (says, amber) = match a.kit.app {
+            .Ready => ("${n.version} is installed. Start again to use it. Your work is saved first.", false)
+            .Broken { why } => (why.clone(), true)
+            .Waiting | .Getting { .. } | .Unpacking => ("Getting ${n.version}. You can go on working.", false)
+            .Missing => ("${n.version} is ready. It takes a few seconds, and your projects stay as they are.", false)
+        }
+        v.text_box("says", says, .Fixed { pt: (long - 120.0).to_f32() }, .Hug, v.style(ui.Style { color: .Some(if amber { ui.Color.from_rgb(AMBER, 1.0) } else { grey(BRIGHT) }), font: small() }))
+        v.space()
+        match a.kit.app {
+            .Ready => button(mut v, "restart", "Restart", 100.0, true, .Kit { what: .Restart })
+            .Broken { .. } => button(mut v, "renew", "Try again", 100.0, true, .Kit { what: .Renew })
+            .Missing => button(mut v, "renew", "Update", 100.0, true, .Kit { what: .Renew })
+            _ => progress(mut v, "far", 100.0, a.kit.app)
+        }
+    }
+}
+
+/// A list of versions, written as CHANGELOG.md is.
+priv fn news(mut v: ui.View<Msg>, list: str, long: f64) {
     let i: u64 = 0
     let on = false
-    for line in NEWS.lines() {
+    for line in list.lines() {
         i += 1
         if line.starts_with("## ") {
             let parts = line[3..line.len()].clone().split(", ")

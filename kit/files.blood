@@ -17,4 +17,4 @@ fn File.called(f: File) -> str { let all = f.url.split("/"); all[all.len() - 1].
 
 /// Megabytes, as shown to people.
 pub fn mb(bytes: u64) -> u64 { (bytes + 500_000) / 1_000_000 }
-pub fn part_size(p: Part) -> u64 { match p { .Film => ffmpeg().size, .Dots => runtime().size + cpp().size + weights().size } }
+pub fn part_size(p: Part) -> u64 { match p { .Film => ffmpeg().size, .Dots => runtime().size + cpp().size + weights().size, .App => 0 } }

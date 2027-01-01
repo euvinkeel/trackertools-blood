@@ -1,8 +1,11 @@
 /// The thread that downloads, checks and unpacks.
 namespace kit
 
+/// Said when the programs that come with the app aren't there.
+pub const LACKS: str = "This copy of trackertools isn't complete: tt-brain.exe is missing. Either a virus scanner took it away, or this is only a part of the app. Get the whole one from github.com/euvinkeel/trackertools-blood, under Releases."
+
 /// Where things go, and what is needed to know for that. Made before the thread starts, because a thread can't read the environment. `mcp`: the program AI agents talk to.
-pub struct Place { pub root: str, pub dots: track.Home, pub mcp: str, user: str, from: str, env: Vec<str>, film: bool }
+pub struct Place { pub root: str, own: str, pub dots: track.Home, pub mcp: str, user: str, from: str, env: Vec<str>, film: bool }
 
 /// `TT_KIT_URL` gets every file from another server, by its name, for tests.
 pub fn place(root: str, own: str) -> Place needs { std.sys.Fs, std.sys.Env } {
@@ -11,18 +14,19 @@ pub fn place(root: str, own: str) -> Place needs { std.sys.Fs, std.sys.Env } {
     for i in 0..dots.own.len() { if dots.own.byte(i) == 47u8 { cut = i } }
     let env: Vec<str> = []
     for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
-    Place { root: root.clone(), mcp: "${dots.own[0..cut]}/tt-mcp.exe", dots, user: (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/"), from: std.sys.Env.var("TT_KIT_URL") ?? "", env, film: video.find_tools(root) is .Some(_) }
+    Place { root: root.clone(), own: own.clone(), mcp: "${dots.own[0..cut]}/tt-mcp.exe", dots, user: (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/"), from: std.sys.Env.var("TT_KIT_URL") ?? "", env, film: video.find_tools(root) is .Some(_) }
 }
 
 priv fn Place.film_dir(p: Place) -> str { "${p.root}/ffmpeg" }
 /// FFmpeg was there at the start, or is where this puts it.
 priv fn Place.has(p: Place, what: Part) -> bool needs { std.sys.Fs } {
-    match what { .Film => p.film || video.there("${p.film_dir()}/bin/ffmpeg.exe") && video.there("${p.film_dir()}/bin/ffprobe.exe"), .Dots => p.dots.there() }
+    match what { .Film => p.film || video.there("${p.film_dir()}/bin/ffmpeg.exe") && video.there("${p.film_dir()}/bin/ffprobe.exe"), .Dots => p.dots.there(), .App => false }
 }
 
 /// Works until the board says stop.
 pub fn run(board: std.sync.Mutex<Board>, p: Place) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let looked: u64 = 0
+    let asked_at: u64 = 0
     while !(board.with { mut b => b.stop }) {
         let now = std.sys.Clock.now()
         if looked == 0 || now - looked > 2_000_000_000 {
@@ -43,7 +47,16 @@ pub fn run(board: std.sync.Mutex<Board>, p: Place) needs { std.sys.Fs, std.sys.P
             }
         }
         let next: Option<Part> = board.with { mut b => if b.ask.is_empty() { .None } else { .Some(b.ask[0]) } }
-        let .Some(part) = next else { video.nap(30); continue }
+        let .Some(part) = next else {
+            let mine = board.with { mut b => if b.newer is .None && !(b.app is .Ready) { b.mine.clone() } else { "" } }
+            if !mine.is_empty() && (asked_at == 0 || now - asked_at > EVERY) {
+                asked_at = now
+                let found = p.look_for(mine)
+                board.with { mut b => if !b.mine.is_empty() { b.newer = found.clone() } }
+            }
+            video.nap(30)
+            continue
+        }
         // One program at a time.
         let lock = std.sys.Fs.try_lock_path("${p.root}/kit.lock") catch { std.sys.IoError { .. } => .None }
         let .Some(mine) = move lock else {
@@ -53,7 +66,7 @@ pub fn run(board: std.sync.Mutex<Board>, p: Place) needs { std.sys.Fs, std.sys.P
             continue
         }
         defer std.sys.Fs.Lock.release(move mine)
-        let why = if p.has(part) { Option<str>.None } else { match part { .Film => p.get_film(board), .Dots => p.get_dots(board) } }
+        let why = if p.has(part) { Option<str>.None } else { match part { .Film => p.get_film(board), .Dots => p.get_dots(board), .App => p.get_app(board) } }
         let stopped = board.with { mut b => b.stop }
         board.with { mut b =>
             b.asked()
@@ -81,6 +94,9 @@ priv fn Place.get_film(p: Place, board: std.sync.Mutex<Board>) -> Option<str> ne
 
 priv fn Place.get_dots(p: Place, board: std.sync.Mutex<Board>) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let h = p.dots
+    // What comes with the app is put back if something took it away. Without it a download is no use.
+    if !h.comes() { let _ = unfold(p.own, p.root) }
+    if !h.comes() { return .Some(LACKS) }
     let work = "${h.dir}/work"
     let before: u64 = 0
     let have = h.runs()
@@ -102,12 +118,12 @@ priv fn Place.get_dots(p: Place, board: std.sync.Mutex<Board>) -> Option<str> ne
         if !moved(new, h.runtime) { return .Some("Can't write to ${h.runtime}. A virus scanner may hold it. Try again.") }
     }
     drop_tree(work)
-    if h.there() { .None } else { .Some("This copy of trackertools came without its own part of CoTracker. Get the whole one.") }
+    if h.there() { .None } else { .Some(if h.comes() { "CoTracker was downloaded, but it isn't all there. A virus scanner may hold it. Try again." } else { LACKS }) }
 }
 
 /// Downloads a file, going on where an earlier try stopped, and checks that it is the right one before giving it its name. `before`: bytes of this part that are here already.
-priv fn Place.fetch(p: Place, board: std.sync.Mutex<Board>, part: Part, f: File, to: str, before: u64) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let of = part_size(part)
+fn Place.fetch(p: Place, board: std.sync.Mutex<Board>, part: Part, f: File, to: str, before: u64) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let of = if part is .App { f.size } else { part_size(part) }
     let cut: u64 = 0
     for i in 0..to.len() { if to.byte(i) == 47u8 { cut = i } }
     try { std.sys.Fs.make_dir_all(to[0..cut])? } catch { std.sys.IoError { .. } => return .Some("Can't write to ${to[0..cut]}.") }
@@ -171,7 +187,7 @@ priv fn Place.unpack(p: Place, board: std.sync.Mutex<Board>, zip: str, to: str, 
     p.step(board, args)
 }
 
-priv fn Place.step(p: Place, board: std.sync.Mutex<Board>, args: Vec<str>) -> Option<str> needs { std.sys.Process } { p.watched(board, args) {} }
+fn Place.step(p: Place, board: std.sync.Mutex<Board>, args: Vec<str>) -> Option<str> needs { std.sys.Process } { p.watched(board, args) {} }
 
 /// Runs a program to its end, or until the app closes, and calls `tick` many times a second meanwhile. Its own last words if it failed.
 priv fn Place.watched(p: Place, board: std.sync.Mutex<Board>, args: Vec<str>, tick: || -> ()) -> Option<str> needs { std.sys.Process } {

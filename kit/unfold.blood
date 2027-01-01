@@ -30,11 +30,25 @@ fn packed(bytes: [u8]) -> Option<(Vec<Packed>, str)> {
     .Some((move out, list))
 }
 
-/// Puts what came inside the app `own` into the data folder's `program`, unless it is there already. What went wrong, if something did.
+/// Puts what came inside the app `own` into the data folder's `program`, unless it is there already, and beside the app if its programs were unpacked there. What went wrong, if something did.
 pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     let bytes = std.sys.Fs.read(own) catch { std.sys.IoError { .. } => return .None }
     let .Some((files, list)) = packed(bytes) else { return .None }
+    let cut: u64 = 0
+    for i in 0..own.len() { if own.byte(i) == 47u8 { cut = i } }
+    let near = own[0..cut].clone()
+    // An update has to reach these too: they are the ones that are used.
+    if !near.is_empty() && video.there("$near/tt-mcp.exe") { let _ = lay(bytes, files, list, near) }
+    for e in std.sys.Fs.list(near) ?? [] { if e.name.starts_with("${video.name(own)}.old-") { drop_file("$near/${e.name}") } }
     let dir = "$root/program"
+    if lay(bytes, files, list, dir) is .Some(why) { return .Some(why) }
+    // So an AI agent can tell its owner where the window is.
+    let _ = written("$dir/window.txt", std.bytes.of_str(own))
+    .None
+}
+
+/// Writes the parts into `dir`, those that aren't there as they should be.
+priv fn lay(bytes: [u8], files: Vec<Packed>, list: str, dir: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     let bad = Option<str>.Some("Can't write to $dir. Close other trackertools windows and AI programs that use it, and start again.")
     sweep(dir)
     let whole = (std.sys.Fs.read_text("$dir/parts.txt") ?? "") == list
@@ -44,6 +58,7 @@ pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Cl
             let at = "$dir/${f.name}"
             let piece = bytes[f.from..f.from + f.size]
             if std.enc.hex_32(std.crypto.sha256(piece)) != f.sum { return .Some("This copy of trackertools is damaged. Get it again.") }
+            if (std.sys.Fs.read(at) catch { std.sys.IoError { .. } => [] }) == piece { continue }
             let cut: u64 = 0
             for i in 0..at.len() { if at.byte(i) == 47u8 { cut = i } }
             try { std.sys.Fs.make_dir_all(at[0..cut])? } catch { std.sys.IoError { .. } => return bad }
@@ -55,8 +70,6 @@ pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Cl
         }
         if !written("$dir/parts.txt", std.bytes.of_str(list)) { return bad }
     }
-    // So an AI agent can tell its owner where the window is.
-    let _ = written("$dir/window.txt", std.bytes.of_str(own))
     .None
 }
 

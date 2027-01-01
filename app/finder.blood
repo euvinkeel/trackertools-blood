@@ -138,7 +138,7 @@ priv fn App.reset_all(mut a: App) {
 
 /// What the settings change. On the start screen nothing else can be.
 pub fn from_settings(msg: Msg) -> bool {
-    match msg { .Dial { .. } | .Dialled | .Grip { .. } | .Slide { .. } | .Undial { .. } | .Size { .. } | .Room { .. } | .Pace { .. } | .Slices | .Mute | .Drive | .Cover { .. } => true, _ => false }
+    match msg { .Dial { .. } | .Dialled | .Grip { .. } | .Slide { .. } | .Undial { .. } | .Size { .. } | .Room { .. } | .Pace { .. } | .Slices | .Updates | .Mute | .Drive | .Cover { .. } => true, _ => false }
 }
 
 /// What the window does after a message: the keys go to the search, or to the key being given.

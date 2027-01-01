@@ -32,6 +32,9 @@ pub fn main() -> u8 {
         let brain = track.home(root, own)
         let place = kit.place(root, own)
         a.mcp = place.mcp.clone()
+        a.kit.packed = !check.on && kit.is_packed(own)
+        // Said now, and not only when something needs it.
+        if damaged is .None && !brain.comes() { damaged = .Some(kit.LACKS) }
         let box = std.sync.Mutex.new(kit.Board {})
         defer { let _ = std.sync.Mutex.into_inner(move box) }
         let shop = store.Store {}
@@ -81,7 +84,23 @@ pub fn main() -> u8 {
             helper.join_ok()
             ear.join_ok()
         }
+        // The new version is where this one was. It starts when everything here is saved and done.
+        if a.rerun is .Some(file) { start_again(own, file, puppet.on) }
         0u8
+    }
+}
+
+/// Starts the app at `own`, which goes on when this one is gone.
+priv fn start_again(own: str, file: str, unseen: bool) needs { std.sys.Process } {
+    let args: Vec<str> = [own.clone()]
+    if !file.is_empty() { args.push(file.clone()) }
+    if unseen { args.push("--headless") }
+    let how = std.sys.SpawnOptions.piped()
+    how.detached = true
+    let child = std.sys.spawn_io(std.sys.argv_command(args), how) catch { std.sys.IoError { .. } => return }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(e) => { let std.sys.IoDetachError { child: back, error: _ } = move e; std.sys.IoChild.abort(move back) }
     }
 }
 
@@ -201,6 +220,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     .Keys => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/keys.txt", a.keys.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save the keys to $root.") } } }
                     .Panes => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/panes.txt", a.paned.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save where the panes are to $root.") } } }
                     .Get { film, dots } => box.with { mut b => if film { b.want(.Film) }; if dots { b.want(.Dots) } }
+                    .Renew => box.with { mut b => b.want(.App) }
+                    .Restart => if a.kit.app is .Ready { a.rerun = .Some(if a.doc.file.is_empty() { path.clone() } else { a.doc.file.clone() }) }
                     .Join { i } => box.with { mut b => b.connect.push(i) }
                     .Words => {
                         let text = kit.words_for_agents(mcp)
@@ -284,6 +305,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                 }
             }
+            if a.rerun is .Some(_) { next = .None; break }
             if next is .Some(_) { break }
         }
         reel.with { mut q => q.stop = true }

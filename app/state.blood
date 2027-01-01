@@ -15,7 +15,7 @@ pub enum Msg {
     Keep, KeepAs
     /// Everything in one zip, to send to someone; or not any more.
     Parcel, Unload
-    Room { to: u64 }, Size { to: core.Size }, Pace { to: core.Pace }, Slices
+    Room { to: u64 }, Size { to: core.Size }, Pace { to: core.Pace }, Slices, Updates
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     // The mouse on the picture and on the timeline, in points from that area's corner.
     Press { x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods }, Move { x: f64, y: f64, mods: ui.Mods }, Let, Look { x: f64, y: f64, by: f64, mods: ui.Mods }
@@ -72,7 +72,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 }, Clipped, Paste }
+@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Renew, Restart, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 }, Clipped, Paste }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -201,6 +201,8 @@ pub struct App {
     pub tracks: Tracks = Tracks {}
     /// Set while the same video is opened again with another proxy.
     pub again: bool = false
+    /// The app closes and starts again with this file, which may be none.
+    pub rerun: Option<str> = .None
     /// The images ready to draw.
     pub shelf: Vec<Shown> = []
     /// How fast Space plays: 1 is normal.
@@ -444,6 +446,7 @@ fn App.act(mut a: App, move msg: Msg) {
     match msg {
         .About { to } => { if a.idle() { a.about = to }; return }
         .Escape => if !(a.about is .Shut) { a.about = .Shut; return } else if a.around.card { a.around.card = false; return }
+        .Kit { what: .Renew } | .Kit { what: .Restart } => {}
         _ => if !(a.about is .Shut) { return }
     }
     // Under the start screen nothing is changed that can't be seen.
@@ -501,6 +504,7 @@ fn App.act(mut a: App, move msg: Msg) {
             if a.live.paced { a.live.own = a.speed } else if a.player.motion is .Play { .. } { a.player.play(a.frames, a.speed) }
         }
         .Knob { what, up } => a.turn_knob(what, up)
+        .Updates => { a.settings.fresh = !a.settings.fresh; a.asks.push(.Settings) }
         .Drive => { a.settings.drive = !a.settings.drive; if !a.settings.drive { a.own_pace() }; a.asks.push(.Settings) }
         .Shuttle { back } => if ready { a.player.shuttle(a.frames, back) }
         .Step { by } => if ready { a.player.step(a.frames, by) }

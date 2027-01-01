@@ -1,0 +1,94 @@
+/// Newer versions of the app, which lie at GitHub: looks whether there is one, and puts it in the place of the program that is running.
+namespace kit
+
+/// `latest.txt` of the newest release, as `tools/release` makes it: a line with version, size and sum, and then what's new.
+priv const SHELF: str = "https://github.com/euvinkeel/trackertools-blood/releases"
+/// No app is bigger than this.
+priv const MOST: u64 = 500_000_000
+/// How often it looks while it is open.
+const EVERY: u64 = 6 * 3_600_000_000_000
+
+@derive(Eq, Show) pub struct Newer { pub version: str, size: u64, sum: str, pub news: str }
+
+/// One to draw in the app's tests.
+pub fn newer_for_tests(version: str) -> Option<Newer> { .Some(Newer { version: version.clone(), size: 1, sum: "", news: "## $version\n- Something new\n" }) }
+
+/// What `latest.txt` says. None: it isn't one.
+fn newer(text: str) -> Option<Newer> {
+    let lines = text.replace("\r", "").split("\n")
+    let w = lines[0].trim().split(" ")
+    if w.len() != 4 || w[0] != "trackertools" || w[3].len() != 64 { return .None }
+    let .Some(_) = numbers(w[1]) else { return .None }
+    let size = std.num.parse_u64(w[2]) ?? 0
+    if size == 0 || size > MOST { return .None }
+    let news = ""
+    for i in 1..lines.len() { if news.len() < 8000 { news.push("${lines[i]}\n") } }
+    .Some(Newer { version: w[1].clone(), size, sum: w[3].clone(), news })
+}
+
+/// "0.18.2" as its three numbers. None for anything else, so a version can go into a path.
+priv fn numbers(version: str) -> Option<(u64, u64, u64)> {
+    let w = version.split(".")
+    if w.len() < 2 || w.len() > 3 { return .None }
+    let out: Vec<u64> = []
+    for p in w {
+        if p.is_empty() || p.len() > 6 { return .None }
+        for i in 0..p.len() { if p.byte(i) < 48u8 || p.byte(i) > 57u8 { return .None } }
+        out.push(std.num.parse_u64(p) ?? 0)
+    }
+    .Some((out[0], out[1], if out.len() == 3 { out[2] } else { 0 }))
+}
+
+fn later(a: str, than: str) -> bool {
+    let .Some(x) = numbers(a) else { return false }
+    let .Some(y) = numbers(than) else { return false }
+    if x.0 != y.0 { x.0 > y.0 } else if x.1 != y.1 { x.1 > y.1 } else { x.2 > y.2 }
+}
+
+/// The app is the one file that is given away. Only that one is replaced, never one that was just built.
+pub fn is_packed(own: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(own) catch { std.sys.IoError { .. } => return false }
+    packed(bytes) is .Some(_)
+}
+
+/// Asks GitHub. Nothing about the owner or the computer goes along. Without internet nothing happens.
+fn Place.look_for(p: Place, mine: str) -> Option<Newer> needs { std.sys.Fs, std.sys.Process } {
+    let dir = "${p.root}/update"
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => return .None }
+    let to = "$dir/latest.txt"
+    drop_file(to)
+    let (url, only) = if p.from.is_empty() { ("$SHELF/latest/download/latest.txt", "=https") } else { ("${p.from}/latest.txt", "=http") }
+    let quiet = std.sync.Mutex.new(Board {})
+    defer { let _ = std.sync.Mutex.into_inner(move quiet) }
+    let args: Vec<str> = ["${p.dots.sys}/curl.exe", "-q", "--fail", "--location", "--silent", "--proto", only.clone(), "--proto-redir", only, "--connect-timeout", "5", "--max-time", "10", "--max-filesize", "100000", "--output", to.clone(), url]
+    if p.step(quiet, args) is .Some(_) { return .None }
+    let .Some(n) = newer(std.sys.Fs.read_text(to) ?? "") else { return .None }
+    if later(n.version, mine) { .Some(n) } else { .None }
+}
+
+/// Gets the newer app and puts it where this one is. This one goes on running until it is closed.
+fn Place.get_app(p: Place, board: std.sync.Mutex<Board>) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(n) = (board.with { mut b => b.newer.clone() }) else { return .Some("There is no newer version.") }
+    let dir = "${p.root}/update"
+    let url = if p.from.is_empty() { "$SHELF/download/v${n.version}/trackertools.exe" } else { "${p.from}/trackertools.exe" }
+    let got = "$dir/trackertools-${n.version}.exe"
+    if p.fetch(board, .App, File { url, size: n.size, sum: n.sum.clone() }, got, 0) is .Some(why) { return .Some(why) }
+    board.with { mut b => b.put(.App, .Unpacking) }
+    let why = swap(got, p.own, n.sum)
+    drop_tree(dir)
+    why
+}
+
+/// Puts the app `new` in the place of `own`, which may be running. If anything goes wrong, `own` is as it was.
+fn swap(new: str, own: str, sum: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let bytes = std.sys.Fs.read(new) catch { std.sys.IoError { .. } => return .Some("The new version can't be read. A virus scanner may hold it. Try again.") }
+    if std.enc.hex_32(std.crypto.sha256(bytes)) != sum || packed(bytes) is .None { return .Some("The new version is damaged. Try again.") }
+    let bad = Option<str>.Some("Can't write to the folder of ${video.name(own)}. Put it in another folder, such as Downloads, and try again.")
+    // It may be on another disk, so it is written beside the old one, and then only names change.
+    let next = "$own.new"
+    if !written(next, bytes) { return bad }
+    let old = "$own.old-${std.sys.Clock.wall().ns / 1_000_000}"
+    if !moved(own, old) { drop_file(next); return bad }
+    if !moved(next, own) { let _ = moved(old, own); drop_file(next); return bad }
+    .None
+}

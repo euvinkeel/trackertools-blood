@@ -3,6 +3,13 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.26, 2027-01-01
+
+- trackertools updates itself. When there is a newer version, the top right of the window says so: click it, then Update, then Restart. Nothing is installed before you say so, and your projects stay as they are.
+- "Look for updates" in the settings turns this off. It only asks GitHub for the newest version's number, and tells it nothing about you.
+- If a part of the app is missing, it says which one and what to do. Before, CoTracker was downloaded first and then didn't work.
+- "Connect" mends an agent's list when trackertools was moved to another folder, and never puts a program there that doesn't exist.
+
 ## 0.25, 2027-01-01
 
 - An AI agent that has only the file finds its own way: `trackertools.exe --help` tells it how to connect, and gives it the whole guide. No window opens.

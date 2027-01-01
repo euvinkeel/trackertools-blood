@@ -75,11 +75,23 @@ test "only agents that are here are found, and joining keeps a copy" {
         std.sys.Fs.write("$dir/.gemini/antigravity/mcp_config.json", std.bytes.of_str(""))?
         let all = agents_of(dir)
         assert all.len() == 2 && all[0].name == "Codex" && !all[0].on && all[1].name == "Antigravity"
+        // A program that isn't there is never put on a list.
+        assert all[0].join("$dir/tt-mcp.exe") is .Some(_) && !agents_of(dir)[0].on
+        std.sys.Fs.write("$dir/tt-mcp.exe", std.bytes.of_str("x"))?
         for g in all { assert g.join("$dir/tt-mcp.exe") is .None && g.join("$dir/tt-mcp.exe") is .None }
         let now = agents_of(dir)
         assert now[0].on && now[1].on
         assert std.sys.Fs.read_text("$dir/.codex/config.toml.before-trackertools")? == "model = 1\n"
         assert listed(false, std.sys.Fs.read_text("$dir/.gemini/antigravity/mcp_config.json")?)
+        // The app was moved: the old place is changed to the new one, and only that.
+        std.sys.Fs.make_dir_all("$dir/new")?
+        std.sys.Fs.rename("$dir/tt-mcp.exe", "$dir/new/tt-mcp.exe")?
+        let was = std.sys.Fs.read_text("$dir/.codex/config.toml")?
+        for g in agents_of(dir) { assert !g.on && g.join("$dir/new/tt-mcp.exe") is .None }
+        let after = agents_of(dir)
+        assert after[0].on && after[1].on
+        let text = std.sys.Fs.read_text("$dir/.codex/config.toml")?
+        assert text == was.replace("tt-mcp.exe", "new\\\\tt-mcp.exe") && text.split("mcp_servers").len() == 2
         let words = words_for_agents("C:/a b/tt-mcp.exe")
         assert words.contains("codex mcp add trackertools -- \"C:\\a b\\tt-mcp.exe\"") && words.contains("C:\\a b\\AGENTS.md")
     }
@@ -95,6 +107,7 @@ test "started with --help it tells everything, and with --connect it goes on one
         std.sys.Fs.make_dir_all("$dir/.gemini")?
         std.sys.Fs.make_dir_all("$dir/.cursor")?
         let mcp = "$dir/program/tt-mcp.exe"
+        std.sys.Fs.write(mcp, std.bytes.of_str("x"))?
         assert answer(.Help, mcp, dir).contains("open_video")
         std.sys.Fs.write_atomic("$dir/program/AGENTS.md", std.bytes.of_str("You are here for your eyes."))?
         let all = answer(.Help, mcp, dir)
@@ -116,4 +129,37 @@ test "a part is asked for once" {
     assert b.ask == [Part.Film]
     b.asked(); b.put(.Film, .Broken { why: "" }); b.want(.Film)
     assert b.ask == [Part.Film] && b.film.busy()
+}
+
+test "only a later version counts, and only if its note is whole" {
+    assert later("0.26", "0.25") && later("0.100", "0.99") && later("1.0", "0.99.9") && later("0.25.1", "0.25") && !later("0.25", "0.25.0") && !later("0.24", "0.25") && !later("x", "0.1") && !later("0.26", "")
+    let sum = hex("app")
+    let .Some(n) = newer("trackertools 0.26 1234 $sum\r\n## 0.26, today\r\n- New\r\n") else { assert false; return }
+    assert n.version == "0.26" && n.size == 1234 && n.sum == sum && n.news.contains("- New\n")
+    for bad in ["", "<html>", "trackertools 0.26 1234", "trackertools ../x 1234 $sum", "trackertools 0.26 0 $sum", "trackertools 0.26 99999999999 $sum", "trackertools 0.26 1234 abc"] { assert newer(bad) is .None }
+}
+
+test "a newer app takes the place of the old one, or nothing changes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path().replace("\\", "/")
+        let (own, new) = ("$dir/track tools (2).exe", "$dir/new.exe")
+        let (one, two) = (bundle("one", [("tt-mcp.exe", "first"), ("tt-brain.exe", "same")]), bundle("two", [("tt-mcp.exe", "second"), ("tt-brain.exe", "same")]))
+        std.sys.Fs.write(own, std.bytes.of_str(one))?
+        std.sys.Fs.write(new, std.bytes.of_str(two))?
+        assert is_packed(own) && swap(new, own, hex("something else")) is .Some(_) && text_of(own) == one
+        // A program without its parts is no update, even if its sum is right.
+        std.sys.Fs.write("$dir/bare.exe", std.bytes.of_str("bare"))?
+        assert !is_packed("$dir/bare.exe") && swap("$dir/bare.exe", own, hex("bare")) is .Some(_) && text_of(own) == one
+        assert unfold(own, "$dir/data") is .None
+        // Unpacked beside the app, as from a zip: an agent may use that one.
+        std.sys.Fs.write("$dir/tt-mcp.exe", std.bytes.of_str("first"))?
+        assert swap(new, own, hex(two)) is .None && text_of(own) == two
+        assert unfold(own, "$dir/data") is .None
+        assert text_of("$dir/data/program/tt-mcp.exe") == "second" && text_of("$dir/tt-mcp.exe") == "second" && text_of("$dir/tt-brain.exe") == "same"
+        // The old one is cleared away at the next start, and nothing else.
+        for e in std.sys.Fs.list(dir)? { assert !e.name.contains(".old-") && !e.name.ends_with(".new") }
+        assert text_of("$dir/bare.exe") == "bare"
+    }
 }

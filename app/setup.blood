@@ -1,16 +1,20 @@
 /// The setup screen: gets everything the app needs with one button, and connects AI agents. It comes by itself the first time, and from the start screen after that.
 namespace app
 
-pub enum Fitting { Show, Done, All, Get { part: kit.Part }, Join { i: u64 }, Words }
+pub enum Fitting { Show, Done, All, Get { part: kit.Part }, Join { i: u64 }, Words, Renew, Restart }
 
 /// What the thread that gets things last said.
-pub struct Fitted { pub film: kit.Step = .Missing, pub dots: kit.Step = .Missing, pub agents: Vec<kit.Agent> = [], pub known: bool = false, pub copied: bool = false }
+pub struct Fitted { pub film: kit.Step = .Missing, pub dots: kit.Step = .Missing, pub app: kit.Step = .Missing, pub newer: Option<kit.Newer> = .None, pub packed: bool = false, pub agents: Vec<kit.Agent> = [], pub known: bool = false, pub copied: bool = false }
 
 pub fn App.fit_along(mut a: App, box: std.sync.Mutex<kit.Board>) {
     box.with { mut b =>
         a.kit.known = b.known
         if a.kit.film != b.film { a.kit.film = b.film.clone() }
         if a.kit.dots != b.dots { a.kit.dots = b.dots.clone() }
+        if a.kit.app != b.app { a.kit.app = b.app.clone() }
+        if a.kit.newer != b.newer { a.kit.newer = b.newer.clone() }
+        let mine = if a.kit.packed && a.settings.fresh { version() } else { "" }
+        if b.mine != mine { b.mine = mine; if b.app is .Missing { b.newer = .None } }
         if a.kit.agents != b.agents { a.kit.agents = b.agents.clone() }
     }
 }
@@ -24,6 +28,8 @@ pub fn App.fit_on(mut a: App, what: Fitting) {
         .Get { part } => a.asks.push(.Get { film: part is .Film, dots: part is .Dots })
         .Join { i } => a.asks.push(.Join { i })
         .Words => a.asks.push(.Words)
+        .Renew => a.asks.push(.Renew)
+        .Restart => a.asks.push(.Restart)
     }
 }
 

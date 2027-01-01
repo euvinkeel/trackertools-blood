@@ -140,7 +140,7 @@ pub fn App.key_of(a: App, id: str) -> str { let all = a.keys.of(id); if all.is_e
 pub fn App.lacks(a: App, msg: Msg) -> str {
     let none = a.on is .None
     match msg {
-        .Open | .Home | .About { .. } | .Kit { .. } | .Pane { .. } | .Mute | .Drive | .Speed { .. } | .Find { .. } => ""
+        .Open | .Home | .About { .. } | .Kit { .. } | .Pane { .. } | .Mute | .Updates | .Drive | .Speed { .. } | .Find { .. } => ""
         _ => if a.frames.len() == 0 { "Open a video first" } else { match msg {
             .Copy | .Save | .Premiere | .Into | .Free | .Unpin => if none { "Select something first" } else { "" }
             .Along { .. } => if a.painted() is .None { "Select something painted first" } else { "" }

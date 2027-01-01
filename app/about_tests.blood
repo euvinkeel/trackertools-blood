@@ -34,3 +34,21 @@ test "the card about the app holds everything else back until it is shut" {
     b.on(.Escape)
     assert b.about is .Shut && b.home
 }
+
+test "a newer version is told of, and its two buttons work on the card" {
+    let a = opened()
+    assert a.fresh_words() == ""
+    a.kit.newer = kit.newer_for_tests("9.1")
+    assert a.fresh_words() == "9.1 is ready"
+    a.on(.About { to: .News })
+    a.on(.Kit { what: .Renew })
+    assert a.asks.contains(Ask.Renew) && a.about is .News
+    a.kit.app = .Getting { got: 30, of: 120 }
+    assert a.fresh_words() == "Getting 9.1: 25%"
+    a.kit.app = .Ready
+    a.on(.Kit { what: .Restart })
+    assert a.fresh_words() == "Restart for 9.1" && a.asks.contains(Ask.Restart)
+    a.on(.About { to: .Shut })
+    a.on(.Updates)
+    assert !Settings.parse(a.settings.text()).fresh && Settings.parse("").fresh
+}

@@ -14,13 +14,15 @@ namespace app
     pub glow: f64 = 0.7
     /// Which frames go out.
     pub cover: Cover = .InOut
+    /// Asks GitHub for a newer version.
+    pub fresh: bool = true
     /// What exported videos are like.
     pub wish: Wish = Wish {}
 }
 
 pub fn Settings.text(s: Settings) -> str {
     let size = match s.size { .Auto => "auto", .P720 => "720", .P1080 => "1080", .Original => "original" }
-    "proxy $size\nframes ${match s.cover { .InOut => "in-out", .All => "all", .Each => "each" }}\nroom ${s.room}\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nglow ${s.glow}\nexport ${std.json.encode(s.wish)}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}\n"
+    "proxy $size\nframes ${match s.cover { .InOut => "in-out", .All => "all", .Each => "each" }}\nroom ${s.room}\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nglow ${s.glow}\nexport ${std.json.encode(s.wish)}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.fresh { "" } else { "\nupdates off" }}\n"
 }
 
 /// Reads what `text` wrote. Anything it doesn't know keeps its default.
@@ -36,6 +38,7 @@ pub fn Settings.parse(text: str) -> Settings {
             "pictures every" => { s.pace = .Every }
             "scrub-sound off" => { s.slices = false }
             "slow-down off" => { s.drive = false }
+            "updates off" => { s.fresh = false }
             "mute on" => { s.mute = true }
             _ => {
                 if line.starts_with("brush ") { s.brush = std.num.clamp(std.num.parse_f64(line[6..line.len()].trim()) ?? s.brush, 0.001, 0.5) }

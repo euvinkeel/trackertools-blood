@@ -126,7 +126,7 @@ pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, 
     panes: Vec<Standing>
     tool: str, selected: Option<u64>, inside: Option<u64>
     note: str, trouble: str, tracker: str, busy: bool, copied: str, shown: str
-    setup: bool, ffmpeg: str, cotracker: str
+    setup: bool, ffmpeg: str, cotracker: str, newer: str, app: str
     objects: Vec<Row>
     project: str, subjects: Vec<core.Subject>, notes: Vec<core.Note>, open: Option<u64>, agents: Vec<store.Guest>
 }
@@ -149,7 +149,7 @@ pub fn App.state(a: App, copied: str, shown: str) -> str {
         zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.time_tall(), lanes: a.ahead(), panes: [Standing { name: pane_name(s.id), x: s.x, y: s.y, w: s.w, h: s.h, loose: a.paned.set.stacks[a.paned.set.stack_of(s.id)].side == .Loose } for s in a.paned.spots]
         tool: "${a.tool}", selected: a.on, inside: a.within
         note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"
-        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), shown: shown.clone(), setup: a.setup, ffmpeg: "${a.kit.film}", cotracker: "${a.kit.dots}", objects: move rows
+        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), shown: shown.clone(), setup: a.setup, ffmpeg: "${a.kit.film}", cotracker: "${a.kit.dots}", newer: if a.kit.newer is .Some(n) { n.version.clone() } else { "" }, app: "${a.kit.app}", objects: move rows
         project: a.h_.now.name.clone(), subjects: a.h_.now.subjects.clone(), notes: a.h_.now.notes.clone(), open: a.sub.open, agents: a.around.all.clone()
     })
 }

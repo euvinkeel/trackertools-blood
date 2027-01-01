@@ -17,7 +17,10 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     let names = take(mut left, names_wide, 0.0)
     let save = take(mut left, wide(v.measure_text("Save", small())), 0.0)
     let out = a.frames.len() > 0 && !a.home && take(mut left, wide(v.measure_text("Export", small())) + 34.0, 0.0)
-    let age = take(mut left, 54.0, 0.0)
+    // A newer version is worth more room than this one's number.
+    let new = a.fresh_words()
+    let age_wide = if new.is_empty() { 48.0 } else { wide(v.measure_text(new, small())) + 14.0 }
+    let age = take(mut left, age_wide + 6.0, 0.0)
     let keys = take(mut left, keys_wide, 190.0)
     let other = take(mut left, 48.0, 330.0)
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
@@ -34,7 +37,7 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
         v.text_box("how", two_lines(mut v, a.how(), left - 20.0), .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
         guest_badge(a, mut v)
         if out { tool(mut v, "export", .Export, "Export", "", a.sees(EXPORT), if a.sees(EXPORT) { Msg.Pane { what: .Close { id: EXPORT } } } else { Msg.Out_ { what: .Open } }) }
-        if age { quiet(mut v, "version", version(), 48.0, false, .About { to: .News }) }
+        if age { if new.is_empty() { quiet(mut v, "version", version(), 48.0, false, .About { to: .News }) } else { button(mut v, "version", new, age_wide, true, .About { to: .News }) } }
         icon_button(mut v, "panel", .Right, 30.0, a.left_() + a.wide_at() < a.vw - 1.0, .Pane { what: .Side { left: false } })
     }
 }
