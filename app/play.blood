@@ -58,7 +58,7 @@ priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
     let all: Vec<(str, ui.Color, Option<(str, Msg)>)> = []
     if a.unsaved is .Some(why) { all.push((why.clone(), amber, .None)) }
     else if a.trouble is .Some(why) && a.w > 0 { all.push((why.clone(), amber, .None)) }
-    if !a.note.is_empty() { all.push((a.note.clone(), ui.Color.from_rgb(0x5FD38D, 1.0), .None)) }
+    if !a.note.is_empty() { all.push((a.note.clone(), ui.Color.from_rgb(0x5FD38D, 1.0), if a.note == a.wrote_note { .Some((core.show_words(), .Reveal)) } else { .None })) }
     // The settings on the right say this too, in more words.
     if a.right() == 0.0 || a.home { match a.paint.state {
         .Missing { size } => if a.tool is .Paint || a.painted() is .Some(_) { all.push(if a.kit.dots.busy() { ("CoTracker: ${step_words(a.kit.dots, .Dots)}", grey(SOFT), .None) } else if !track.made() { (track.NOT_MADE, grey(SOFT), .None) } else { ("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install))) }) }

@@ -35,6 +35,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             }
         }
         if whole is .Some(text) { all_of(a, mut v, text) }
+        guest_card(a, mut v)
+        project_menu(a, mut v)
         if !(a.about is .Shut) { about(a, mut v) }
         if a.held is .Some(f) { held_over(a, mut v, f) }
     }
@@ -97,6 +99,7 @@ priv fn keys(mut v: ui.View<Msg>) {
         v.key(.Char { ch: 116u32 - caps }, none, .Use { tool: .Pattern })
         v.key(.Char { ch: 103u32 - caps }, none, .Use { tool: .Jev })
         v.key(.Char { ch: 109u32 - caps }, none, .Media)
+        v.key(.Char { ch: 110u32 - caps }, none, .Use { tool: .Note })
         v.key(.Char { ch: 118u32 - caps }, none, .Use { tool: .Select })
     }
 }

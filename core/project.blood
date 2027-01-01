@@ -55,14 +55,36 @@ namespace core
     pub hidden: bool = false
     /// Can't be picked or changed with the mouse.
     pub locked: bool = false
+    /// The AI agent that made it, or "" for the owner.
+    pub by: str = ""
+}
+
+/// A box on one frame with something to do, for an AI agent: made by the owner, done by an agent.
+@derive(Eq, Show, std.Json) pub struct Note {
+    pub id: u64
+    pub frame: u64
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub text: str = ""
+    /// The agent that is at it, or "".
+    pub taken: str = ""
+    /// Done, and what the agent said about it.
+    pub done: bool = false
+    pub said: str = ""
 }
 
 @derive(Eq, Show, std.Json) pub struct Project {
     /// Grows when the file's meaning changes.
     pub format: u64 = 1
     pub video: str = ""
+    /// What the owner calls it, or "". A video can have many projects.
+    pub name: str = ""
+    /// The next number for an object or a note.
     pub next: u64 = 1
     pub objects: Vec<Object> = []
+    pub notes: Vec<Note> = []
     pub in_: Option<u64> = .None
     pub out: Option<u64> = .None
 }
@@ -74,6 +96,11 @@ pub fn Object.tracked(o: Object) -> bool { match o.kind { .Point => false, .Medi
 
 pub fn Project.index(p: Project, id: u64) -> Option<u64> {
     for i in 0..p.objects.len() { if p.objects[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Project.note(p: Project, id: u64) -> Option<u64> {
+    for i in 0..p.notes.len() { if p.notes[i].id == id { return .Some(i) } }
     .None
 }
 

@@ -1,0 +1,194 @@
+namespace app
+
+/// The app in a window that nobody sees, with keys and the mouse as they come from Windows.
+struct Desked { s: Bare, w: ui.Scene<Msg>, sh: ui.FakeShell }
+priv fn desked(move a: App) -> Desked {
+    a.h_.now.video = "C:/v/clip.mp4"
+    let d = Desked { w: ui.Scene.open<Msg>(8192, a.vw.to_f32(), a.vh.to_f32()), sh: ui.FakeShell {}, s: Bare { a: move a } }
+    d.shows()
+    d
+}
+priv fn Desked.shows(mut d: Desked) { d.w.invalidate(); let _ = d.w.step(d.s, mut d.sh, ui.OutlineText {}) }
+priv fn Desked.sends(mut d: Desked, e: ui.Input) { d.w.input(mut d.s, e); d.shows() }
+priv fn Desked.key(mut d: Desked, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { d.sends(.Key { key, mods }) }
+priv fn Desked.types(mut d: Desked, text: str) { for c in text.chars() { d.key(.Char { ch: c }) } }
+/// The mouse goes down at a place of the video, moves to another, and lets go.
+priv fn Desked.pulls(mut d: Desked, x: f64, y: f64, to_x: f64, to_y: f64) {
+    let a = d.s.a.outside(x, y)
+    let b = d.s.a.outside(to_x, to_y)
+    d.drags(a.0 + d.s.a.left_(), a.1 + TOP, b.0 + d.s.a.left_(), b.1 + TOP)
+}
+/// The same with places in the window.
+priv fn Desked.drags(mut d: Desked, x: f64, y: f64, to_x: f64, to_y: f64) {
+    d.sends(.Move { x: x.to_f32(), y: y.to_f32() })
+    d.sends(.Down { x: x.to_f32(), y: y.to_f32() })
+    if x != to_x || y != to_y { d.sends(.Move { x: to_x.to_f32(), y: to_y.to_f32() }) }
+    d.sends(.Up { x: to_x.to_f32(), y: to_y.to_f32() })
+}
+priv fn Desked.boxes(mut d: Desked, x: f64, y: f64) { d.key(.Char { ch: 110u32 }); d.pulls(x, y, x + 200.0, y + 100.0) }
+
+test "N, a box and words make a note, Enter copies it, and all of it is one undo" {
+    let d = desked(opened())
+    d.s.a.on(.Step { by: 50 })
+    d.boxes(400.0, 300.0)
+    assert d.s.a.tool is .Select && d.s.a.noting.draft is .Some(_) && d.s.a.h_.now.notes.is_empty()
+    // These letters would play, sketch and paint if the words didn't have the keys.
+    d.types("k s p")
+    d.key(.Space)
+    d.types("now")
+    d.key(.Left)
+    d.key(.Delete)
+    d.key(.Backspace)
+    assert d.s.a.player.aim == 50 && !(d.s.a.player.motion is .Play { .. }) && d.s.a.tool is .Select
+    d.key(.Enter)
+    assert d.s.a.h_.now.notes == [core.Note { id: 1, frame: 50, x: 400.0, y: 300.0, w: 200.0, h: 100.0, text: "k s p n" }]
+    assert d.s.a.noting.on == .Some(1) && d.s.a.noting.draft is .None && d.s.a.asks.contains(Ask.Tell)
+    d.key(.Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert d.s.a.h_.now.notes.is_empty() && d.s.a.noting.on is .None
+    d.key(.Char { ch: 121u32 }, ui.Mods { cmd: true })
+    assert d.s.a.h_.now.notes.len() == 1
+}
+
+test "Escape keeps a note without copying, or nothing if there are no words, and a click elsewhere keeps it too" {
+    let d = desked(opened())
+    d.boxes(400.0, 300.0)
+    d.key(.Escape)
+    assert d.s.a.noting.draft is .None && d.s.a.h_.now.notes.is_empty() && !d.s.a.h_.undo()
+    d.boxes(400.0, 300.0)
+    d.types("one")
+    d.key(.Escape)
+    assert d.s.a.h_.now.notes.len() == 1 && d.s.a.h_.now.notes[0].text == "one" && !d.s.a.asks.contains(Ask.Tell)
+    d.boxes(900.0, 300.0)
+    d.types("two")
+    d.pulls(1500.0, 900.0, 1500.0, 900.0)
+    assert d.s.a.h_.now.notes.len() == 2 && d.s.a.noting.draft is .None && !d.s.a.asks.contains(Ask.Tell)
+}
+
+test "Ctrl+Z while the words are typed doesn't undo anything else" {
+    let a = opened()
+    a.on(.Use { tool: .Point })
+    down(mut a, 100.0, 100.0)
+    a.on(.Let)
+    let d = desked(move a)
+    d.boxes(900.0, 300.0)
+    d.types("one")
+    d.key(.Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert d.s.a.noting.draft is .Some(_) && d.s.a.h_.now.objects.len() == 1
+}
+
+test "what an agent changes while the words are typed stays, and so do the words" {
+    let d = desked(opened())
+    d.boxes(400.0, 300.0)
+    d.types("one")
+    let p = d.s.a.h_.now.clone()
+    p.next = 2
+    p.objects.push(core.Object { id: 1, name: "Agent's", first: 0, last: 9, pins: [core.Pin { frame: 0, at: core.Pose { x: 1.0, y: 1.0 } }], kind: .Point })
+    d.s.a.take_in(p)
+    d.shows()
+    d.types(" two")
+    d.key(.Enter)
+    assert d.s.a.h_.now.objects.len() == 1 && d.s.a.h_.now.notes.len() == 1 && d.s.a.h_.now.notes[0].text == "one two" && d.s.a.h_.now.notes[0].id == 2
+}
+
+/// Two notes on the first frame and one on frame 60, and the sidebar open.
+priv fn noted() -> App {
+    let a = opened()
+    a.settings.panel = true
+    for n in [core.Note { id: 0, frame: 0, x: 400.0, y: 300.0, w: 200.0, h: 100.0, text: "track this" }, core.Note { id: 0, frame: 0, x: 900.0, y: 300.0, w: 200.0, h: 100.0, text: "and this?", taken: "Claude" }, core.Note { id: 0, frame: 60, x: 400.0, y: 300.0, w: 200.0, h: 100.0, text: "there", taken: "Claude", done: true, said: "Did it." }] { let _ = a.do(.Ask { note: n.clone() }) }
+    a.fit()
+    a
+}
+
+test "a note is picked by its edge or its tag, never by its middle, and lets go when something else is selected" {
+    let d = desked(noted())
+    d.pulls(400.0, 350.0, 400.0, 350.0)
+    assert d.s.a.noting.on == .Some(1)
+    d.pulls(500.0, 350.0, 500.0, 350.0)
+    assert d.s.a.noting.on is .None
+    // The tag hangs under the box.
+    let (x, y) = d.s.a.outside(900.0, 400.0)
+    d.drags(x + 30.0 + d.s.a.left_(), y + 16.0 + TOP, x + 30.0 + d.s.a.left_(), y + 16.0 + TOP)
+    assert d.s.a.noting.on == .Some(2)
+    let id = d.s.a.add(core.Object { id: 0, name: "P", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 500.0, y: 350.0 } }], kind: .Point })
+    d.pulls(500.0, 350.0, 520.0, 360.0)
+    assert d.s.a.on == .Some(id) && d.s.a.noting.on is .None && d.s.a.h_.now.place(d.s.a.paths, id, 0) is .Some(s) && s.at.x == 520.0
+}
+
+test "Delete takes the note in hand, Escape lets go of it" {
+    let d = desked(noted())
+    d.s.a.on(.Note { what: .Go { id: 1 } })
+    d.shows()
+    d.key(.Escape)
+    assert d.s.a.noting.on is .None && d.s.a.h_.now.notes.len() == 3
+    d.s.a.on(.Note { what: .Go { id: 1 } })
+    d.shows()
+    d.key(.Delete)
+    assert d.s.a.noting.on is .None && d.s.a.h_.now.notes.len() == 2 && d.s.a.h_.now.note(1) is .None
+    d.key(.Char { ch: 122u32 }, ui.Mods { cmd: true })
+    assert d.s.a.h_.now.notes.len() == 3
+}
+
+test "a flag on the ruler goes to its note, and pulled on from there it scrubs" {
+    let d = desked(noted())
+    let x = d.s.a.lens.x(60.0) + NAMES
+    let y = TOP + d.s.a.room() + PLAY + CACHE + RULER - 8.0
+    // A hand is never quite still.
+    d.drags(x + 2.0, y, x + 4.0, y)
+    assert d.s.a.noting.on == .Some(3) && d.s.a.player.aim == 60
+    d.drags(x + 2.0, y, x + 200.0, y)
+    assert d.s.a.player.aim == d.s.a.lens.frame(x + 200.0 - NAMES).to_u64() && d.s.a.grab is .Nothing
+    // Beside a flag, and over it where the times are, the ruler is as before.
+    d.drags(x + 2.0, y - 14.0, x + 30.0, y - 14.0)
+    assert d.s.a.player.aim == d.s.a.lens.frame(x + 30.0 - NAMES).to_u64()
+}
+
+test "the words of a note change in the sidebar, as one undo, and what an agent said isn't lost" {
+    let a = noted()
+    a.on(.Note { what: .Go { id: 1 } })
+    for s in ["track thi", "track th", "track the cat"] { a.on(.Note { what: .Say { id: 1, text: s.clone() } }) }
+    assert a.h_.now.notes[0].text == "track the cat" && a.noting.on == .Some(1)
+    let _ = a.h_.undo()
+    assert a.h_.now.notes[0].text == "track this"
+    let _ = a.h_.undo()
+    assert a.h_.now.notes.len() == 2
+}
+
+test "words typed in the sidebar are the note's, and after Enter the keys are the app's again" {
+    let d = desked(noted())
+    d.s.a.on(.Note { what: .Go { id: 1 } })
+    d.shows()
+    // Into the words, under the heading and the number.
+    let x = d.s.a.vw - d.s.a.right() + 60.0
+    d.drags(x, TOP + 68.0, x, TOP + 68.0)
+    d.key(.End)
+    d.types(" s")
+    d.key(.Space)
+    assert d.s.a.h_.now.notes[0].text == "track this s " && !(d.s.a.player.motion is .Play { .. })
+    d.key(.Enter)
+    assert d.s.a.asks.contains(Ask.Tell) && d.s.a.noting.on == .Some(1)
+    d.key(.Space)
+    assert d.s.a.h_.now.notes[0].text == "track this s " && d.s.a.player.motion is .Play { .. }
+}
+
+test "done notes go away together, as one undo" {
+    let a = noted()
+    a.on(.Note { what: .Clear })
+    assert a.h_.now.notes.len() == 2
+    a.on(.Undo)
+    assert a.h_.now.notes.len() == 3
+}
+
+test "what is copied says all that an agent needs" {
+    let a = opened()
+    a.h_.now.video = "C:/v/clip.mp4"
+    let n = core.Note { id: 7, frame: 73, x: 960.0, y: 270.0, w: 20.0, h: 22.0, text: "track this, it goes behind the tree" }
+    assert a.note_words([n.clone()]) == "Use the trackertools MCP tools. Open \"C:/v/clip.mp4\" with open_video. My note 7 is on frame 73 (0:01.46), box [960, 270, 980, 292] in pixels of the video: track this, it goes behind the tree. Take the note with the tool `note` first, do it, check it with look, then mark it done with one sentence for me. I am working in the same project, so leave my other things alone."
+    a.h_.now.name = "Cursor"
+    a.h_.now.in_ = .Some(10)
+    a.h_.now.notes = [n, core.Note { id: 9, frame: 5, x: 0.0, y: 0.0, w: 9.0, h: 9.0, text: "What is it?" }, core.Note { id: 10, frame: 5, x: 0.0, y: 0.0, w: 9.0, h: 9.0, text: "x", taken: "Claude" }]
+    a.on(.Note { what: .CopyAll })
+    assert a.noting.text == "Use the trackertools MCP tools. Open \"C:/v/clip.mp4\" (project \"Cursor\") with open_video. I left 2 notes there, each with a box in pixels of the video. Only frames 10 to 99 matter to me.\n- Note 7, frame 73 (0:01.46), box [960, 270, 980, 292]: track this, it goes behind the tree.\n- Note 9, frame 5 (0:00.10), box [0, 0, 9, 9]: What is it?\nFor each one: take it with the tool `note` first, do it, check it with look, then mark it done with one sentence for me. I am working in the same project, so leave my other things alone."
+    a.doc.file = "C:/v/Clip.trackertools"
+    a.on(.Note { what: .Copy { id: 9 } })
+    assert std.text.starts_with(a.noting.text, "Use the trackertools MCP tools. Open \"C:/v/Clip.trackertools\" with open_video. My note 9 ")
+}

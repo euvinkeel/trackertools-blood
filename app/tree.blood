@@ -196,6 +196,7 @@ pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
         if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("tree").child("list").child("typing").child("name")) }
         a.list.typing = .Some(move q)
     }
+    a.note_cmds(mut c)
 }
 
 /// Every refresh: what was selected somewhere else comes into view, and a row held near the top or bottom scrolls the list.
@@ -412,7 +413,24 @@ priv fn line_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, step: f64, wide:
     v.stack("kind", ui.Box { pad: at_pad(l + 12.0, each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v => icon(mut v, "shape", Icon.of(a.h_.now.objects[i].kind), ink) }
     if typed { return }
     let taken = if over is .Some(_) { 3.0 } else if locked { 2.0 } else if hidden { 1.0 } else { 0.0 }
-    title(mut v, "name", a.h_.now.objects[i].name, l + 34.0, each, wide - RIM - taken * PRESS - l - 36.0, ink)
+    signed_title(a, mut v, i, l + 34.0, each, wide - RIM - taken * PRESS - l - 36.0, ink)
+}
+
+/// An object's name. It lights up when someone else changes the object, and a dot after it says which agent made it.
+priv fn signed_title(a: App, mut v: ui.View<Msg>, i: u64, x: f64, each: f64, wide: f64, ink: ui.Color) {
+    let id = a.h_.now.objects[i].id
+    let by = a.h_.now.objects[i].by.clone()
+    let room = if by.is_empty() { wide } else { wide - 12.0 }
+    let lit = ink
+    if a.glow_of(id) is .Some(g) {
+        lit = ui.Color.mix_srgb(ink, g.0, g.1.to_f32())
+        let st = v.style(ui.Style { bg: .Some(g.0.with_alpha((0.035 * g.1).to_f32())), radius: 4.0 })
+        v.stack("glow", ui.Box { pad: at_pad(x - 5.0, 3.0), w: .Hug, h: .Hug }) { mut v => v.rect("rect", ui.Box { style: st, w: .Fixed { pt: std.num.max(wide + 7.0, 0.0).to_f32() }, h: .Fixed { pt: (each - 6.0).to_f32() } }) }
+    }
+    title(mut v, "name", a.h_.now.objects[i].name, x, each, room, lit)
+    if by.is_empty() || room < 8.0 { return }
+    let long = std.num.min(v.measure_text(a.h_.now.objects[i].name, small()).to_f64(), room)
+    v.stack("by", ui.Box { pad: at_pad(x + long + 6.0, std.f64.floor(each / 2.0) - 2.0), w: .Hug, h: .Hug }) { mut v => agent_dot(mut v, "dot", 5.0, a.ink_of(by).with_alpha(0.8)) }
 }
 
 priv fn lit(over: Option<Part>, part: Part) -> ui.Color { grey(if over == .Some(part) { 245u8 } else { 140u8 }) }

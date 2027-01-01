@@ -1,7 +1,7 @@
 /// The tools that change the project. Every change is a `core.Command`, as in the window.
 namespace agent
 
-@derive(std.Json) @std.Json(deny_unknown_fields) struct Spot { frame: u64, x: f64, y: f64, scale: Option<f64> = .None, angle: Option<f64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Spot { frame: u64, x: f64, y: f64, scale: Option<f64> = .None, angle: Option<f64> = .None, guess: bool = false }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Stroke { radius: f64, points: Vec<Vec<f64>> }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct NewPoint { pins: Vec<Spot>, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct NewImage { file: str, pins: Vec<Spot>, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None }
@@ -17,7 +17,7 @@ namespace agent
 priv const DOTS: u64 = 200
 priv const LOOK_LATER: str = " It is being followed now. Wait with status, then check it with look."
 
-fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process } fails { No } {
+fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { No } {
     match call.name {
         "add_point" => d.add_point(read<NewPoint>(call)?)?
         "add_image" => d.add_image(read<NewImage>(call)?, tools)?
@@ -28,6 +28,7 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
         "change" => d.change(read<Change>(call)?)?
         "put_inside" => d.put_in(read<PutIn>(call)?)?
         "delete" => d.delete(read<Which>(call)?.object)?
+        "note" => d.note(read<Noted>(call)?, d.others())?
         _ => ""
     }
 }
@@ -40,7 +41,7 @@ fn Desk.find(d: Desk, id: u64) -> u64 fails { No } { let .Some(i) = d.now.index(
 
 priv fn Desk.on(d: Desk, f: u64) -> u64 fails { No } { if f >= d.frames.len() { fail No.No { why: "There is no frame $f. The last one is ${d.frames.len() - 1}." } }; f }
 
-priv fn Desk.do(mut d: Desk, c: core.Command) fails { No } {
+fn Desk.do(mut d: Desk, c: core.Command) fails { No } {
     let .Some(p) = d.now.after(c, d.frames.len()) else { fail No.No { why: "That can't be done, or changes nothing." } }
     d.now = move p
 }
@@ -73,6 +74,7 @@ priv fn Desk.add(mut d: Desk, move o: core.Object, inside: Option<u64>) -> core.
     }
     // The owner may add something in this very moment. This way the two don't get the same number.
     d.now.next += 10
+    o.by = d.me.name.clone()
     let id = d.now.next
     d.do(.Add { object: move o })?
     d.now.objects[d.find(id)?].clone()
@@ -84,7 +86,7 @@ priv fn Desk.places(d: Desk, pins: [Spot]) -> Vec<core.Pin> fails { No } {
     for p in pins {
         let f = d.on(p.frame)?
         for q in out { if q.frame == f { fail No.No { why: "There are two pins for frame $f." } } }
-        out.push(core.Pin { frame: f, at: core.Pose { x: p.x, y: p.y, scale: size(p.scale ?? 1.0)?, turn: (p.angle ?? 0.0) * 3.141592653589793 / 180.0 } })
+        out.push(core.Pin { frame: f, at: core.Pose { x: p.x, y: p.y, scale: size(p.scale ?? 1.0)?, turn: (p.angle ?? 0.0) * 3.141592653589793 / 180.0 }, guess: p.guess })
     }
     out.sort_by { a, b => if a.frame < b.frame { .Less } else { .Greater } }
     out
@@ -171,16 +173,23 @@ fn Desk.pin(mut d: Desk, a: Pins) -> str fails { No } {
     let i = d.find(a.object)?
     let o = d.now.objects[i].clone()
     let at = d.places(a.pins)?
+    let guesses: u64 = 0
     for k in 0..at.len() {
+        if at[k].guess { guesses += 1 }
         let was = d.now.path(d.paths, o.id, at[k].frame)
         if was is .None && o.tracked() { fail No.No { why: "${called(o)} isn't found on frame ${at[k].frame}, so there is nothing to correct. Paint it there, or show its look there." } }
         let to = at[k].at
         // What isn't said stays as it is.
         for p in a.pins { if p.frame == at[k].frame && was is .Some(s) { if p.scale is .None { to.scale = s.at.scale }; if p.angle is .None { to.turn = s.at.turn } } }
         if o.follows is .Some(up) && d.now.path(d.paths, up, at[k].frame) is .None { fail No.No { why: "What ${called(o)} is inside of isn't found on frame ${at[k].frame}." } }
-        d.do(.SetPin { id: o.id, pin: d.now.pin_for(d.paths, o.id, at[k].frame, to) })?
+        let pin = d.now.pin_for(d.paths, o.id, at[k].frame, to)
+        pin.guess = at[k].guess && !o.tracked()
+        // Pinned just like that already: nothing to do.
+        if d.now.objects[i].pins.contains(pin) { continue }
+        d.do(.SetPin { id: o.id, pin })?
     }
-    "Pinned ${called(o)} on ${at.len()} ${if at.len() == 1 { "frame" } else { "frames" }}.${if o.tracked() { " Its path now bends through there. Frames before the first pin and after the last move along." } else { "" }}"
+    let some = if guesses == 0 { "" } else if o.tracked() { " guess only counts for things placed by hand, so it was left out." } else { if at.len() == 1 { " It is a guess." } else { " Guesses: $guesses of them." } }
+    "Pinned ${called(o)} on ${at.len()} ${if at.len() == 1 { "frame" } else { "frames" }}.$some${if o.tracked() { " Its path now bends through there. Frames before the first pin and after the last move along." } else { "" }}"
 }
 
 /// Takes away whatever was made on one frame.

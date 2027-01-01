@@ -1,0 +1,18 @@
+namespace core
+
+priv fn by_hand(pins: [Pin]) -> Project { Project {}.after(.Add { object: Object { id: 0, name: "a", first: 10, last: 90, kind: .Point, pins: pins.to_vec() } }, 200) ?? Project {} }
+
+test "a guess stays one when its bar is moved, and when it is put inside something or taken out" {
+    let p = by_hand([Pin { frame: 20, at: Pose { x: 5.0 } }, Pin { frame: 40, at: Pose { x: 9.0 }, guess: true }])
+    let q = p.after(.Slide { id: 1, by: 5 }, 200) ?? p
+    assert !q.objects[0].pins[0].guess && q.objects[0].pins[1] == (Pin { frame: 45, at: Pose { x: 9.0 }, guess: true })
+    let two = p.after(.Add { object: Object { id: 0, name: "b", last: 199, kind: .Point, pins: [Pin { frame: 0, at: Pose { x: 1.0 } }] } }, 200) ?? p
+    let paths = Paths {}
+    let assert .Some(c) = two.follow(paths, 1, .Some(2), 40)
+    let on = two.after(c, 200) ?? two
+    let assert .Some(s) = on.place(paths, 1, 40)
+    assert !s.sure
+    let assert .Some(c) = on.follow(paths, 1, .None, 40)
+    let off = on.after(c, 200) ?? on
+    assert off.objects[off.index(1) ?? 0].pins[0].guess
+}

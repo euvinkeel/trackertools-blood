@@ -1,0 +1,44 @@
+/// The owner's undo while someone else writes the same project, with real files.
+namespace app
+
+priv fn all_names(p: core.Project) -> str { let s = ""; for o in p.objects { s.push("${o.name}:${o.pins.len()} ") }; s }
+
+test "Ctrl+Z and Ctrl+Y move only the owner's work, in the window and in the file, and nothing comes in while something is held" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path().replace("\\", "/")
+        let s = Bare { a: tracks(1) }
+        let (mine, _, _) = store.Store.open(root, "C:/v/clip.mp4", 1, "")
+        let ctrl = ui.Mods { cmd: true }
+        s.a.h_.now.video = "C:/v/clip.mp4"
+        s.a.save(mut mine, true)
+        // An agent adds something and pins the owner's point, while the owner drags its bar.
+        let (other, p, _) = store.Store.open(root, "C:/v/clip.mp4", 2, "x")
+        let q = p.clone()
+        let pin = core.Pin { frame: 40, at: core.Pose { x: 9.0 } }
+        for c in [core.Command.Add { object: core.Object { id: 0, name: "Bunny", last: 99, pins: [pin], kind: .Point, by: "Claude" } }, .SetPin { id: 1, pin }] { q = q.after(c, 100) ?? q.clone() }
+        s.a.on(.Hold { x: 500.0, y: mid(s.a, 1), button: .Left })
+        assert other.write(q)
+        video.nap(600)
+        s.a.save(mut mine, false)
+        assert all_names(s.a.h_.now) == "Point 1:1 "
+        s.a.on(.Drop)
+        s.a.save(mut mine, false)
+        assert all_names(s.a.h_.now) == "Point 1:2 Bunny:1 "
+        // The owner goes on, and back further than where the agent came in.
+        s.a.on(.Hide { id: 1 })
+        press(mut s, .Char { ch: 122 }, ctrl)
+        assert !s.a.h_.now.objects[0].hidden && s.a.h_.now.objects[0].pins.len() == 2
+        press(mut s, .Char { ch: 122 }, ctrl)
+        assert all_names(s.a.h_.now) == "Bunny:1 "
+        s.a.save(mut mine, true)
+        let assert .New { project } = other.news()
+        assert all_names(project) == "Bunny:1 "
+        press(mut s, .Char { ch: 121 }, ctrl)
+        press(mut s, .Char { ch: 121 }, ctrl)
+        s.a.save(mut mine, true)
+        let assert .New { project: last } = other.news()
+        assert all_names(last) == all_names(s.a.h_.now) && all_names(last).contains("Point 1:2") && all_names(last).contains("Bunny:1")
+    }
+}

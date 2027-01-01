@@ -1,0 +1,22 @@
+namespace store
+
+priv fn bunny() -> core.Project { made(core.Project {}, [.Add { object: core.Object { pins: [core.Pin { frame: f * 10, at: core.Pose { x: 1.0 } } for f in 0..5u64], ..point("Bunny", 1.0) } }, .Add { object: point("Ball", 2.0) }]) }
+priv fn told(all: Vec<core.Command>) -> str { in_words(bunny(), made(bunny(), all)) }
+
+test "a change is told in a few words, and where it was" {
+    let base = bunny()
+    let pin: fn(u64) -> core.Command = { f => .SetPin { id: 1, pin: core.Pin { frame: f, at: core.Pose { x: 7.0 } } } }
+    assert told([]) == ""
+    assert told([pin(10)]) == "Pinned Bunny on frame 10"
+    assert told([pin(10), pin(20), pin(25)]) == "Pinned Bunny on 3 frames"
+    assert told([.DropPin { id: 1, frame: 20 }]) == "Cleared Bunny on frame 20"
+    assert told([.Add { object: point("Car", 1.0) }]) == "Added Car"
+    assert told([.Remove { id: 2 }]) == "Deleted Ball"
+    assert told([.Rename { id: 2, name: "Egg" }]) == "Renamed Ball to Egg"
+    assert told([.Follow { id: 2, on: .Some(1), pins: [] }]) == "Put Ball inside Bunny"
+    assert told([.Trim { id: 2, first: 5, last: 99 }]) == "Changed when Ball is there"
+    assert told([.Row { id: 2, to: 0 }]) == "Changed the order"
+    assert told([pin(10), .Hide { id: 2, on: true }]) == "Changed Bunny and Ball"
+    let c = changes(base, made(base, [pin(10), pin(20), pin(40)]))
+    assert c.len() == 1 && c[0].spans == [(10, 20), (40, 40)]
+}

@@ -168,3 +168,11 @@ test "the loudest moment is never lost by zooming out" {
     assert p.loudest(-50, 0) == 0u8
     assert p.loudest(200_000, 300_000) == 0u8
 }
+
+test "a pin can be a guess, and then so is the way to it and from it" {
+    let pin: fn(u64, bool) -> Pin = { f, g => Pin { frame: f, at: Pose { x: f.to_f64() }, guess: g } }
+    let all = [pin(10, false), pin(20, true), pin(30, false), pin(40, false)]
+    assert !guessed(all, 5) && !guessed(all, 10) && guessed(all, 11) && guessed(all, 20) && guessed(all, 29) && !guessed(all, 30) && !guessed(all, 35) && !guessed(all, 99)
+    let p = Project {}.after(.Add { object: Object { id: 0, name: "a", last: 99, pins: [pin(10, false), pin(20, true), pin(30, false)], kind: .Point } }, 100) ?? Project {}
+    assert p.place(Paths {}, 1, 10) is .Some(s) && s.sure && p.place(Paths {}, 1, 15) is .Some(t) && !t.sure
+}

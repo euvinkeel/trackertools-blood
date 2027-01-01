@@ -72,7 +72,9 @@ priv fn find(p: Project, paths: Paths, i: u64, f: u64, deep: u64) -> Option<Seen
             on.at.carry(own)
         }
     }
-    .Some(round_it(at, w, h))
+    let s = round_it(at, w, h)
+    s.sure = !guessed(p.objects[i].pins, f)
+    .Some(s)
 }
 
 priv fn round_it(at: Pose, w: f64, h: f64) -> Seen {

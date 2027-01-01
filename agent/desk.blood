@@ -18,9 +18,13 @@ pub struct Desk {
     /// The project before and after each of the agent's changes in this visit.
     pub steps: Vec<(core.Project, core.Project)> = []
     pub trouble: Option<str> = .None
+    /// Who the agent is, where the app keeps its things, and which of the video's projects the owner had open last when we came.
+    pub me: Me = Me {}
+    pub root: str = ""
+    pub last: u64 = 0
 }
 
-priv const EDITS: [str; 10] = ["add_point", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo"]
+priv const EDITS: [str; 11] = ["add_point", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "note"]
 
 /// Does what a call asks.
 pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
@@ -53,7 +57,9 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
     let said: str = try { if call.name == "undo" { d.undo()? } else { d.edit(call, tools)? } } catch { No.No { why } => { d.now = before; return mcp.Tool.Result.error(why) } }
     if d.now == before { return mcp.Tool.Result.text(said) }
     if !d.shop.write(d.now) { d.now = before; return mcp.Tool.Result.error("Can't write the project to ${d.shop.dir}. Nothing was changed.") }
-    if call.name != "undo" { d.steps.push((move before, d.now.clone())) }
+    // A note isn't the agent's to undo.
+    if call.name == "note" { return mcp.Tool.Result.text(said) }
+    if call.name != "undo" { said.push(d.whose(before, call.name, call.arguments_raw)); d.steps.push((move before, d.now.clone())) }
     d.hand(board, mark)
     mcp.Tool.Result.text(said)
 }

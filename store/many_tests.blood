@@ -1,0 +1,123 @@
+namespace store
+
+priv fn dot(x: f64) -> core.Object { core.Object { id: 0, name: "dot", last: 9, pins: [core.Pin { frame: 0, at: core.Pose { x } }], kind: .Point } }
+
+test "a video can have many projects, and comes back with the one used last" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move room)?
+        let root = room.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic(clip, [1u8, 2u8])? } catch { std.sys.IoError { .. } => {} }
+        let (a, p, _) = Store.open(root, clip, 1, "")
+        assert a.n == 1 && next_sister(root, clip) == 1 && sisters(root, clip).is_empty()
+        assert a.put(p.after(.Add { object: dot(1.0) }, 10) ?? p)
+        assert next_sister(root, clip) == 2
+        let (b, q, _) = Store.open_one(root, clip, 2, 1, "")
+        assert b.n == 2 && q.objects.is_empty() && b.dir != a.dir
+        assert b.put(q.after(.Title { name: "Cursor" }, 10) ?? q)
+        let all = sisters(root, clip)
+        assert all.len() == 2 && all[0].name == "Project 1" && all[0].things == 1 && all[1].name == "Cursor"
+        // An agent that opens the video gets what the owner had open, and doesn't change that by opening another.
+        assert Store.open(root, clip, 2, "-agent").0.n == 2
+        let _ = Store.open_one(root, clip, 1, 2, "-agent")
+        assert last_sister(root, clip) == 2
+        let _ = Store.open_one(root, clip, 1, 2, "")
+        assert last_sister(root, clip) == 1
+    }
+}
+
+test "agents say that they are here, and are forgotten after a while" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move room)?
+        let dir = room.path().replace("\\", "/")
+        sign(dir, Guest { id: "b", name: "Zoe", at: 1000, busy: true, doing: "Pinned #3", object: .Some(3) })
+        sign(dir, Guest { id: "a", name: "Ada", at: 2000 })
+        let g = guests(dir, 3000)
+        assert g.len() == 2 && g[0].name == "Ada" && g[1].doing == "Pinned #3" && g[1].object == .Some(3)
+        assert guests(dir, 1500 + GONE).len() == 1
+        // One whose program was stopped is gone at once.
+        let l = hold(dir, "a")
+        assert l is .Some(_) && guests(dir, 1500).len() == 1
+        if move l is .Some(k) { std.sys.Fs.Lock.release(move k) }
+        assert guests(dir, 1500).is_empty()
+        sign_out(dir, "a")
+        assert guests(dir, 3000).is_empty()
+    }
+}
+
+test "notes of two people are both kept, and what is done stays done" {
+    let note = core.Note { id: 0, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "the cat" }
+    let base = core.Project {}.after(.Ask { note: note.clone() }, 10) ?? core.Project {}
+    let edited = base.notes[0].clone()
+    edited.text = "the black cat"
+    let mine = base.after(.Renote { note: edited }, 10) ?? base
+    let did = base.notes[0].clone()
+    did.done = true
+    did.said = "Tracked as #2"
+    let theirs = base.after(.Renote { note: did }, 10) ?? base
+    let q = merge(base, mine, theirs)
+    assert q.notes.len() == 1 && q.notes[0].text == "the black cat" && q.notes[0].done && q.notes[0].said == "Tracked as #2"
+    // A new one of each with the same number, one a note and one an object.
+    let r = merge(base, base.after(.Ask { note }, 10) ?? base, base.after(.Add { object: dot(1.0) }, 10) ?? base)
+    assert r.notes.len() == 2 && r.objects.len() == 1 && r.note(r.objects[0].id) is .None
+    assert merge(base, base.after(.Unask { id: 1 }, 10) ?? base, base).notes.is_empty()
+}
+
+test "a new project is there at once, isn't piled up while it is unused, and every project has a card of its own" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move room)?
+        let root = room.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        std.sys.Fs.write_atomic(clip, [1u8, 2u8])?
+        let (a, p, _) = Store.open(root, clip, 1, "")
+        assert a.put(p.after(.Add { object: dot(1.0) }, 10) ?? p)
+        assert recent(root, 9)[0].name.is_empty() && recent(root, 9)[0].n == 1 && !several(root, clip)
+        assert fresh(root, clip) == .Some(2) && fresh(root, clip) == .Some(2)
+        let all = sisters(root, clip)
+        assert all.len() == 2 && all[1].name == "Project 2" && all[1].unused && !all[0].unused
+        // Opened, it is what an agent gets too. Unused, it isn't on the start screen.
+        let (b, q, _) = Store.open_one(root, clip, 2, 1, "")
+        assert q.name == "Project 2" && Store.open(root, clip, 1, "-agent").0.n == 2
+        assert recent(root, 9).len() == 1 && recent(root, 9)[0].name == "Project 1"
+        // A note, or a name, is enough to count.
+        let note = q.after(.Ask { note: core.Note { id: 0, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "the cat" } }, 10) ?? q
+        assert b.put(note) && recent(root, 9).len() == 2 && sisters(root, clip)[1].notes == 1
+        assert fresh(root, clip) == .Some(3)
+        let (c, r, _) = Store.open_one(root, clip, 3, 1, "")
+        assert c.put(r.after(.Title { name: " Cursor " }, 10) ?? r)
+        let cards = recent(root, 9)
+        assert cards.len() == 3
+        for k in cards { assert k.n == (if k.name == "Cursor" { 3u64 } else if k.name == "Project 1" { 1 } else { 2 }) }
+        // What was made and deleted again isn't given out as new, nor is one from a newer version.
+        let (d, e, _) = Store.open_one(root, clip, 4, 1, "")
+        let made = e.after(.Add { object: dot(1.0) }, 10) ?? e
+        assert d.put(made.after(.Remove { id: 1 }, 10) ?? made)
+        assert fresh(root, clip) == .Some(5)
+        std.sys.Fs.write_atomic("${folder(root, clip, 5)}/project.json", "{\"format\": 2}")?
+        assert fresh(root, clip) == .Some(6)
+    }
+}
+
+test "a copy of a project has its takes and traces, and a name of its own" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move room)?
+        let root = room.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        std.sys.Fs.write_atomic(clip, [1u8, 2u8])?
+        let (a, p, _) = Store.open(root, clip, 1, "")
+        assert a.put(p.after(.Add { object: dot(1.0) }, 10) ?? p) && a.take(7, core.Take { hand: [0.0, 1.0, 1.0] })
+        std.sys.Fs.make_dir_all("${a.dir}/traces")?
+        std.sys.Fs.write_atomic("${a.dir}/traces/00ff00ff00ff00ff.bin", [1u8])?
+        std.sys.Fs.write_atomic("${a.dir}/jev-1.json", "{}")?
+        assert twin(root, clip, a.dir) == .Some(2) && twin(root, clip, a.dir) == .Some(3)
+        let all = sisters(root, clip)
+        assert all[0].name == "Project 1" && all[1].name == "Project 1 copy" && all[2].name == "Project 1 copy 2" && all[1].things == 1
+        for f in ["take-7.json", "jev-1.json", "traces/00ff00ff00ff00ff.bin"] { assert std.sys.Fs.exists("${all[1].dir}/$f")? }
+        assert twin(root, clip, all[1].dir) == .Some(4) && sisters(root, clip)[3].name == "Project 1 copy 3"
+        assert twin(root, clip, "$root/nowhere") is .None
+    }
+}

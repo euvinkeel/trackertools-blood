@@ -25,6 +25,10 @@ namespace core
     Hide { id: u64, on: bool }
     Lock { id: u64, on: bool }
     In { at: Option<u64> }
+    /// Adds a note, which gets the project's next number. Changes one: it takes the place of the one with its number. Takes one away.
+    Ask { note: Note }, Renote { note: Note }, Unask { id: u64 }
+    /// What the project is called.
+    Title { name: str }
     Out { at: Option<u64> }
 }
 
@@ -73,8 +77,8 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             let pins: Vec<Pin> = []
             // Pins that would go in front of the video leave the place they gave its first frame.
             let edge = (-d).to_f64()
-            if d < 0 && p.objects[i].pins.len() > 0 && p.objects[i].pins[0].frame.to_i64() + d < 0 && between(p.objects[i].pins, edge) is .Some(at) { pins.push(Pin { frame: 0, at }) }
-            for k in p.objects[i].pins { let f = k.frame.to_i64() + d; if f > 0 || (f == 0 && pins.is_empty()) { pins.push(Pin { frame: f.to_u64(), at: k.at }) } }
+            if d < 0 && p.objects[i].pins.len() > 0 && p.objects[i].pins[0].frame.to_i64() + d < 0 && between(p.objects[i].pins, edge) is .Some(at) { pins.push(Pin { frame: 0, at, guess: guessed(p.objects[i].pins, (-d).to_u64()) }) }
+            for k in p.objects[i].pins { let f = k.frame.to_i64() + d; if f > 0 || (f == 0 && pins.is_empty()) { pins.push(Pin { frame: f.to_u64(), at: k.at, guess: k.guess }) } }
             q.objects[i].pins = move pins
         }
         .Row { id, to } => {
@@ -126,6 +130,10 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         }
         .Hide { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].hidden = on }
         .Lock { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].locked = on }
+        .Ask { note } => { let n = note.clone(); n.id = q.next; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n) }
+        .Renote { note } => { let .Some(i) = p.note(note.id) else { return .None }; q.notes[i] = note.clone(); q.notes[i].frame = std.num.min(note.frame, end) }
+        .Unask { id } => { if p.note(id) is .None { return .None }; q.notes.retain { n => n.id != id } }
+        .Title { name } => { q.name = name.clone() }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
     }
@@ -137,10 +145,16 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
 /// The project now, and every value before it.
 pub struct History { pub now: Project = Project {}, past: Vec<Project> = [], future: Vec<Project> = [], held: bool = false, naming: Option<u64> = .None }
 
-/// Does `c` as one step. False if nothing changed. Typing a name is one step, however many letters it has.
+/// Is `n` only other words for the note there is?
+priv fn Project.worded(p: Project, n: Note) -> bool { let .Some(i) = p.note(n.id) else { return false }; let q = p.notes[i].clone(); q.text = n.text.clone(); q == n }
+
+/// Does `c` as one step. False if nothing changed. Typing a name, or a note's words, is one step, however many letters it has.
 pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
     let .Some(next) = h.now.after(c, count) else { return false }
-    let same = if c is .Rename { id, .. } { let on = h.naming == .Some(id); h.naming = .Some(id); on } else { h.naming = .None; false }
+    // No object has the number 0, so that is the project's own name.
+    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, _ => .None }
+    let same = typed is .Some(_) && h.naming == typed
+    h.naming = typed
     if !h.held && !same { h.keep() }
     h.future = []
     h.now = move next
@@ -179,22 +193,43 @@ pub fn History.let_go(mut h: History) -> bool {
     true
 }
 
-pub fn History.undo(mut h: History) -> bool {
-    if h.held || h.past.is_empty() { return false }
-    let was = h.past.pop() catch { std.NotFound { .. } => return false }
-    h.future.push(h.now.clone())
-    h.now = move was
+/// The whole project becomes `p`, as one step. False if it is that already.
+pub fn History.put(mut h: History, p: Project) -> bool {
+    if h.held || alike(h.now, p) { return false }
+    h.keep()
+    h.future = []
     h.naming = .None
+    h.now = p.clone()
     true
 }
 
+/// What someone else did is worked into the steps, which can leave one with nothing in it. Those are passed over.
+priv fn alike(a: Project, b: Project) -> bool { a.objects == b.objects && a.notes == b.notes && a.in_ == b.in_ && a.out == b.out && a.name == b.name }
+
+pub fn History.undo(mut h: History) -> bool {
+    if h.held { return false }
+    while !h.past.is_empty() {
+        let was = h.past.pop() catch { std.NotFound { .. } => return false }
+        if alike(was, h.now) { continue }
+        h.future.push(h.now.clone())
+        h.now = move was
+        h.naming = .None
+        return true
+    }
+    false
+}
+
 pub fn History.redo(mut h: History) -> bool {
-    if h.held || h.future.is_empty() { return false }
-    let next = h.future.pop() catch { std.NotFound { .. } => return false }
-    h.past.push(h.now.clone())
-    h.now = move next
-    h.naming = .None
-    true
+    if h.held { return false }
+    while !h.future.is_empty() {
+        let next = h.future.pop() catch { std.NotFound { .. } => return false }
+        if alike(next, h.now) { continue }
+        h.past.push(h.now.clone())
+        h.now = move next
+        h.naming = .None
+        return true
+    }
+    false
 }
 
 /// Commands that take `id` away. What was inside it goes up one level, and stays where it is on frame `f`.
@@ -225,8 +260,8 @@ pub fn Project.follow(p: Project, paths: Paths, id: u64, on: Option<u64>, f: u64
     match on {
         .None => {
             let pins: Vec<Pin> = []
-            for k in p.objects[i].pins { if p.path(paths, id, k.frame) is .Some(s) { pins.push(Pin { frame: k.frame, at: s.at }) } }
-            if pins.is_empty() { pins.push(Pin { frame: f, at: here.at }) }
+            for k in p.objects[i].pins { if p.path(paths, id, k.frame) is .Some(s) { pins.push(Pin { frame: k.frame, at: s.at, guess: k.guess }) } }
+            if pins.is_empty() { pins.push(Pin { frame: f, at: here.at, guess: !here.sure }) }
             .Some(.Follow { id, on, pins })
         }
         .Some(up) => {
@@ -234,7 +269,7 @@ pub fn Project.follow(p: Project, paths: Paths, id: u64, on: Option<u64>, f: u64
             if p.circles(id, up) { return .None }
             let .Some(base) = p.path(paths, p.objects[j].id, f) else { return .None }
             // One place, held from now on: that is what sticking to something means.
-            .Some(.Follow { id, on, pins: [Pin { frame: f, at: base.at.within(here.at) }] })
+            .Some(.Follow { id, on, pins: [Pin { frame: f, at: base.at.within(here.at), guess: !here.sure }] })
         }
     }
 }

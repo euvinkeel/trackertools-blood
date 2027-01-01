@@ -200,7 +200,7 @@ Kind    = Sketch { strokes } | Paint { strokes } | Pattern { looks } | Point | M
 
 One function answers "where is this object on this frame?" The viewport, timeline and export all use it.
 
-**Undo** keeps the earlier project values. **Saving** writes the project as one readable JSON file, automatically, in `%LOCALAPPDATA%\trackertools-blood\projects`, in a folder for each video. Opening the same video brings the work back, also after it was moved. The start screen (without a video, or with the Open button) shows the last 12, with a picture. Tracking results are large, so they live in separate files that can be recomputed.
+**Undo** keeps the earlier project values. What someone else changes is worked into all of them, so undo only moves your own work. **Saving** writes the project as one readable JSON file, automatically, in `%LOCALAPPDATA%\trackertools-blood\projects`, in a folder for each video. Opening the same video brings the work back, also after it was moved. A video can have several projects, each with a name; opening it brings back the one used last, and the menu at its name has the others and New project. The start screen (without a video, or with the Open button) shows the last 12, with a picture. Tracking results are large, so they live in separate files that can be recomputed.
 
 **A project file.** Save as puts everything in one file, `Name.trackertools`: the project, its takes and its tracks, but not the video or added images. From then on the app works on that file and keeps it up to date by itself. The video's own automatic project stays as it was. The file has a folder of its own in `projects`, where work is saved at once; the file follows a few seconds later, on Ctrl+S and on closing. If the file was changed elsewhere, the file wins and the work here is kept beside it. A file that was changed or removed while open is only written again after Ctrl+S. If the video isn't at its old place, it is looked for beside the file, then asked for once. A file from a newer version is refused and left alone.
 
@@ -330,7 +330,15 @@ tt pin   clip.ttp --object car --frame 240 --at 812,440
 tt track clip.ttp --object car
 ```
 
-**What was built.** `tt-mcp` offers the same work as 16 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
+**What was built.** `tt-mcp` offers the same work as 17 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
+
+**Working together.** You and several agents can be in one project. Everything here goes through the project's folder, there is no server.
+
+- **Who is here.** Each agent writes what it is at into `with/` in the project's folder. The window shows it at the top, on the picture and on the timeline. An agent that is ended is gone at once: it holds a lock on a file as long as it lives.
+- **Changes meet.** Each one's changes are merged into what the others saved, object by object, pin by pin. If two change the same pin, the later one counts.
+- **Everyone's own undo.** Undo takes back your own last change. What others did in the meantime stays. To take back something an agent did, use Take back on its card.
+- **Notes.** Press N, draw a box on a frame, and write what should be done there. "Copy for agent" gives a text to paste into any chat. An agent takes a note, so that no other one does it too, and marks it as done with one sentence about it.
+- **Guesses.** A pin can be marked as a guess, for where the thing can't be seen. Guessed stretches look different on the picture and the timeline, and the exports treat them as not seen.
 
 **Connecting one.** The setup screen lists Codex, Antigravity and Cursor if they are on the computer, each with a Connect button. It adds one entry to that program's own list of servers, changes nothing else there, and keeps a copy of the file from before. For any other agent, "Copy instructions" gives a text to paste into a chat: it says how to connect, and where the guide is (`docs/AGENTS-GUIDE.md`, which every copy of the app brings along).
 

@@ -1,7 +1,7 @@
 /// The window.
 Package {
     name: "app"
-    version: "0.15.0"
+    version: "0.17.0"
     entry: "app.main"
     caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
     windows: Windows { icon: "trackertools.ico", product: "trackertools", description: "trackertools" }

@@ -190,9 +190,11 @@ priv fn name_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, over: Option<Par
         if folds { fold_mark(mut c, l + 14.0, y, a.folded.contains(id), grey(if over == .Some(Part.Fold) { 240u8 } else { 140u8 })) }
         if over is .Some(_) || hidden { eye_mark(mut c, NAMES - RIM - PRESS * 0.5, y, !hidden, lit(over, .Eye)) }
         if over is .Some(_) || locked { lock_mark(mut c, NAMES - RIM - PRESS * 1.5, y, locked, lit(over, .Lock)) }
+        // Someone is at it.
+        if a.guest_at(id) is .Some(ink) { c.line(pt(NAMES - 2.5, 2.0), pt(NAMES - 2.5, each - 3.0), ui.canvas.StrokeStyle { width: 2.0, ink }) }
     }
     let taken = if over is .Some(_) || locked { 2.0 } else if hidden { 1.0 } else { 0.0 }
-    title(mut v, "name", a.h_.now.objects[i].name, l + 24.0, each - 1.0, NAMES - RIM - taken * PRESS - l - 28.0, grey(if a.on == .Some(id) { 250u8 } else if far || hidden { 110u8 } else { 205u8 }))
+    signed_title(a, mut v, i, l + 24.0, each - 1.0, NAMES - RIM - taken * PRESS - l - 28.0, grey(if a.on == .Some(id) { 250u8 } else if far || hidden { 110u8 } else { 205u8 }))
 }
 
 /// Where a lifted bar would go: a line between two rows, or an outline round the one it would be in.
@@ -252,6 +254,8 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
                 }
             }
             bars(a, mut v)
+            note_ticks(a, mut v)
+            guests_on_ruler(a, mut v)
             v.canvas("range", full) { mut c, _ => range(a, mut c, tall) }
             v.canvas("head", full) { mut c, _ =>
                 let red = ui.Color.from_rgb(RED, 1.0)
@@ -355,6 +359,8 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 let long = wide * s.lens.each / a.lens.each
                 if x > -30_000.0 && long < 60_000.0 { v.stack("strip", ui.Box { pad: at_pad(x, rows.y(from) - HEAD), w: .Hug, h: .Hug }) { mut v => v.image("strip", ui.Size { w: long.to_f32(), h: (rows.each * s.rows.len().to_f64()).to_f32() }, ui.ImageId.external(MOVES)) } }
             }
+            guesses(a, mut v, rows, from, end)
+            glowing(a, mut v, rows, from, end)
             for row in from..end {
                 let i = rows.all[row]
                 let id = a.h_.now.objects[i].id
@@ -374,6 +380,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
             }
             asked(a, mut v, rows, from, end)
             pins(a, mut v, rows, from, end)
+            guests_at(a, mut v, rows, from, end)
             if a.pulling() is .Some(_) { v.canvas("hill", area) { mut c, _ => hill(a, mut c, rows) } }
             // Both ends of the bar under the mouse can be dragged; the one it is on is bright.
             if over is .Some(h) && held is .None && a.h_.now.index(h.0) is .Some(i) && !a.h_.now.objects[i].locked && rows.row(i) is .Some(row) {
@@ -394,37 +401,151 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn App.mark(a: App, mut at: Vec<(f64, f64, f32)>, f: u64, y: f64, light: f32) {
+/// A frame set by hand, in points. `hollow`: it is a guess.
+@derive(Copy) priv struct PinMark { x: f64, y: f64, light: f32, hollow: bool }
+
+priv fn App.mark(a: App, mut at: Vec<PinMark>, f: u64, y: f64, light: f32, near: f64, hollow: bool = false) {
     let x = a.lens.x(f.to_f64() + 0.5)
+    if x <= -6.0 || x >= a.lanes() + 6.0 { return }
     let n = at.len()
-    // Ones that would cover each other are one.
-    if x > -6.0 && x < a.lanes() + 6.0 && !(n > 0 && at[n - 1].1 == y && std.f64.abs(x - at[n - 1].0) < 3.0) { at.push((x, y, light)) }
+    // Ones that would cover each other are one. A sure one counts more than a guess.
+    if n > 0 && at[n - 1].y == y && std.f64.abs(x - at[n - 1].x) < near { if !hollow { at[n - 1].hollow = false }; return }
+    at.push(PinMark { x, y, light, hollow })
 }
 
-/// A diamond at every frame set by hand: pins, and the frames that were painted or boxed.
+/// A diamond at every frame set by hand: pins, and the frames that were painted or boxed. Guesses are hollow.
 priv fn pins(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
-    let at: Vec<(f64, f64, f32)> = []
+    // The window draws only so many lines, so where there are very many they stand further apart.
+    let near = 4.5
+    let at = a.pin_marks(rows, from, end, near)
+    while at.len() > 1200 { near *= 1.4; at = a.pin_marks(rows, from, end, near) }
+    for k in 0..(at.len() + 79) / 80 {
+        v.stack_at("pins", k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("pins", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
+                for q in at[k * 80..std.num.min((k + 1) * 80, at.len())] {
+                    let dark = 0x101012u32
+                    let light = 0xF6F6F8u32
+                    for s in (if q.hollow { [(3.5f64, dark), (2.7f64, light), (1.45f64, dark)] } else { [(2.6f64, dark), (1.7f64, light), (0.0f64, light)] }) {
+                        if s.0 > 0.0 { c.line(pt(q.x - s.0, q.y - s.0), pt(q.x + s.0, q.y + s.0), ui.canvas.StrokeStyle { width: (s.0 * 2.83).to_f32(), ink: ui.Color.from_rgb(s.1, q.light) }) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn App.pin_marks(a: App, rows: core.Rows, from: u64, end: u64, near: f64) -> Vec<PinMark> {
+    let at: Vec<PinMark> = []
     for row in from..end {
         let i = rows.all[row]
         let y = rows.y(row) - HEAD + rows.each - 10.0
         let light: f32 = if a.h_.now.objects[i].hidden { 0.35 } else { 1.0 }
         match a.h_.now.objects[i].kind {
-            .Paint { strokes } => for b in strokes { a.mark(mut at, b.frame, y, light) }
-            .Pattern { looks } => for e in looks { a.mark(mut at, e.frame, y, light) }
-            .Jev { looks, .. } => for e in looks { a.mark(mut at, e.frame, y, light) }
+            .Paint { strokes } => for b in strokes { a.mark(mut at, b.frame, y, light, near) }
+            .Pattern { looks } => for e in looks { a.mark(mut at, e.frame, y, light, near) }
+            .Jev { looks, .. } => for e in looks { a.mark(mut at, e.frame, y, light, near) }
             _ => {}
         }
-        // Something that never moves has one pin, which says nothing.
-        if a.h_.now.objects[i].tracked() || a.h_.now.objects[i].pins.len() > 1 { for p in a.h_.now.objects[i].pins { a.mark(mut at, p.frame, y, light) } }
+        // Something that never moves has one pin, which says nothing, unless it is a guess.
+        let some = a.h_.now.objects[i].pins.len()
+        let placed = !a.h_.now.objects[i].tracked()
+        if !placed || some > 1 || some == 1 && a.h_.now.objects[i].pins[0].guess { for p in a.h_.now.objects[i].pins { a.mark(mut at, p.frame, y, light, near, p.guess && placed) } }
     }
-    for k in 0..(at.len() + 119) / 120 {
-        v.stack_at("pins", k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            v.canvas("pins", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
-                for q in at[k * 120..std.num.min((k + 1) * 120, at.len())] {
-                    for s in [(2.6f64, 0x101012u32), (1.7f64, 0xF6F6F8u32)] { c.line(pt(q.0 - s.0, q.1 - s.0), pt(q.0 + s.0, q.1 + s.0), ui.canvas.StrokeStyle { width: (s.0 * 2.83).to_f32(), ink: ui.Color.from_rgb(s.1, q.2) }) }
+    at
+}
+
+/// Where the way of a placed object is only guessed, in points along its bar. The same as asking `core.guessed` for every frame.
+pub fn App.guessed_runs(a: App, i: u64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let n = a.h_.now.objects[i].pins.len()
+    if n == 0 || a.h_.now.objects[i].tracked() { return out }
+    let first = std.num.max(a.h_.now.objects[i].first.to_i64(), std.f64.floor(a.lens.frame(0.0)).to_i64())
+    let last = std.num.min(a.h_.now.objects[i].last.to_i64(), std.f64.ceil(a.lens.frame(a.lanes())).to_i64())
+    // Before each pin, and on it.
+    for k in 0..n + 1 {
+        let from = if k == 0 { 0 } else { a.h_.now.objects[i].pins[k - 1].frame.to_i64() + 1 }
+        if from > last { break }
+        let to = if k == n { last } else { a.h_.now.objects[i].pins[k].frame.to_i64() }
+        if to < first { continue }
+        let here = k < n && a.h_.now.objects[i].pins[k].guess
+        let way = here || k > 0 && a.h_.now.objects[i].pins[k - 1].guess
+        if !way { continue }
+        // A sure pin is sure on its own frame.
+        let l = a.lens.x(std.num.max(from, first).to_f64())
+        let r = a.lens.x(std.num.min(if here || k == n { to + 1 } else { to }, last + 1).to_f64())
+        if r <= l { continue }
+        let m = out.len()
+        if m > 0 && l - out[m - 1].1 < 1.0 { out[m - 1].1 = r } else { out.push((l, r)) }
+    }
+    out
+}
+
+/// A guessed part of a bar looks as the unsure parts of something tracked do: dark, on a red foot.
+priv fn guesses(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
+    let all: Vec<(f64, f64, f64, f32)> = []
+    for row in from..end {
+        let i = rows.all[row]
+        let id = a.h_.now.objects[i].id
+        let far = if a.within is .Some(w) { id != w && !a.h_.now.above(id).contains(w) } else { false }
+        for r in a.guessed_runs(i) { all.push((std.num.max(r.0, 0.0), std.num.min(r.1, a.lanes()), rows.y(row) - HEAD, if far || a.h_.now.objects[i].hidden { 0.35 } else { 1.0 })) }
+    }
+    for k in 0..(all.len() + 99) / 100 {
+        v.stack_at("guesses", k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("runs", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
+                for q in all[k * 100..std.num.min((k + 1) * 100, all.len())] {
+                    bit(mut c, q.0, q.1, q.2 + 3.0, rows.each - 9.5, grey(8u8).with_alpha(0.6 * q.3))
+                    bit(mut c, q.0, q.1, q.2 + rows.each - 6.5, 2.5, ui.Color.from_rgb(RED, q.3))
                 }
             }
         }
+    }
+}
+
+priv fn bit(mut c: ui.canvas.Ctx, l: f64, r: f64, y: f64, h: f64, ink: ui.Color) { c.line(pt(l, y + h / 2.0), pt(r, y + h / 2.0), ui.canvas.StrokeStyle { width: h.to_f32(), ink }) }
+
+/// What someone else just changed lights up in their colour, where it changed, and fades.
+priv fn glowing(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
+    if a.around.glows.is_empty() { return }
+    let all: Vec<(f64, f64, f64, ui.Color)> = []
+    for g in a.around.glows {
+        let .Some(i) = a.h_.now.index(g.id) else { continue }
+        let .Some(row) = rows.row(i) else { continue }
+        if row < from || row >= end { continue }
+        let ink = a.ink_of(g.who).with_alpha((0.45 * a.left_of(g)).to_f32())
+        let (lo, hi) = a.ends(i)
+        for q in g.spans {
+            let l = a.lens.x(q.0.to_f64())
+            let r = a.lens.x(q.1.to_f64() + 1.0)
+            // One frame can be too thin to see.
+            let more = std.num.max(7.0 - (r - l), 0.0) / 2.0
+            l = std.num.max(l - more, lo)
+            r = std.num.min(r + more, hi)
+            if r > l && all.len() < 250 { all.push((l, r, rows.y(row) - HEAD, ink)) }
+        }
+    }
+    v.canvas("glowing", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ => for q in all { bit(mut c, q.0, q.1, q.2 + 2.0, rows.each - 5.0, q.3) } }
+}
+
+/// Where the agents are right now: a thin line in their colour on the object's track, as another person's cursor in a text.
+priv fn guests_at(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
+    let all: Vec<(f64, f64, ui.Color)> = []
+    for g in a.around.all {
+        if a.wall - g.at > QUIET { continue }
+        if g.object is .Some(id) && g.frame is .Some(f) && a.h_.now.index(id) is .Some(i) && rows.row(i) is .Some(row) && row >= from && row < end { all.push((a.lens.x(f.to_f64() + 0.5), rows.y(row) - HEAD, a.ink_of(g.name).with_alpha(a.breath(g).to_f32()))) }
+    }
+    if all.is_empty() { return }
+    v.canvas("guests", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
+        for q in all { if q.0 > -4.0 && q.0 < a.lanes() + 4.0 { c.line(pt(q.0, q.1 + 2.0), pt(q.0, q.1 + rows.each - 2.0), ui.canvas.StrokeStyle { width: 1.5, ink: q.2 }); dot(mut c, q.0, q.1 + 3.0, 5.0, q.2) } }
+    }
+}
+
+/// The same for one that looks at a frame and at no object: on the ruler.
+priv fn guests_on_ruler(a: App, mut v: ui.View<Msg>) {
+    let all: Vec<(f64, ui.Color)> = []
+    for g in a.around.all { if a.wall - g.at <= QUIET && g.frame is .Some(f) && (if g.object is .Some(id) { a.h_.now.index(id) is .None } else { true }) { all.push((a.lens.x(f.to_f64() + 0.5), a.ink_of(g.name).with_alpha(a.breath(g).to_f32()))) } }
+    if all.is_empty() { return }
+    v.canvas("guests", ui.Size { w: a.lanes().to_f32(), h: (CACHE + RULER).to_f32() }) { mut c, _ =>
+        for q in all { if q.0 > -4.0 && q.0 < a.lanes() + 4.0 { c.line(pt(q.0, CACHE + 14.0), pt(q.0, CACHE + RULER - 1.0), ui.canvas.StrokeStyle { width: 1.5, ink: q.1 }); dot(mut c, q.0, CACHE + 14.0, 5.0, q.1) } }
     }
 }
 
