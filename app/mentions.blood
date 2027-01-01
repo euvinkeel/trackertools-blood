@@ -4,26 +4,17 @@ namespace app
 pub enum Mentioned {
     /// The list while an `@` name is typed: up and down, take the one in hand, take this one, close it.
     Before, Next, Take, Put { id: u64 }, Shut
-    /// A key in the words that a name was just put into.
-    Typed { change: ui.FieldChange }
     /// Goes to what has this number, whatever it is. Copies its `@` name.
     Go { id: u64 }, Copy { id: u64 }
 }
 
-/// Words that can hold `@` names: about a subject, of a note, of the new note on the picture.
-@derive(Copy, Eq, Show) enum Words { About { id: u64 }, Note { id: u64 }, Draft }
-
 pub struct Naming {
     /// The `@` name being typed: where, and its bytes, from the `@` up to where the keys are.
-    at: Option<(Words, u64, u64)> = .None
+    at: Option<(Paper, u64, u64)> = .None
     /// The one in hand in the list.
     pick: u64 = 0
     /// The list was closed for the `@` that stands here. It stays closed.
-    shut: Option<(Words, u64)> = .None
-    /// The words that a name was just put into. The package can't put the keys behind it in a simple field, so they have a field of their own until they change elsewhere.
-    own: Option<(Words, ui.TextField)> = .None
-    /// The keys have to go there.
-    again: Option<Words> = .None
+    shut: Option<(Paper, u64)> = .None
 }
 
 /// So many rows show at once, each this high.
@@ -35,18 +26,10 @@ fn App.name_in(a: App, id: u64) -> str {
     let s = if a.h_.now.range(id) is .Some(i) { a.h_.now.ranges[i].name.clone() } else if a.h_.now.note(id) is .Some(k) { let t = a.h_.now.notes[k].text.trim(); if t.is_empty() { "Note" } else { t.clone() } } else { a.h_.now.name_of(id) }
     if s.trim().is_empty() { "No name" } else { s }
 }
-priv fn App.ink_in(a: App, id: u64) -> ui.Color { match a.h_.now.sort_of(id) { .Some(.Object) => tint(id), .Some(.Range) => ui.Color.from_rgb(RANGE_INK, 1.0), _ => paper() } }
+fn App.ink_in(a: App, id: u64) -> ui.Color { match a.h_.now.sort_of(id) { .Some(.Object) => tint(id), .Some(.Range) => ui.Color.from_rgb(RANGE_INK, 1.0), _ => paper() } }
 fn App.icon_in(a: App, id: u64) -> Icon { if a.h_.now.index(id) is .Some(i) { Icon.of(a.h_.now.objects[i].kind) } else if a.h_.now.range(id) is .Some(_) { .Range } else { .Note } }
 /// A range, in words and lists. Objects have a colour each, and notes are like paper.
 const RANGE_INK: u32 = 0x86B4F2
-
-fn App.words_at(a: App, w: Words) -> str {
-    match w {
-        .About { id } => if a.h_.now.subject(id) is .Some(i) { a.h_.now.subjects[i].about.clone() } else { "" }
-        .Note { id } => if a.h_.now.note(id) is .Some(i) { a.h_.now.notes[i].text.clone() } else { "" }
-        .Draft => if a.noting.draft is .Some(d) { d.field.value.clone() } else { "" }
-    }
-}
 
 /// What the list shows: everything that fits what is typed behind the `@`, the best first. Nothing if it isn't open.
 fn App.names(a: App) -> Vec<u64> {
@@ -55,7 +38,7 @@ fn App.names(a: App) -> Vec<u64> {
     if a.naming.shut == .Some((q.0, q.1)) || core.naming(text, q.2) != .Some((q.1, q.2)) { return [] }
     let typed = std.text.lower(text[q.1 + 1..q.2])
     // Not the very thing that is written about.
-    let own: u64 = match q.0 { .About { id } => id, .Note { id } => id, .Draft => 0 }
+    let own: u64 = match q.0 { .About { id } => id, .Note { id } => id, _ => 0 }
     let ids: Vec<u64> = []
     let rows: Vec<find.Row> = []
     for h in a.h_.now.handles() { if h.0 != own { ids.push(h.0); rows.push(find.Row { id: "", name: a.name_in(h.0), also: h.1.clone() }) } }
@@ -74,15 +57,6 @@ pub fn App.mention_on(mut a: App, move what: Mentioned) {
         .Take => if !all.is_empty() { a.name_take(all[std.num.min(a.naming.pick, all.len() - 1)]) }
         .Put { id } => if all.contains(id) { a.name_take(id) }
         .Shut => { if a.naming.at is .Some(q) { a.naming.shut = .Some((q.0, q.1)) }; a.naming.at = .None }
-        .Typed { change } => if move std.mem.take(mut a.naming.own) is .Some(o) {
-            let (w, t) = move o
-            let was = t.value.clone()
-            let _ = t.apply_change(change)
-            let (now, caret) = (t.value.clone(), t.selection.caret)
-            if now != was { a.say_at(w, now) }
-            a.naming.own = .Some((w, move t))
-            a.naming_typed(w, was, now, .Some(caret))
-        }
         .Go { id } => match a.h_.now.sort_of(id) {
             .Some(.Object) => { a.on = .Some(id) }
             .Some(.Subject) => a.subject_on(.Open { id })
@@ -102,29 +76,18 @@ priv fn App.name_take(mut a: App, id: u64) {
     let new = "${text[0..q.1]}${a.h_.now.handle(id)}${if rest.starts_with(" ") { "" } else { " " }}"
     let caret = new.len()
     new.push(rest)
-    if q.0 is .Draft { if move std.mem.take(mut a.noting.draft) is .Some(d) { let t = move d; t.field.set(new); t.field.select(caret, caret); a.noting.draft = .Some(move t) } }
-    else {
-        a.say_at(q.0, new)
-        let t = ui.TextField {}
-        t.set(new)
-        t.select(caret, caret)
-        a.naming.own = .Some((q.0, move t))
-    }
-    a.naming.again = .Some(q.0)
+    a.write(q.0, new)
+    a.pen_to(q.0, false)
+    a.pen.at = caret
+    a.pen.from = caret
+    // A click in the list took the keys.
+    a.pen.to = .Some(a.pen.me)
     a.naming.at = .None
-}
-priv fn App.say_at(mut a: App, w: Words, text: str) { match w { .About { id } => a.subject_on(.About { id, text: text.clone() }), .Note { id } => a.note_on(.Say { id, text: text.clone() }), .Draft => {} } }
-
-/// The field of words a name was just put into, in place of the simple one. False if these aren't those.
-priv fn own_field(a: App, mut v: ui.View<Msg>, key: str, label: str, w: Words, spec: ui.FieldSpec) -> bool {
-    let .Some(o) = a.naming.own else { return false }
-    if o.0 != w || o.1.value != a.words_at(w) { return false }
-    v.text_field(key, label, o.1, spec) { move change => .Mention { what: .Typed { change: move change } } }
-    true
+    a.pen_follow()
 }
 
 /// Words changed by a key. Is an `@` name being typed there?
-fn App.naming_typed(mut a: App, w: Words, was: str, now: str, caret: Option<u64> = .None) {
+fn App.naming_typed(mut a: App, w: Paper, was: str, now: str, caret: Option<u64> = .None) {
     // Only going about in the words opens nothing.
     if was == now && a.naming.at is .None { return }
     let at = core.naming(now, caret ?? core.caret_after(was, now))
@@ -135,31 +98,20 @@ fn App.naming_typed(mut a: App, w: Words, was: str, now: str, caret: Option<u64>
 
 /// Before every message: whatever is done elsewhere closes the list.
 fn App.mention_before(mut a: App, msg: Msg) {
-    if a.naming.own is .Some(o) && a.words_at(o.0) != o.1.value || msg is .Subject { what: .Said } || msg is .Note { what: .Said } { a.naming.own = .None }
     if a.naming.at is .None { return }
     match msg {
         .Mention { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Roll { .. } | .Guest { .. } => {}
+        .Pen { of, .. } => if of != (a.naming.at ?? (.Palette, 0, 0)).0 { a.naming.at = .None }
         .Subject { what } => if !(what is .About { .. } || what is .At { .. } || what is .Gone || what is .Roll { .. }) { a.naming.at = .None }
-        .Note { what } => if !(what is .Say { .. } || what is .Words { .. }) { a.naming.at = .None }
+        .Note { what } => if !(what is .Say { .. }) { a.naming.at = .None }
         .List { what } => if what is .Down { .. } { a.naming.at = .None }
         .Track { what } => if what is .Down { .. } { a.naming.at = .None }
         _ => { a.naming.at = .None }
     }
 }
 
-/// What the window does after a message: the keys go back to the words.
-fn App.mention_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
-    let .Some(w) = std.mem.replace(mut a.naming.again, .None) else { return }
-    let sheet = in_pane(DETAILS).child(a.sheet())
-    match w {
-        .About { .. } => c.focus(sheet.child(if a.sub.turned { "words" } else { "worded" }).child("about"))
-        .Note { id } => c.focus(sheet.child(if a.noting.turned { "open" } else { "opened" }).index(id).child("open").child("words"))
-        .Draft => c.focus(ui.key("window").child("page").child("picture").child("area").child("stage").child("note-new").child("card").child("words"))
-    }
-}
-
 /// While the list for these words is open, these keys are its own. Comes right after their field. False if it isn't.
-priv fn name_keys(a: App, mut v: ui.View<Msg>, w: Words) -> bool {
+priv fn name_keys(a: App, mut v: ui.View<Msg>, w: Paper) -> bool {
     if !(a.naming.at is .Some(q) && q.0 == w) || a.names().is_empty() { return false }
     v.on_key(.Up, ui.Mods {}, .Mention { what: .Before })
     v.on_key(.Down, ui.Mods {}, .Mention { what: .Next })
@@ -213,59 +165,4 @@ priv fn handle_tag(a: App, mut v: ui.View<Msg>, id: u64, most: f64) {
 /// The same under a name in the details, where the name itself begins.
 priv fn handle_line(a: App, mut v: ui.View<Msg>, id: u64, long: f64) {
     v.row("at", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, pad: at_pad(28.0, 0.0) }) { mut v => handle_tag(a, mut v, id, long - 28.0) }
-}
-
-/// A piece of a line: words, or something with an `@` name.
-struct Piece { text: str, id: Option<u64>, long: f64 }
-
-/// Each word with the spaces behind it.
-priv fn by_word(mut bits: Vec<(str, Option<u64>)>, s: str) {
-    let from: u64 = 0
-    for i in 1..s.len() { if s.byte(i - 1) == 32 && s.byte(i) != 32 { bits.push((s[from..i].clone(), .None)); from = i } }
-    if from < s.len() { bits.push((s[from..s.len()].clone(), .None)) }
-}
-
-/// A text in lines of `long` points. What its `@` names mean is in its colour, and a click goes there.
-fn lines_of(mut v: ui.View<Msg>, text: str, all: [core.Mention], long: f64) -> Vec<Vec<Piece>> {
-    let bits: Vec<(str, Option<u64>)> = []
-    let at: u64 = 0
-    for m in all { if m.id is .Some(_) { by_word(mut bits, text[at..m.from].clone()); bits.push((text[m.from..m.to].clone(), m.id)); at = m.to } }
-    by_word(mut bits, text[at..text.len()].clone())
-    let out: Vec<Vec<Piece>> = [[]]
-    let used: f64 = 0.0
-    for b in bits {
-        let wide = v.measure_text(b.0, small()).to_f64()
-        if used > 0.0 && used + v.measure_text(b.0.trim_end(), small()).to_f64() > long { out.push([]); used = 0.0 }
-        if used == 0.0 && b.1 is .None && b.0.starts_with(" ") { continue }
-        used += wide
-        let l = out.len() - 1
-        let n = out[l].len()
-        // Words next to each other are drawn as one.
-        if b.1 is .None && n > 0 && out[l][n - 1].id is .None { out[l][n - 1].text.push(b.0); out[l][n - 1].long = v.measure_text(out[l][n - 1].text, small()).to_f64() }
-        else { out[l].push(Piece { text: b.0.clone(), id: b.1, long: wide }) }
-    }
-    out
-}
-
-/// Under a field, which is only one line: all of its words, if they don't fit there or speak of something.
-priv fn whole_text(a: App, mut v: ui.View<Msg>, text: str, long: f64, fits: f64) {
-    let all = a.h_.now.mentions(text)
-    all.retain { m => m.id is .Some(_) }
-    if all.is_empty() { if v.measure_text(text, small()).to_f64() > fits { v.text_box("whole", text, .Fixed { pt: long.to_f32() }, .Hug, words(mut v, SOFT)) }; return }
-    let lines = lines_of(mut v, text, all, long)
-    v.col("whole", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug }) { mut v =>
-        for i in 0..lines.len() {
-            v.row_ix(i, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 17.0 }, align: .Center }) { mut v =>
-                for k in 0..lines[i].len() {
-                    let p = lines[i][k]
-                    // Something longer than a line would be drawn out of the pane.
-                    let text = shorter(mut v, p.text, long)
-                    if p.id is .Some(id) {
-                        v.stack_ix(k, ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(grey(58u8)), radius: 3.0 }), w: .Hug, h: .Hug }) { mut v => v.text("text", text, v.style(ui.Style { color: .Some(a.ink_in(id)), font: small() })) }
-                        v.on_click(.Mention { what: .Go { id } })
-                    } else { v.stack_ix(k, ui.Box { w: .Hug, h: .Hug }) { mut v => v.text("text", text, words(mut v, SOFT)) } }
-                }
-            }
-        }
-    }
 }

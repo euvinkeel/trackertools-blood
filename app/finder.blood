@@ -8,7 +8,7 @@ pub enum Finding {
     /// The palette, or away with it; the settings, or away with them.
     Palette, Shut, Settings
     /// In the palette, and in the settings.
-    Typed { change: ui.FieldChange }, Seek { change: ui.FieldChange }
+    Typed { text: str }, Seek { text: str }
     /// Up and down in the palette; Enter there; a click on row `i` of it.
     Step { by: i64 }, Run, Do { i: u64 }
     Kind { to: Kind }, Tag { to: Option<u64> }
@@ -23,11 +23,11 @@ struct Recording { id: str, old: str, key: str = "", clash: str = "", fresh: boo
 pub struct Finder {
     /// The palette is up.
     pub open: bool = false
-    field: ui.TextField = ui.TextField {}
+    text: str = ""
     /// The keys don't go there yet.
     fresh: bool = false
     /// The same for the search in the settings.
-    seek: ui.TextField = ui.TextField {}
+    seek: str = ""
     seeks: bool = false
     /// The palette's row, and the first one that shows.
     at: u64 = 0
@@ -59,8 +59,8 @@ fn App.everything(a: App) -> Everything {
 
 /// What the palette lists for what is typed. With nothing typed, what was done lately comes first.
 fn App.listed(a: App, e: Everything) -> Vec<find.Hit> {
-    let hits = find.search(e.rows, a.find.field.value)
-    if !a.find.field.value.trim().is_empty() { return hits }
+    let hits = find.search(e.rows, a.find.text)
+    if !a.find.text.trim().is_empty() { return hits }
     let out: Vec<find.Hit> = []
     for id in a.find.lately { for h in hits { if e.rows[h.row].id == id { out.push(h.clone()) } } }
     for h in hits { if !a.find.lately.contains(e.rows[h.row].id) { out.push(h.clone()) } }
@@ -70,11 +70,11 @@ fn App.listed(a: App, e: Everything) -> Vec<find.Hit> {
 pub fn App.find_on(mut a: App, move what: Finding) {
     if !(what is .ResetAll) { a.find.sure = false }
     match move what {
-        .Palette => if a.idle() { a.about = .Shut; a.find.open = true; a.find.fresh = true; a.find.field = ui.TextField {}; a.find.at = 0; a.find.from = 0; a.find.recording = .None }
+        .Palette => if a.idle() { a.about = .Shut; a.find.open = true; a.find.fresh = true; a.find.text = ""; a.find.at = 0; a.find.from = 0; a.find.recording = .None }
         .Shut => { a.find.open = false }
         .Settings => if a.sees(SETTINGS) && !a.find.open { a.pane_on(.Close { id: SETTINGS }) } else { a.settings_open("") }
-        .Typed { change } => { let _ = a.find.field.apply_change(change); a.find.at = 0; a.find.from = 0 }
-        .Seek { change } => { let _ = a.find.seek.apply_change(change); a.find.recording = .None }
+        .Typed { text } => { a.find.text = move text; a.find.at = 0; a.find.from = 0 }
+        .Seek { text } => { a.find.seek = move text; a.find.recording = .None }
         .Step { by } => {
             let n = a.listed(a.everything()).len()
             if n == 0 { return }
@@ -105,8 +105,7 @@ priv fn App.settings_open(mut a: App, text: str) {
     if !a.idle() { return }
     a.about = .Shut
     a.find.open = false
-    a.find.seek = ui.TextField {}
-    a.find.seek.value = text.clone()
+    a.find.seek = text.clone()
     a.find.seeks = true
     a.find.kind = .All
     a.find.tag = .None
@@ -144,8 +143,8 @@ pub fn from_settings(msg: Msg) -> bool {
 
 /// What the window does after a message: the keys go to the search, or to the key being given.
 fn App.find_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
-    if a.find.fresh { a.find.fresh = false; c.focus(ui.key("window").child("palette").child("place").child("card").child("head").child("search")) }
-    if a.find.seeks { a.find.seeks = false; c.focus(in_pane(SETTINGS).child("head").child("search")) }
+    if a.find.fresh { a.find.fresh = false; a.pen_to(.Palette, true); c.focus(ui.key("window").child("palette").child("place").child("card").child("head").child("search")) }
+    if a.find.seeks { a.find.seeks = false; a.pen_to(.Settings, true); c.focus(in_pane(SETTINGS).child("head").child("search")) }
     if move std.mem.take(mut a.find.recording) is .Some(r) {
         let q = move r
         if q.fresh { q.fresh = false; c.focus(in_pane(SETTINGS).child("catch")) }
@@ -162,9 +161,7 @@ priv fn all_keys_of(a: App, mut v: ui.View<Msg>) {
 
 /// `palette`: whose field it is.
 priv fn search_box(a: App, mut v: ui.View<Msg>, palette: bool, wide: f64) {
-    let field = if palette { a.find.field.clone() } else { a.find.seek.clone() }
-    let st = v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(if field.value.is_empty() { FAINT } else { BRIGHT })), radius: 6.0, font: ui.Font.sized(14.0, 0u8), pad: ui.Insets.xy(11.0, 8.0) })
-    v.text_field("search", if palette { "Find anything" } else { "Search settings and keys" }, field, ui.FieldSpec { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 36.0 }, font: .Some(ui.Font.sized(14.0, 0u8)), style: st }) { move change => .Find { what: if palette { .Typed { change: move change } } else { .Seek { change: move change } } } }
+    sheet(a, mut v, "search", Sheet { of: if palette { .Palette } else { .Settings }, hint: if palette { "Find anything" } else { "Search settings and keys" }, wide, tall: 36.0, size: 14.0, pad: 11.0 })
 }
 
 /// A name with the letters that were typed lit up.
@@ -249,7 +246,7 @@ priv fn settings_pane(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
     let roomy = wide >= 600.0
     let tag: Option<u64> = if roomy { a.find.tag } else { .None }
     let e = a.everything()
-    let hits = find.search(e.rows, a.find.seek.value)
+    let hits = find.search(e.rows, a.find.seek)
     // First what it is, then the tags, which count what is left.
     let some: Vec<find.Hit> = []
     let changed: u64 = 0
@@ -286,7 +283,7 @@ priv fn settings_pane(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
             }
         }
         // A list of its own for each choice, so it starts at the top.
-        let name = "rows ${a.find.kind} ${if tag is .Some(t) { t + 1 } else { 0 }} ${a.find.seek.value}"
+        let name = "rows ${a.find.kind} ${if tag is .Some(t) { t + 1 } else { 0 }} ${a.find.seek}"
         let edge: f64 = if roomy { 16.0 } else { 12.0 }
         v.scroll(name, ui.Box { style: v.style(ui.Style { clip_children: true, pad: ui.Insets { left: edge.to_f32(), right: edge.to_f32(), top: 8.0, bottom: 16.0, specified: true } }), w: .Fixed { pt: (wide - side).to_f32() }, h: .Fixed { pt: rest.to_f32() } }) { mut v => setting_rows(a, mut v, e, some, tag, wide - side - 2.0 * edge) }
     }
@@ -327,7 +324,7 @@ priv fn tag_row(mut v: ui.View<Msg>, i: u64, name: str, n: u64, on: bool, move m
 priv fn setting_rows(a: App, mut v: ui.View<Msg>, e: Everything, hits: [find.Hit], tag: Option<u64>, long: f64) {
     let any = false
     let fits: fn(Option<u64>, find.Row) -> bool = { tag, r => if tag is .Some(t) { r.tags.contains(TAGS[t]) } else { true } }
-    if !a.find.seek.value.trim().is_empty() {
+    if !a.find.seek.trim().is_empty() {
         for h in hits { if fits(tag, e.rows[h.row]) { any = true; one_row(a, mut v, e, h, long) } }
     } else {
         for t in 0..TAGS.len() {
@@ -342,7 +339,7 @@ priv fn setting_rows(a: App, mut v: ui.View<Msg>, e: Everything, hits: [find.Hit
             } }
         }
     }
-    if !any { v.text("none", if a.find.kind is .Changed && a.find.seek.value.is_empty() { "Everything is as it came." } else { "Nothing like that here." }, v.style(ui.Style { color: .Some(grey(FAINT)), font: small(), pad: ui.Insets.xy(0.0, 12.0) })) }
+    if !any { v.text("none", if a.find.kind is .Changed && a.find.seek.is_empty() { "Everything is as it came." } else { "Nothing like that here." }, v.style(ui.Style { color: .Some(grey(FAINT)), font: small(), pad: ui.Insets.xy(0.0, 12.0) })) }
 }
 
 priv fn one_row(a: App, mut v: ui.View<Msg>, e: Everything, h: find.Hit, long: f64) {

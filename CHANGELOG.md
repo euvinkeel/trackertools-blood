@@ -3,6 +3,15 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.22, 2027-01-01
+
+- What you write about a subject or in a note is now in a real text box. It breaks into lines, grows with the text, and scrolls when it gets long, so a whole prompt fits.
+- You can select text by dragging in every field. Two clicks take a word, three take the line, and Shift goes on from there.
+- Enter starts a new line in the long texts, and Escape is done. In the card on the picture, Enter still keeps the note, and Shift+Enter starts a line.
+- The @ names are coloured right in the text. Ctrl+click goes to what one means.
+- Undo in a text goes step by step, and puts back what was selected.
+- Agents are told to go frame by frame, so that what happens between two pins is not lost.
+
 ## 0.21, 2027-01-01
 
 - Pack to send: everything in one zip, with the original video and your pictures. It is in the project's menu, next to Save. Whoever gets it drops the zip on trackertools and sees the project as you left it.

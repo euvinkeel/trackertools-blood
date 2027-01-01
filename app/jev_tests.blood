@@ -171,14 +171,9 @@ test "answers are kept beside the project and are there again, also in another f
 }
 
 test "the key is only stars to the window, and what is typed goes where it should" {
-    let f = ui.TextField {}
-    let _ = f.apply_change(ui.FieldChange { operation: .Type, selection: f.selection, text: "tsk_secret" })
-    assert f.value == "tsk_secret"
-    let s = starred(f)
-    assert s.value == "**********" && s.rev == f.rev && s.selection == f.selection
     let a = shown()
     a.jev.key = false
-    a.jev.typed = move f
+    a.jev.typed = "tsk_secret"
     a.jev.state = .NoKey
     assert !a.state("", "").contains("secret") && !a.h_.now.text().contains("secret")
 }

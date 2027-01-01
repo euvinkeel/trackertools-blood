@@ -1,0 +1,154 @@
+namespace app
+
+/// Letters of 6 points, spaces too.
+priv fn even() -> Inks { let k = Inks {}; let out: Vec<str> = []; for a in " abcdefghijklmnopqrstuvwxyz.,!@".chars() { for b in " abcdefghijklmnopqrstuvwxyz.,!@".chars() { let s = ""; s.push_char(a); s.push_char(b); k.asks(s, mut out) } }; for s in out { k.told(s, s.len().to_f32() * 6.0f32) }; k }
+priv fn of(k: Inks, t: str, wide: f64) -> Vec<str> { [t[l.from..l.to].clone() for l in k.lines(t, wide)] }
+
+test "words stay whole, breaks are kept, and what is too long for a line is cut" {
+    let k = even()
+    assert of(k, "one two three", 48.0) == ["one two ", "three"]
+    assert of(k, "one\n\ntwo\n", 48.0) == ["one", "", "two", ""]
+    assert of(k, "", 48.0) == [""]
+    assert of(k, "ab abcdefghijkl", 48.0) == ["ab ", "abcdefgh", "ijkl"]
+    // All of it is there, in any width.
+    let t = "the quick brown fox, which is long.\nand jumps over\n"
+    for w in 2..40u64 { let s = ""; let at: u64 = 0; for l in k.lines(t, w.to_f64() * 6.0) { assert l.from == at; at = if l.soft { l.to } else { l.to + 1 } }; assert at == t.len() + 1 }
+}
+
+test "the mouse finds the place between two letters, and never the end of a line that goes on" {
+    let k = even()
+    let t = "one two three"
+    let l = k.lines(t, 48.0)
+    assert k.near(t, l[0], -5.0) == 0 && k.near(t, l[0], 8.0) == 1 && k.near(t, l[0], 10.0) == 2 && k.near(t, l[0], 500.0) == 7
+    assert k.near(t, l[1], 500.0) == 13 && line_at(l, 8) == 1 && line_at(l, 7) == 0
+}
+
+/// The words about a cat, in a box that has the keys.
+priv fn written(text: str) -> Desked {
+    let a = noted()
+    a.inks = even()
+    a.on(.Subject { what: .Open { id: 1 } })
+    a.on(.Subject { what: .About { id: 1, text: text.clone() } })
+    let d = desked(move a)
+    d.clicks((d.s.a.vw - 40.0, 146.0))
+    assert d.s.a.pen.on == .Some(Paper.About { id: 1 })
+    d
+}
+fn Desked.pens(mut d: Desked, w: Paper, most: u64, move what: Penned) { d.s.a.pen_on(w, ui.Id.none(), 200.0, most, move what) }
+priv fn said(d: Desked) -> str { d.s.a.h_.now.subjects[0].about.clone() }
+/// Where letter `n` of line `row` begins in that box.
+priv fn letter(d: Desked, n: u64, row: u64) -> (f64, f64) { (d.s.a.vw - d.s.a.pen.wide - 23.0 + n.to_f64() * 6.0, 139.0 + row.to_f64() * 17.0) }
+
+test "dragging selects, and typing takes the place of that" {
+    let d = written("one two three")
+    let (a, b) = (letter(d, 4, 0), letter(d, 7, 0))
+    d.drags(a.0, a.1, b.0, b.1)
+    let p = d.s.a.pen.from
+    assert d.s.a.pen.at == p + 3
+    d.types("2")
+    assert said(d).len() == 11 && said(d).contains("2")
+    d.ctrl(122u32)
+    assert said(d) == "one two three" && d.s.a.pen.from == p && d.s.a.pen.at == p + 3
+    d.ctrl(121u32)
+    assert said(d).len() == 11
+}
+
+test "two clicks take a word, three the line, and Shift goes on from there" {
+    let d = written("one two\nthree four")
+    d.pens(.About { id: 1 }, 10, .Down { at: 5, clicks: 2, more: false })
+    assert d.s.a.pen.from == 4 && d.s.a.pen.at == 7
+    // Pulled on, whole words come along, and back over the first one too.
+    d.pens(.About { id: 1 }, 10, .Drag { at: 10 })
+    assert d.s.a.pen.from == 4 && d.s.a.pen.at == 13
+    d.pens(.About { id: 1 }, 10, .Drag { at: 1 })
+    assert d.s.a.pen.from == 7 && d.s.a.pen.at == 0
+    d.pens(.About { id: 1 }, 10, .Up)
+    d.pens(.About { id: 1 }, 10, .Down { at: 9, clicks: 3, more: false })
+    assert d.s.a.pen.from == 8 && d.s.a.pen.at == 18
+    d.pens(.About { id: 1 }, 10, .Down { at: 2, clicks: 1, more: false })
+    d.pens(.About { id: 1 }, 10, .Down { at: 6, clicks: 1, more: true })
+    assert d.s.a.pen.from == 2 && d.s.a.pen.at == 6
+}
+
+test "Enter starts a line, the arrows go about in lines, and Home and End stay in one" {
+    let d = written("")
+    d.types("abcdef")
+    d.key(.Enter)
+    d.types("ab")
+    d.key(.Enter)
+    d.types("abcdef")
+    assert said(d) == "abcdef\nab\nabcdef"
+    // Up and down keep to where they came from, over a short line too.
+    d.key(.Up)
+    assert d.s.a.pen.at == 9
+    d.key(.Up)
+    assert d.s.a.pen.at == 6
+    d.key(.Down)
+    d.key(.Down)
+    assert d.s.a.pen.at == 16
+    d.key(.Home)
+    assert d.s.a.pen.at == 10
+    d.key(.End, ui.Mods { shift: true })
+    assert d.s.a.pen.from == 10 && d.s.a.pen.at == 16
+    d.key(.Home, ui.Mods { cmd: true })
+    d.key(.Delete)
+    assert said(d) == "bcdef\nab\nabcdef"
+    d.key(.Right, ui.Mods { cmd: true })
+    d.key(.Backspace, ui.Mods { cmd: true })
+    assert said(d) == "\nab\nabcdef"
+}
+
+test "copy, cut and paste, a long prompt with breaks of every kind, and all of it selected" {
+    let d = written("one two")
+    d.ctrl(97u32)
+    d.ctrl(99u32)
+    assert d.s.a.pen.copied == "one two" && d.s.a.asks.contains(Ask.Clipped)
+    d.ctrl(120u32)
+    assert said(d) == ""
+    d.ctrl(118u32)
+    assert d.s.a.asks.contains(Ask.Paste)
+    let long = ""
+    for i in 0..300u64 { long.push("line $i of a prompt\r\n") }
+    d.s.a.paste(long)
+    d.shows()
+    assert said(d).len() == long.len() - 300 && !said(d).contains("\r")
+    // It doesn't grow for ever, and its end is in sight.
+    let (tall, n) = d.s.a.sheet_tall(Sheet { of: .About { id: 1 }, hint: "", wide: 200.0, least: 3, most: d.s.a.room_for_words() })
+    assert n == d.s.a.room_for_words() && tall < d.s.a.spot(DETAILS).h && d.s.a.pen.rolled is .Some(r) && r.1 > 1000.0
+    d.key(.Home, ui.Mods { cmd: true })
+    assert d.s.a.pen.rolled is .Some(r) && r.1 == 0.0
+    // One undo for the paste.
+    d.ctrl(122u32)
+    assert said(d) == ""
+}
+
+test "a name is one line: breaks are spaces, Enter and Escape end it" {
+    let d = written("")
+    d.s.a.pen_to(.Subject { id: 1 }, true)
+    d.pens(.Subject { id: 1 }, 1, .Type { text: "Big\r\ncat" })
+    assert d.s.a.h_.now.subjects[0].name == "Big cat"
+    d.s.a.on(.Pen { of: .Subject { id: 1 }, me: ui.Id.none(), wide: 200.0, most: 1, what: .Done })
+    assert d.s.a.pen.on is .None
+}
+
+test "what somebody else writes there is not lost, and the keys stay in the words" {
+    let d = written("one two three")
+    d.key(.End)
+    d.s.a.on(.Subject { what: .About { id: 1, text: "one" } })
+    d.shows()
+    d.types("!")
+    assert said(d) == "one!" && d.s.a.pen.at == 4
+    // Letters that mean something elsewhere, and with nothing typed here, Ctrl+Z is the app's.
+    d.types(" k j l p")
+    assert said(d) == "one! k j l p" && d.s.a.tool is .Select
+}
+
+test "the key for Jev is never copied, and shows as stars" {
+    let d = written("")
+    d.s.a.jev.typed = "tsk_secret"
+    assert d.s.a.shown_at(.Key) == "**********"
+    d.s.a.pen_to(.Key, true)
+    d.pens(.Key, 1, .Copy)
+    d.pens(.Key, 1, .Snip)
+    assert d.s.a.pen.copied.is_empty() && d.s.a.jev.typed == "tsk_secret" && !d.s.a.asks.contains(Ask.Clipped)
+}

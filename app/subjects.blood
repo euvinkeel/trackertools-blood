@@ -7,7 +7,7 @@ pub enum Subjected {
     /// The mouse on the list, in points from its corner.
     Down { x: f64, y: f64, clicks: u32 }, At { x: f64, y: f64 }, Gone, Roll { by: f64 }
     /// A new one: its name is typed in the list; it is kept, or not.
-    New, Typed { change: ui.FieldChange }, Named, Unnamed
+    New, Named, Unnamed
     Open { id: u64 }, Shut, Drop { id: u64 }
     /// Copies what to tell an agent.
     Copy { id: u64 }
@@ -30,11 +30,9 @@ pub struct Annotating {
     typing: Option<Calling> = .None
     /// All that could be put in is shown.
     more: bool = false
-    /// Turns when Enter is pressed in the details: the words there are new fields then, which gives the keys back to the app.
-    turned: bool = false
 }
 /// A new subject's name. `fresh`: the keys don't go there yet.
-struct Calling { field: ui.TextField, fresh: bool = true }
+struct Calling { text: str, fresh: bool = true }
 
 /// What is in the list: its rows, and what can be pressed.
 @derive(Copy, Eq, Show) enum Bit { Subject { id: u64 }, Copy { id: u64 }, Thing { id: u64 }, Note { id: u64 }, Typing, Hint }
@@ -114,10 +112,9 @@ pub fn App.subject_on(mut a: App, move what: Subjected) {
             for b in a.sub_bits() { most += b.tall() }
             a.sub.from = std.num.clamp(a.sub.from + by, 0.0, std.num.max(most - (a.spot(SUBJECTS).h - SUBS), 0.0) + 25.0)
         }
-        .New => { if !a.sees(SUBJECTS) { a.pane_show(SUBJECTS); a.asks.push(.Panes) }; a.sub.typing = .Some(Calling { field: ui.TextField {} }); a.sub.from = 1_000_000.0 }
-        .Typed { change } => if move std.mem.take(mut a.sub.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.sub.typing = .Some(move q) }
+        .New => { if !a.sees(SUBJECTS) { a.pane_show(SUBJECTS); a.asks.push(.Panes) }; a.sub.typing = .Some(Calling { text: "" }); a.sub.from = 1_000_000.0 }
         .Named => if move std.mem.take(mut a.sub.typing) is .Some(t) {
-            let name = t.field.value.trim().clone()
+            let name = t.text.trim().clone()
             if !name.is_empty() { a.subject_new(core.Subject { id: 0, name }, []) }
         }
         .Unnamed => { a.sub.typing = .None }
@@ -128,8 +125,8 @@ pub fn App.subject_on(mut a: App, move what: Subjected) {
         .Free { id } => if a.h_.now.subject(id) is .Some(k) { let _ = a.do(.Resubject { subject: core.Subject { done: false, taken: "", said: "", ..a.h_.now.subjects[k].clone() } }) }
         .Name { id, text } => if a.h_.now.subject(id) is .Some(k) { let _ = a.do(.Resubject { subject: core.Subject { name: move text, ..a.h_.now.subjects[k].clone() } }) }
         // More to know about something finished starts it again.
-        .About { id, text } => if a.h_.now.subject(id) is .Some(k) { let s = a.h_.now.subjects[k].clone(); s.about = move text; a.naming_typed(.About { id }, a.h_.now.subjects[k].about, s.about); if s.done { s.done = false; s.taken = "" }; let _ = a.do(.Resubject { subject: move s }) }
-        .Said => { a.sub.turned = !a.sub.turned }
+        .About { id, text } => if a.h_.now.subject(id) is .Some(k) { let s = a.h_.now.subjects[k].clone(); s.about = move text; if s.done { s.done = false; s.taken = "" }; let _ = a.do(.Resubject { subject: move s }) }
+        .Said => a.pen_away()
         .Put { of, id, on } => a.put_in_subject(of, id, on)
         .More => { a.sub.more = !a.sub.more }
         .From { id } => if a.h_.now.index(id) is .Some(_) { a.subject_new(core.Subject { id: 0, name: a.h_.now.name_of(id), uses: [id] }, []) }
@@ -185,11 +182,13 @@ fn App.subject_after(mut a: App) {
 
 /// What the window does after a message: the keys go to the new subject's name.
 fn App.subject_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
+    let fresh = false
     if move std.mem.take(mut a.sub.typing) is .Some(t) {
         let q = move t
-        if q.fresh { q.fresh = false; c.focus(in_pane(SUBJECTS).child("subjects").child("typing").child("name")) }
+        if q.fresh { q.fresh = false; fresh = true; c.focus(in_pane(SUBJECTS).child("subjects").child("typing").child("name")) }
         a.sub.typing = .Some(move q)
     }
+    if fresh { a.pen_to(.Newest, true) }
 }
 
 /// `a, b and c`.
@@ -245,14 +244,12 @@ priv fn subjects(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
                 .Subject { id } => if a.h_.now.subject(id) is .Some(k) { v.stack_at("subject", id, ui.Box { pad: at_pad(0.0, y), w: .Hug, h: .Hug }) { mut v => subject_row(a, mut v, a.h_.now.subjects[k], wide, r.2, over == .Some(Bit.Subject { id }), over == .Some(Bit.Copy { id }), aim == .Some(id)) } }
                 .Thing { id } => v.stack_at("thing", id, ui.Box { pad: at_pad(0.0, y), w: .Hug, h: .Hug }) { mut v => thing_row(a, mut v, id, wide, r.2, over == .Some(r.0)) }
                 .Note { id } => if a.h_.now.note(id) is .Some(i) { v.stack_at("note", id, ui.Box { pad: at_pad(0.0, y), w: .Hug, h: .Hug }) { mut v => note_row(a, mut v, a.h_.now.notes[i], wide, r.2, over == .Some(r.0)) } }
-                .Typing => if a.sub.typing is .Some(t) {
+                .Typing => if a.sub.typing is .Some(_) {
                     v.stack("typing", ui.Box { pad: at_pad(30.0, y + 1.0), w: .Hug, h: .Hug }) { mut v =>
-                        let st = v.style(ui.Style { bg: .Some(grey(12u8)), color: .Some(grey(240u8)), radius: 3.0, border_w: 1.0, border: .Some(paper(0.7)), font: small(), pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } })
-                        v.text_field("name", "What is it?", t.field, ui.FieldSpec { w: .Fixed { pt: (wide - 36.0).to_f32() }, h: .Fixed { pt: 24.0 }, font: .Some(small()), style: st }) { move change => .Subject { what: .Typed { change: move change } } }
+                        sheet(a, mut v, "name", Sheet { of: .Newest, hint: "What is it?", wide: wide - 36.0, tall: 24.0, pad: 4.0, edge: .Some(paper(0.7)) })
                         v.on_key(.Enter, ui.Mods {}, .Subject { what: .Named })
                         v.on_key(.Tab, ui.Mods {}, .Subject { what: .Named })
                         v.on_key(.Escape, ui.Mods {}, .Subject { what: .Unnamed })
-                        v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Subject { what: .Named }) }
                     }
                 }
                 .Hint => v.stack("hint", ui.Box { pad: at_pad(12.0, y + 3.0), w: .Hug, h: .Hug }) { mut v => v.text("text", shorter(mut v, "Anything an agent is to track.", wide - 20.0), v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
@@ -357,18 +354,15 @@ priv fn subject_panel(a: App, mut v: ui.View<Msg>, k: u64, long: f64) {
     let s = a.h_.now.subjects[k].clone()
     let id = s.id
     let tall: ui.Sizing = .Fixed { pt: 27.0 }
-    v.col(if a.sub.turned { "words" } else { "worded" }, ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+    v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
         v.row("who", ui.Box { w: .Fixed { pt: long.to_f32() }, h: tall, align: .Center, gap: 8.0 }) { mut v =>
             icon(mut v, "kind", .Note, paper())
-            v.field("name", "What is it?", s.name, ui.FieldSpec { w: .Fixed { pt: (long - 24.0).to_f32() }, h: tall, font: .Some(small()), style: if s.name.is_empty() { hint_style(mut v) } else { typing_style(mut v) } }) { move t => .Subject { what: .Name { id, text: move t } } }
+            sheet(a, mut v, "name", Sheet { of: .Subject { id }, hint: "What is it?", wide: long - 24.0 })
             v.on_key(.Enter, ui.Mods {}, .Subject { what: .Said })
         }
         handle_line(a, mut v, id, long)
-        let (label, spec) = ("What should an agent know or do?", ui.FieldSpec { w: .Fixed { pt: long.to_f32() }, h: tall, font: .Some(small()), style: if s.about.is_empty() { hint_style(mut v) } else { typing_style(mut v) } })
-        if !own_field(a, mut v, "about", label, .About { id }, spec) { v.field("about", label, s.about, spec) { move t => .Subject { what: .About { id, text: move t } } } }
-        if name_keys(a, mut v, .About { id }) { name_list(a, mut v, long) } else { v.on_key(.Enter, ui.Mods {}, .Subject { what: .Said }) }
-        // The field is one line, so all of it is under it.
-        whole_text(a, mut v, s.about, long, long - 18.0)
+        sheet(a, mut v, "about", Sheet { of: .About { id }, hint: "What should an agent know or do?", wide: long, least: 3, most: a.room_for_words() })
+        if name_keys(a, mut v, .About { id }) { name_list(a, mut v, long) }
     }
     limits_line(a, mut v, id, long)
     button(mut v, "copy", "Copy prompt", long, true, .Subject { what: .Copy { id } })
@@ -397,7 +391,7 @@ priv fn subject_panel(a: App, mut v: ui.View<Msg>, k: u64, long: f64) {
     let notes = a.h_.now.notes_of(id)
     if notes.is_empty() { v.text_box("empty", "Press N and drag a box on the picture.", .Fixed { pt: long.to_f32() }, .Hug, words(mut v, FAINT)) }
     for n in notes {
-        if a.noting.on == .Some(n.id) { v.stack_at(if a.noting.turned { "open" } else { "opened" }, n.id, ui.Box { w: .Hug, h: .Hug }) { mut v => note_open(a, mut v, n, long) } }
+        if a.noting.on == .Some(n.id) { v.stack_at("open", n.id, ui.Box { w: .Hug, h: .Hug }) { mut v => note_open(a, mut v, n, long) } }
         else { v.stack_at("note", n.id, ui.Box { w: .Hug, h: .Hug }) { mut v => note_line(a, mut v, n, long) } }
     }
     rule(mut v, "r3", long)

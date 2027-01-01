@@ -73,8 +73,7 @@ priv fn picture_part(a: App, mut v: ui.View<Msg>, long: f64) {
     for i in 0..6u64 { if shapes[i] == w.shape { at = i } }
     choice(mut v, "shape", ["Full", "1/2", "1/4", "9:16", "1:1", "Own"], at, long) { i => .Out_ { what: .Shape { to: shapes[i] } } }
     if w.shape is .Own {
-        let (fw, fh): (ui.Sizing, ui.Sizing) = (.Fixed { pt: long.to_f32() }, .Fixed { pt: 27.0 })
-        v.field("own", "Width x height", if a.out.typed.is_empty() { "${w.wide} x ${w.high}" } else { a.out.typed.clone() }, ui.FieldSpec { w: fw, h: fh, font: .Some(small()), style: typing_style(mut v) }) { move s => .Out_ { what: .Own { text: move s } } }
+        sheet(a, mut v, "own", Sheet { of: .Measure, hint: "Width x height", wide: long })
         v.on_key(.Enter, ui.Mods {}, .Named)
     }
     setting(a, mut v, "zoom", "Zoom", percent(if w.look.edges is .Zoom && a.out.way is .Some(y) { y.zoom } else { w.look.zoom }), .Zoom, long)

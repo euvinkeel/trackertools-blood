@@ -175,7 +175,7 @@ test "two names given one after the other are two steps of undo" {
     a.on = .Some(1)
     for name in ["Car", "Bus"] {
         a.on(.List { what: .Rename })
-        if a.list.typing is .Some(t) { let f = t.field.clone(); f.set(name); a.list.typing = .Some(Typing { id: 1, field: move f }) }
+        a.list.typing = .Some(Typing { id: 1, text: name.clone() })
         a.on(.List { what: .Named })
     }
     assert a.h_.now.objects[0].name == "Bus"

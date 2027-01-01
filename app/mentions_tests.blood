@@ -22,7 +22,7 @@ test "an @ opens the list, typing narrows it, and Enter puts the name there" {
     d.types("le")
     assert d.s.a.names() == [6]
     d.key(.Enter)
-    assert told_of(d.s.a) == "Put it on @lefteye " && d.s.a.names().is_empty() && !d.s.a.sub.turned
+    assert told_of(d.s.a) == "Put it on @lefteye " && d.s.a.names().is_empty()
     // Typing goes on behind it. Up goes round to the last one, and Tab takes it too.
     d.types("in @e")
     let all = d.s.a.names()
@@ -32,8 +32,8 @@ test "an @ opens the list, typing narrows it, and Enter puts the name there" {
     d.key(.Tab)
     d.types("now")
     assert told_of(d.s.a) == "Put it on @lefteye in @ear now" && d.s.a.sub.open == .Some(1)
-    d.key(.Enter)
-    assert d.s.a.sub.turned
+    d.key(.Escape)
+    assert d.s.a.pen.on is .None && d.s.a.sub.open == .Some(1)
     // All of it is one step.
     d.ctrl(122u32)
     assert told_of(d.s.a) == ""
@@ -60,7 +60,7 @@ test "the list stays out of the way of an @ that is meant otherwise" {
 test "a new note's words take names, by mouse too, and the list has room wherever the box is" {
     for y in [200.0f64, 700.0] {
         let d = spoken()
-        d.key(.Enter)
+        d.key(.Escape)
         d.boxes(400.0, y)
         d.types("like @")
         let .Some(r) = d.s.a.names_at() else { assert false; return }
@@ -86,17 +86,6 @@ test "a mention goes to what it means, and an @ name can be copied" {
     assert d.s.a.sub.open == .Some(2)
     d.s.a.on(.Mention { what: .Copy { id: 2 } })
     assert d.s.a.noting.text == "@endofthebinoculars" && d.s.a.asks.contains(Ask.Tell)
-}
-
-test "a text breaks into lines, and only what there is has a colour" {
-    let d = spoken()
-    let v = ui.View.new<Msg>(64, 800.0, 600.0)
-    let text = "one two @ear three @gone four @lefteye"
-    let lines = lines_of(mut v, text, d.s.a.h_.now.mentions(text), 90.0)
-    let whole = ""
-    let ids: Vec<u64> = []
-    for l in lines { let long = 0.0; for p in l { whole.push(p.text); long += p.long; if p.id is .Some(id) { ids.push(id) } }; assert long <= 96.0 }
-    assert whole.replace(" ", "") == text.replace(" ", "") && ids == [7, 6] && lines.len() > 1
 }
 
 test "a subject is limited to ranges, and its notes go by it" {

@@ -174,7 +174,7 @@ test "the settings let the window's keys work, but not while something is typed 
     d.ctrl(44)
     assert d.s.a.sees(SETTINGS) && side_of(d.s.a, SETTINGS) == .Loose
     d.types("s")
-    assert d.s.a.tool is .Select && d.s.a.find.seek.value == "s"
+    assert d.s.a.tool is .Select && d.s.a.find.seek == "s"
     // A click on the picture takes the keys back.
     d.clicks((215.0, TOP + 6.0))
     d.types("s")

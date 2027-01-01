@@ -19,7 +19,7 @@ pub enum Query {
     /// Asks about what isn't answered yet, about everything once more, or about the hidden frames; and stops.
     Find, Again, Guess, Stop
     /// The key is typed, kept, or another one is wanted.
-    Typed { change: ui.FieldChange }, Key, Another
+    Key, Another
 }
 
 /// What Jev said about object `id`, by frame.
@@ -45,7 +45,7 @@ pub struct Cut { look: core.Example, w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
 pub struct Oracle {
     pub answers: Vec<Answers> = []
     pub key: bool = false
-    typed: ui.TextField = ui.TextField {}
+    typed: str = ""
     pub state: jev.State = .Resting
     /// Something is asked about `of`: `done` frames of `total`.
     pub busy: bool = false
@@ -177,8 +177,7 @@ pub fn Query.changes(q: Query) -> bool { match q { .Follow { .. } => true, .Drop
 pub fn App.jev_on(mut a: App, move what: Query) {
     if !(what is .Often { .. }) { a.jev.often = .None }
     match what {
-        .Typed { change } => { let _ = a.jev.typed.apply_change(change); return }
-        .Key => { if !a.jev.typed.value.is_empty() { a.asks.push(.Key) }; return }
+        .Key => { if !a.jev.typed.is_empty() { a.asks.push(.Key) }; return }
         .Another => { a.jev.key = false; return }
         .Stop => { a.jev.halt = true; a.jev.next = .None; return }
         _ => {}
@@ -417,8 +416,8 @@ fn App.jev_end(mut a: App, board: std.sync.Mutex<jev.Board>, dir: str) needs { s
 
 /// Keeps the key that was typed. It isn't shown again, and it is nowhere else.
 fn App.keep_key(mut a: App, root: str, board: std.sync.Mutex<jev.Board>) needs { std.sys.Fs } {
-    if !jev.save_key(root, a.jev.typed.value) { a.trouble = .Some("That can't be a key, or it couldn't be saved."); return }
-    a.jev.typed = ui.TextField {}
+    if !jev.save_key(root, a.jev.typed) { a.trouble = .Some("That can't be a key, or it couldn't be saved."); return }
+    a.jev.typed = ""
     a.jev.key = true
     a.trouble = .None
     a.note = "The key is saved"
@@ -479,7 +478,8 @@ priv fn jev_settings(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
     named(mut v, "every", "Every", if ask.every == 1 { "frame" } else { "${ask.every} frames" }, long)
     v.row("often", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 27.0 }, gap: 6.0 }) { mut v =>
         choice(mut v, "some", ["1", "2", "3", "4", "5"], ask.every - 1, long - 52.0) { k => .Jev { what: .Every { n: k + 1 } } }
-        v.field("number", "Every so many frames", a.jev.often ?? "${ask.every}", ui.FieldSpec { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: typing_style(mut v) }) { move s => .Jev { what: .Often { text: move s } } }
+        sheet(a, mut v, "number", Sheet { of: .Often, hint: "5", wide: 46.0 })
+        v.on_key(.Enter, ui.Mods {}, .Named)
     }
     rule(mut v, "r10", long)
 
@@ -505,8 +505,6 @@ priv fn still(mut v: ui.View<Msg>, key: str, name: str, hint: str, long: f64, ta
         if !hint.is_empty() { v.text("hint", hint, words(mut v, 88u8)) }
     }
 }
-
-priv fn typing_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(BRIGHT)), radius: 5.0, font: small(), pad: ui.Insets.xy(8.0, 5.0) }) }
 
 /// The sketch it follows. A press shows all there are, right under it.
 priv fn follows(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
@@ -643,17 +641,10 @@ priv fn key_form(a: App, mut v: ui.View<Msg>, long: f64) {
     v.text_box("why", "Jev is a model at TypeSafe. It gets small pictures from your video, and each question costs a little. Your key is at", room, .Hug, words(mut v, SOFT))
     v.text_box("where", "console.typesafe.ai/keys", room, .Hug, words(mut v, BRIGHT))
     v.row("key", ui.Box { w: room, h: .Fixed { pt: 29.0 }, align: .Center, gap: 6.0 }) { mut v =>
-        v.text_field("typed", "TypeSafe key", starred(a.jev.typed), ui.FieldSpec { w: .Fixed { pt: (long - 58.0).to_f32() }, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: typing_style(mut v) }) { move change => .Jev { what: .Typed { change: move change } } }
+        sheet(a, mut v, "typed", Sheet { of: .Key, hint: "TypeSafe key", wide: long - 58.0 })
         v.on_key(.Enter, ui.Mods {}, .Jev { what: .Key })
-        button(mut v, "save", "Save", 52.0, !a.jev.typed.value.is_empty(), .Jev { what: .Key })
+        button(mut v, "save", "Save", 52.0, !a.jev.typed.is_empty(), .Jev { what: .Key })
     }
-}
-
-/// The field with a star for each letter, so that every place in it stays the same.
-fn starred(f: ui.TextField) -> ui.TextField {
-    let stars = ""
-    for _ in 0..f.value.len() { stars.push("*") }
-    ui.TextField { value: move stars, rev: f.rev, selection: f.selection }
 }
 
 /// Over the bars of what Jev finds: which frames are asked about, and a fine tick for each that was, dim where it is hidden.

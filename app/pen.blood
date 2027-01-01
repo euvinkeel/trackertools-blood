@@ -1,0 +1,592 @@
+/// The app's own box for words. The package's field is one line, and its words can't be selected by dragging.
+///
+/// Long ones break their words into lines and grow with them, up to a height, then they scroll. Everything a mouse and a keyboard do with words works in all of them. `App.pen` is the one that has the keys: there is only ever one.
+namespace app
+
+/// Whose words: about a subject, of a note, of the new note on the picture and what that is called, a new subject's name, a subject's, an object's in the details, an object's in the list, a range's, the project's, what is looked for in the palette and in the settings, the size of a video, every how many frames Jev is asked, and its key.
+@derive(Copy, Eq, Show) pub enum Paper { About { id: u64 }, Note { id: u64 }, Draft, DraftName, Newest, Subject { id: u64 }, Object { id: u64 }, Row { id: u64 }, Range { id: u64 }, Project, Palette, Settings, Measure, Often, Key }
+
+pub enum Penned {
+    /// The mouse on the words, at this byte. `more`: what is selected goes on up to there.
+    Down { at: u64, clicks: u32, more: bool }, Drag { at: u64 }, Up
+    Step { unit: ui.CaretUnit, right: bool, more: bool }, Lines { by: i64, more: bool }, Edge { right: bool, whole: bool, more: bool }
+    Cut { unit: ui.CaretUnit, right: bool }, All, Copy, Snip, Paste, Undo, Redo
+    Type { text: str }
+    Roll { by: f64 }
+    /// The keys came here, or went away. `Done` sends them away.
+    Focus, Blur, Done
+    /// The mouse is over it, or not any more.
+    Over { on: bool }
+}
+
+/// How the words were before a change.
+struct Past { text: str, from: u64, at: u64 }
+
+pub struct Pen {
+    pub on: Option<Paper> = .None
+    /// What is selected goes from `from` to `at`, where the line blinks. `at` can be the first of the two.
+    from: u64 = 0
+    at: u64 = 0
+    /// What the box said after the last key. If it says something else now, somebody else wrote there.
+    text: str = ""
+    /// Where up and down want to go in a line.
+    goal: Option<f64> = .None
+    /// The mouse holds it: what the press took, and whether that was a word (2) or a whole line (3).
+    held: Option<(u64, u64, u32)> = .None
+    back: Vec<Past> = []
+    fore: Vec<Past> = []
+    /// What the last change was, and when: letters typed in one go are undone in one go.
+    kind: u8 = 0
+    when: i64 = 0
+    /// How far whose words are scrolled: down for long ones, to the right for one line.
+    rolled: Option<(Paper, f64)> = .None
+    /// The room for a line, how many lines show at once, and the box itself, as its last message told.
+    wide: f64 = 0.0
+    most: u64 = 1
+    me: ui.Id = ui.Id.none()
+    /// The keys have to go there. `Id.none()`: away from any.
+    to: Option<ui.Id> = .None
+    copied: str = ""
+    /// The mouse is over this one.
+    over: Option<Paper> = .None
+}
+
+/// The height of a line of `small()`.
+const ROW_TALL: f64 = 17.0
+/// So much of the past is kept, and no text gets longer than this.
+priv const PASTS: u64 = 200
+priv const MOST_WORDS: u64 = 100_000
+
+// ---- how wide letters are
+
+/// Learned from the window, at 12 points: each letter by what comes after it, because some move closer together.
+pub struct Inks { two: Vec<f32> = [], other: Vec<(str, f32)> = [] }
+
+/// The letter at `i` with all that belongs to it: where it ends, and how wide it is.
+fn Inks.next(k: Inks, t: str, i: u64) -> (u64, f64) {
+    let n = t.len()
+    let b = t.byte(i)
+    let to = if b < 128u8 && (i + 1 >= n || t.byte(i + 1) < 128u8) { i + 1 } else { ui.next_utf8_cluster(t, i, n) }
+    if b < 128u8 && to == i + 1 {
+        if k.two.len() == 16384 {
+            let w = k.two[b.to_u64() * 128 + (if to < n && t.byte(to) < 128u8 && t.byte(to) >= 32u8 { t.byte(to).to_u64() } else { 0 })]
+            if w >= 0.0f32 { return (to, w.to_f64()) }
+            let alone = k.two[b.to_u64() * 128]
+            if alone >= 0.0f32 { return (to, alone.to_f64()) }
+        }
+        return (to, 6.5)
+    }
+    for o in k.other { if o.0 == t[i..to] { return (to, o.1.to_f64()) } }
+    (to, 9.0)
+}
+
+/// Whatever of a text isn't known yet, for the window to measure: letters, then two at a time.
+fn Inks.asks(mut k: Inks, t: str, mut out: Vec<str>) {
+    if k.two.len() != 16384 { k.two = []; for _ in 0..16384 { k.two.push(-1.0f32) } }
+    let (i, n) = (0u64, t.len())
+    while i < n {
+        let b = t.byte(i)
+        let to = if b < 128u8 && (i + 1 >= n || t.byte(i + 1) < 128u8) { i + 1 } else { ui.next_utf8_cluster(t, i, n) }
+        if b < 128u8 && to == i + 1 {
+            let at = b.to_u64() * 128
+            if k.two[at] == -1.0f32 { k.two[at] = -2.0f32; out.push(t[i..to].clone()) }
+            if to < n && t.byte(to) < 128u8 && t.byte(to) >= 32u8 && b >= 32u8 {
+                let c = t.byte(to).to_u64()
+                if k.two[c * 128] == -1.0f32 { k.two[c * 128] = -2.0f32; out.push(t[to..to + 1].clone()) }
+                if k.two[at + c] == -1.0f32 { k.two[at + c] = -2.0f32; out.push(t[i..to + 1].clone()) }
+            }
+        } else {
+            let known = false
+            for o in k.other { if o.0 == t[i..to] { known = true; break } }
+            if !known { k.other.push((t[i..to].clone(), 9.0f32)); out.push(t[i..to].clone()) }
+        }
+        i = to
+    }
+}
+
+/// So wide is what was asked for.
+fn Inks.told(mut k: Inks, s: str, wide: f32) {
+    if s.len() == 1 { k.two[s.byte(0).to_u64() * 128] = wide }
+    else if s.len() == 2 && s.byte(0) < 128u8 && s.byte(1) < 128u8 { let c = s.byte(1).to_u64(); k.two[s.byte(0).to_u64() * 128 + c] = wide - k.two[c * 128] }
+    else { for i in 0..k.other.len() { if k.other[i].0 == s { k.other[i] = (s.clone(), wide) } } }
+}
+
+// ---- lines
+
+/// One line: its bytes, without the line break that ends it. `soft`: it ends because there was no more room.
+@derive(Copy, Eq, Show) struct Line { from: u64, to: u64, soft: bool }
+
+/// A text in lines of `wide` points. Words stay whole if they fit in a line.
+fn Inks.lines(k: Inks, t: str, wide: f64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let n = t.len()
+    let (start, i, x) = (0u64, 0u64, 0.0f64)
+    let word: u64 = 0
+    while i < n {
+        let b = t.byte(i)
+        if b == 10u8 { out.push(Line { from: start, to: i, soft: false }); i += 1; start = i; word = i; x = 0.0; continue }
+        let (to, w) = k.next(t, i)
+        // Spaces may hang over the edge.
+        if b != 32u8 && x + w > wide && i > start {
+            let cut = if word > start { word } else { i }
+            out.push(Line { from: start, to: cut, soft: true })
+            start = cut
+            word = cut
+            x = k.long(t, start, i)
+            continue
+        }
+        x += w
+        i = to
+        if b == 32u8 { word = i }
+    }
+    out.push(Line { from: start, to: n, soft: false })
+    out
+}
+
+/// From byte `a` to byte `b` of a line, in points.
+fn Inks.long(k: Inks, t: str, a: u64, b: u64) -> f64 { let (x, i) = (0.0f64, a); while i < b { let (to, w) = k.next(t, i); x += w; i = to }; x }
+
+/// The place between two letters of a line that is nearest to `x`.
+fn Inks.near(k: Inks, t: str, l: Line, x: f64) -> u64 {
+    let (at, i) = (0.0f64, l.from)
+    while i < l.to {
+        let (to, w) = k.next(t, i)
+        if x < at + w / 2.0 || to >= l.to && l.soft { return i }
+        at += w
+        i = to
+    }
+    l.to
+}
+
+/// The line a byte is in. Where one line goes on in the next, it is in the next.
+fn line_at(all: [Line], at: u64) -> u64 { let k: u64 = 0; for i in 0..all.len() { if all[i].from <= at { k = i } }; k }
+
+/// Breaks and tabs as they belong here, and nothing that can't be seen.
+fn plain(text: str, many: bool) -> str {
+    let out = ""
+    for c in text.replace("\r\n", "\n").replace("\r", "\n").chars() {
+        if c == 10 { out.push(if many { "\n" } else { " " }) } else if c == 9 { out.push(if many { "    " } else { " " }) } else if c >= 32 && c != 127 { out.push_char(c) }
+    }
+    out
+}
+
+/// For where there is only one line: its breaks are spaces.
+fn in_one(text: str) -> str { if text.contains("\n") { text.replace("\n", " ") } else { text.clone() } }
+
+// ---- whose words they are
+
+fn App.words_at(a: App, w: Paper) -> str {
+    match w {
+        .About { id } => if a.h_.now.subject(id) is .Some(i) { a.h_.now.subjects[i].about.clone() } else { "" }
+        .Subject { id } => if a.h_.now.subject(id) is .Some(i) { a.h_.now.subjects[i].name.clone() } else { "" }
+        .Note { id } => if a.h_.now.note(id) is .Some(i) { a.h_.now.notes[i].text.clone() } else { "" }
+        .Object { id } => if a.h_.now.index(id) is .Some(i) { a.h_.now.objects[i].name.clone() } else { "" }
+        .Draft => if a.noting.draft is .Some(d) { d.text.clone() } else { "" }
+        .DraftName => if a.noting.draft is .Some(d) { d.name.clone() } else { "" }
+        .Newest => if a.sub.typing is .Some(t) { t.text.clone() } else { "" }
+        .Row { .. } => if a.list.typing is .Some(t) { t.text.clone() } else { "" }
+        .Range { .. } => if a.clips.typing is .Some(t) { t.text.clone() } else { "" }
+        .Project => if a.h_.now.name.is_empty() && !a.binder.typed { a.titled() } else { a.h_.now.name.clone() }
+        .Palette => a.find.text.clone()
+        .Settings => a.find.seek.clone()
+        .Measure => if a.out.typed.is_empty() { "${a.settings.wish.wide} x ${a.settings.wish.high}" } else { a.out.typed.clone() }
+        .Often => if a.jev.often is .Some(t) { t.clone() } else if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) && a.h_.now.objects[i].kind is .Jev { ask, .. } { "${ask.every}" } else { "" }
+        .Key => a.jev.typed.clone()
+    }
+}
+
+/// Is its box on screen? One that isn't has no keys either.
+fn App.paper_up(a: App, w: Paper) -> bool {
+    match w {
+        .About { id } | .Subject { id } => a.sub.open == .Some(id) && a.sees(DETAILS)
+        .Note { id } => a.noting.on == .Some(id) && a.sees(DETAILS)
+        .Object { id } => a.on == .Some(id) && a.sees(DETAILS)
+        .Draft | .DraftName => a.noting.draft is .Some(_)
+        .Newest => a.sub.typing is .Some(_)
+        .Row { id } => if a.list.typing is .Some(t) { t.id == id } else { false }
+        .Range { id } => if a.clips.typing is .Some(t) { t.id == id } else { false }
+        .Project => a.binder.menu
+        .Palette => a.find.open
+        .Settings => a.sees(SETTINGS)
+        .Measure => a.sees(EXPORT)
+        .Often | .Key => a.on is .Some(_) && a.sees(DETAILS)
+    }
+}
+
+/// Words that go on in more lines, and can hold `@` names.
+fn Paper.long(w: Paper) -> bool { w is .About { .. } | .Note { .. } | .Draft }
+
+fn App.write(mut a: App, w: Paper, text: str) {
+    let t = text.clone()
+    match w {
+        .About { id } => a.act(.Subject { what: .About { id, text: move t } })
+        .Subject { id } => a.act(.Subject { what: .Name { id, text: move t } })
+        .Note { id } => a.act(.Note { what: .Say { id, text: move t } })
+        .Object { .. } => a.act(.Name { text: move t })
+        .Draft => if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; q.text = move t; a.noting.draft = .Some(move q) }
+        .DraftName => if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; q.name = move t; a.noting.draft = .Some(move q) }
+        .Newest => if move std.mem.take(mut a.sub.typing) is .Some(d) { let q = move d; q.text = move t; a.sub.typing = .Some(move q) }
+        .Row { .. } => if move std.mem.take(mut a.list.typing) is .Some(d) { let q = move d; q.text = move t; a.list.typing = .Some(move q) }
+        .Range { .. } => if move std.mem.take(mut a.clips.typing) is .Some(d) { let q = move d; q.text = move t; a.clips.typing = .Some(move q) }
+        .Project => a.act(.Project { what: .Name { text: move t } })
+        .Palette => a.find_on(.Typed { text: move t })
+        .Settings => a.find_on(.Seek { text: move t })
+        .Measure => a.act(.Out_ { what: .Own { text: move t } })
+        .Often => a.act(.Jev { what: .Often { text: move t } })
+        .Key => { a.jev.typed = move t }
+    }
+}
+
+/// What the window shows of it: a key is only stars.
+fn App.shown_at(a: App, w: Paper) -> str { let t = a.words_at(w); if !(w is .Key) { return t }; let s = ""; for _ in 0..t.len() { s.push("*") }; s }
+
+// ---- what the keys and the mouse do
+
+/// The keys go to these words, which are all selected, or the line blinks behind them.
+fn App.pen_to(mut a: App, w: Paper, all: bool) {
+    let t = a.words_at(w)
+    a.pen.on = .Some(w)
+    a.pen.from = if all { 0 } else { t.len() }
+    a.pen.at = t.len()
+    a.pen.text = move t
+    a.pen.back = []
+    a.pen.fore = []
+    a.pen.kind = 0
+    a.pen.goal = .None
+    a.pen.held = .None
+    a.pen.when = a.wall
+    // The end of a long name isn't what it starts with. The end of long words comes into view with the first key.
+    if !w.long() { a.pen.rolled = .None }
+}
+
+/// The keys go back to the app.
+fn App.pen_away(mut a: App) { a.pen.on = .None; a.pen.held = .None; a.pen.to = .Some(ui.Id.none()) }
+
+priv fn App.pen_ends(a: App) -> (u64, u64) { if a.pen.from < a.pen.at { (a.pen.from, a.pen.at) } else { (a.pen.at, a.pen.from) } }
+
+pub fn App.pen_on(mut a: App, w: Paper, me: ui.Id, wide: f64, most: u64, move what: Penned) {
+    if what is .Blur {
+        if a.pen.on != .Some(w) { return }
+        a.pen.on = .None
+        a.pen.held = .None
+        // A name typed in its place is kept.
+        match w { .Row { .. } => a.act(.List { what: .Named }), .Range { .. } => a.act(.Clip { what: .Named }), .Newest => a.act(.Subject { what: .Named }), _ => {} }
+        return
+    }
+    if what is .Done { a.pen_away(); return }
+    if what is .Over { on } { if on { a.pen.over = .Some(w) } else if a.pen.over == .Some(w) { a.pen.over = .None }; return }
+    // The card of a new note knows which of its two has the keys.
+    if w is .Draft | .DraftName { if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; q.second = w is .Draft; a.noting.draft = .Some(move q) } }
+    a.pen.me = me
+    a.pen.wide = wide
+    a.pen.most = most
+    if what is .Roll { by } {
+        let n = a.inks.lines(a.shown_at(w), wide).len()
+        let was = if a.pen.rolled is .Some(r) && r.0 == w { r.1 } else { 0.0 }
+        a.pen.rolled = .Some((w, std.num.clamp(was + by, 0.0, std.num.max(n.to_f64() - most.to_f64(), 0.0) * ROW_TALL)))
+        return
+    }
+    // Somebody else may have changed the words, or the keys came here another way.
+    if a.pen.on != .Some(w) { a.pen_to(w, !w.long() && what is .Focus) }
+    let t = a.words_at(w)
+    if t != a.pen.text {
+        a.pen.back = []
+        a.pen.fore = []
+        a.pen.from = t.floor_char_boundary(std.num.min(a.pen.from, t.len()))
+        a.pen.at = t.floor_char_boundary(std.num.min(a.pen.at, t.len()))
+        a.pen.text = t.clone()
+    }
+    let goal = std.mem.replace(mut a.pen.goal, .None)
+    let n = t.len()
+    let (lo, hi) = a.pen_ends()
+    let was = a.pen.at
+    match move what {
+        .Down { at, clicks, more } => {
+            if clicks >= 2u32 && !more {
+                let s = a.taken(t, at, clicks)
+                a.pen.from = s.0
+                a.pen.at = s.1
+                a.pen.held = .Some((s.0, s.1, clicks))
+            } else {
+                a.pen.at = at
+                if !more { a.pen.from = at }
+                a.pen.held = .Some((a.pen.from, a.pen.from, 1u32))
+            }
+            a.pen.kind = 0
+        }
+        .Drag { at } => if a.pen.held is .Some(h) {
+            let s = a.taken(t, at, h.2)
+            if at < h.0 { a.pen.from = h.1; a.pen.at = s.0 } else { a.pen.from = h.0; a.pen.at = std.num.max(s.1, h.1) }
+        }
+        .Up => { a.pen.held = .None; return }
+        .Step { unit, right, more } => {
+            a.pen.at = if lo < hi && !more && unit is .Grapheme { if right { hi } else { lo } } else { ui.edit_step(t, 0, n, a.pen.at, right, unit) }
+            if !more { a.pen.from = a.pen.at }
+            a.pen.kind = 0
+        }
+        .Lines { by, more } => {
+            let s = a.shown_at(w)
+            let all = a.inks.lines(s, if w.long() { wide } else { 1.0e9 })
+            let at = line_at(all, a.pen.at)
+            let x = goal ?? a.inks.long(s, all[at].from, a.pen.at)
+            let to = at.to_i64() + by
+            a.pen.at = if to < 0 { 0 } else if to >= all.len().to_i64() { n } else { a.inks.near(s, all[to.to_u64()], x) }
+            if !more { a.pen.from = a.pen.at }
+            a.pen.goal = .Some(x)
+            a.pen.kind = 0
+        }
+        .Edge { right, whole, more } => {
+            let s = a.shown_at(w)
+            let all = a.inks.lines(s, if w.long() { wide } else { 1.0e9 })
+            let l = all[line_at(all, a.pen.at)]
+            a.pen.at = if whole { if right { n } else { 0 } } else if right { if l.soft { ui.prev_utf8_cluster(t, l.from, l.to) } else { l.to } } else { l.from }
+            if !more { a.pen.from = a.pen.at }
+            a.pen.kind = 0
+        }
+        .Cut { unit, right } => {
+            let (x, y) = if lo < hi { (lo, hi) } else if right { (lo, ui.edit_step(t, 0, n, lo, true, unit)) } else { (ui.edit_step(t, 0, n, lo, false, unit), lo) }
+            if x < y { a.change_words(w, t, x, y, "", if lo < hi { 0u8 } else { 2u8 }) }
+        }
+        .All => { a.pen.from = 0; a.pen.at = n; a.pen.kind = 0; return }
+        .Copy => { if lo < hi && !(w is .Key) { a.pen.copied = t[lo..hi].clone(); a.asks.push(.Clipped) }; return }
+        .Snip => if lo < hi && !(w is .Key) { a.pen.copied = t[lo..hi].clone(); a.asks.push(.Clipped); a.change_words(w, t, lo, hi, "", 0u8) }
+        .Paste => { a.asks.push(.Paste); return }
+        .Type { text } => {
+            let new = plain(text, w.long())
+            if !new.is_empty() && n + new.len() <= MOST_WORDS { a.change_words(w, t, lo, hi, new, if new.len() > 4 || new == "\n" { 0u8 } else { 1u8 }) }
+        }
+        .Undo => if move last_of(mut a.pen.back) is .Some(p) { a.pen.fore.push(Past { text: t.clone(), from: a.pen.from, at: a.pen.at }); a.back_to(w, p) }
+        .Redo => if move last_of(mut a.pen.fore) is .Some(p) { a.pen.back.push(Past { text: t.clone(), from: a.pen.from, at: a.pen.at }); a.back_to(w, p) }
+        _ => return
+    }
+    a.pen.when = a.wall
+    let now = a.words_at(w)
+    a.pen.text = now.clone()
+    a.pen.from = now.floor_char_boundary(std.num.min(a.pen.from, now.len()))
+    a.pen.at = now.floor_char_boundary(std.num.min(a.pen.at, now.len()))
+    if w.long() && (now != t || a.pen.at != was) { a.naming_typed(w, t, now, .Some(a.pen.at)) }
+    a.pen_follow()
+}
+
+/// What a press at `at` takes: that place, its word, or its whole line up to the breaks.
+priv fn App.taken(a: App, t: str, at: u64, clicks: u32) -> (u64, u64) {
+    if clicks < 2u32 { return (at, at) }
+    let (x, y) = (at, at)
+    while x > 0 && t.byte(x - 1) != 10u8 { x -= 1 }
+    while y < t.len() && t.byte(y) != 10u8 { y += 1 }
+    if clicks > 2u32 || a.pen.on is .Some(.Key) { return (x, y) }
+    let r = ui.edit_run(t, x, y - x, at - x)
+    (x + r.0, x + r.1)
+}
+
+/// Bytes `x` to `y` become `new`. `kind`: changes of the same kind right after each other are one step of undo; 0 stands alone.
+priv fn App.change_words(mut a: App, w: Paper, t: str, x: u64, y: u64, new: str, kind: u8) {
+    if kind == 0u8 || kind != a.pen.kind || a.wall - a.pen.when > 1_500_000_000 {
+        a.pen.back.push(Past { text: t.clone(), from: a.pen.from, at: a.pen.at })
+        if a.pen.back.len() > PASTS { let left: Vec<Past> = []; for i in 1..a.pen.back.len() { let p = a.pen.back[i]; left.push(Past { text: p.text.clone(), from: p.from, at: p.at }) }; a.pen.back = move left }
+    }
+    a.pen.fore = []
+    a.pen.kind = kind
+    a.write(w, "${t[0..x]}$new${t[y..t.len()]}")
+    a.pen.at = x + new.len()
+    a.pen.from = a.pen.at
+}
+
+priv fn last_of(mut all: Vec<Past>) -> Option<Past> { try { .Some(all.pop()?) } catch { std.NotFound { .. } => .None } }
+
+priv fn App.back_to(mut a: App, w: Paper, p: Past) {
+    a.write(w, p.text)
+    a.pen.from = p.from
+    a.pen.at = p.at
+    a.pen.kind = 0
+}
+
+/// The line that blinks comes into view.
+fn App.pen_follow(mut a: App) {
+    let .Some(w) = a.pen.on else { return }
+    if a.pen.wide <= 0.0 { return }
+    let s = a.shown_at(w)
+    let was = if a.pen.rolled is .Some(r) && r.0 == w { r.1 } else { 0.0 }
+    let to: f64 = 0.0
+    if w.long() {
+        let all = a.inks.lines(s, a.pen.wide)
+        let y = line_at(all, a.pen.at).to_f64() * ROW_TALL
+        let tall = std.num.min(all.len(), a.pen.most).to_f64() * ROW_TALL
+        to = std.num.clamp(std.num.max(std.num.min(was, y), y + ROW_TALL - tall), 0.0, all.len().to_f64() * ROW_TALL - tall)
+    } else {
+        let x = a.inks.long(s, 0, a.pen.at)
+        to = std.num.clamp(std.num.max(std.num.min(was, x), x + 2.0 - a.pen.wide), 0.0, std.num.max(a.inks.long(s, 0, s.len()) + 2.0 - a.pen.wide, 0.0))
+    }
+    a.pen.rolled = .Some((w, to))
+}
+
+/// After every refresh: what the window has to measure for the words on screen.
+fn App.pen_asks(mut a: App) -> Vec<str> {
+    if a.pen.over is .Some(w) && !a.paper_up(w) { a.pen.over = .None }
+    if a.pen.on is .Some(w) && !a.paper_up(w) { a.pen.on = .None; a.pen.held = .None }
+    let all: Vec<Paper> = []
+    if a.pen.on is .Some(w) { all.push(w) }
+    if a.sub.open is .Some(id) { all.push(.About { id }) }
+    if a.noting.on is .Some(id) { all.push(.Note { id }) }
+    if a.noting.draft is .Some(_) { all.push(.Draft) }
+    let out: Vec<str> = []
+    for w in all { let t = a.shown_at(w); a.inks.asks(t, mut out) }
+    out
+}
+
+/// What the window does after a message: the keys go to a box, or away from it.
+fn App.pen_cmds(mut a: App, mut c: ui.Cmds<Msg>) { if move std.mem.take(mut a.pen.to) is .Some(id) { c.focus(id) } }
+
+/// What the clipboard holds goes where the line blinks.
+fn App.paste(mut a: App, text: str) { if a.pen.on is .Some(w) { a.on(.Pen { of: w, me: a.pen.me, wide: a.pen.wide, most: a.pen.most, what: .Type { text: text.clone() } }) } }
+
+/// So many lines of a long text show in the details before it scrolls.
+fn App.room_for_words(a: App) -> u64 { std.num.max((a.spot(DETAILS).h * 0.5 / ROW_TALL).to_i64(), 4).to_u64() }
+
+// ---- on screen
+
+/// A box: whose words, what it says while it is empty, and its size. `most` lines show at once, and at least `least`.
+struct Sheet { of: Paper, hint: str, wide: f64, tall: f64 = 27.0, least: u64 = 1, most: u64 = 1, size: f64 = 12.0, pad: f64 = 8.0, edge: Option<ui.Color> = .None, back: u8 = 14 }
+
+/// The room for words in a box.
+priv fn Sheet.room(s: Sheet) -> f64 { std.num.max(s.wide - 2.0 * s.pad - (if s.of.long() { 2.0 } else { 0.0 }), 10.0) * 12.0 / s.size }
+
+/// How high a long box is, and how many lines it shows.
+fn App.sheet_tall(a: App, s: Sheet) -> (f64, u64) {
+    if !s.of.long() { return (s.tall, 1) }
+    let n = std.num.clamp(a.inks.lines(a.words_at(s.of), s.room()).len(), s.least, std.num.max(s.most, s.least))
+    (n.to_f64() * ROW_TALL + 10.0, n)
+}
+
+/// Does the line blink on or off right now?
+priv fn App.blinks(a: App) -> bool { (a.wall - a.pen.when) / 530_000_000 % 2 == 0 }
+
+/// The box. What Enter, Escape and Tab do besides is up to whoever draws it, with `on_key` right after it.
+priv fn sheet(a: App, mut v: ui.View<Msg>, key: str, s: Sheet) {
+    let t = a.shown_at(s.of)
+    let on = a.pen.on == .Some(s.of)
+    let many = s.of.long()
+    let (tall, seen) = a.sheet_tall(s)
+    let room = s.room()
+    let part = s.size / 12.0
+    let all: Vec<Line> = if many { a.inks.lines(t, room) } else { [Line { from: 0, to: t.len(), soft: false }] }
+    let most = if many { std.num.max(all.len().to_f64() - seen.to_f64(), 0.0) * ROW_TALL } else { std.num.max(a.inks.long(t, 0, t.len()) + 2.0 - room, 0.0) }
+    let roll = if a.pen.rolled is .Some(r) && r.0 == s.of && (on || many) { std.num.clamp(r.1, 0.0, most) } else { 0.0 }
+    // By whole lines: the package can't draw the half of one.
+    let first = if many { std.f64.round(roll / ROW_TALL).to_u64() } else { 0 }
+    let (left, top) = (if many { 0.0 } else { roll }, first.to_f64() * ROW_TALL)
+    let y0 = if many { 5.0 } else { (tall - ROW_TALL * part) / 2.0 }
+    let edge = if on { ui.Color.from_rgb(0x4FA3FF, 0.75) } else { s.edge ?? ui.Color.clear() }
+    let st = v.style(ui.Style { bg: .Some(grey(s.back)), radius: 5.0, border_w: 1.0, border: .Some(edge), clip_children: true })
+    let me = v.scope_id().child(key)
+    let names = if many { a.h_.now.mentions(t) } else { [] }
+    names.retain { m => m.id is .Some(_) }
+    v.stack(key, ui.Box { style: st, w: .Fixed { pt: s.wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+        if t.is_empty() {
+            let faint = v.style(ui.Style { color: .Some(grey(FAINT)), font: ui.Font.sized(s.size.to_f32(), 0u8) })
+            v.stack("hint", ui.Box { pad: at_pad(s.pad + 1.0, y0), w: .Hug, h: .Hug }) { mut v => v.text("hint", shorter(mut v, s.hint, room), faint) }
+        }
+        let (lo, hi) = if on { a.pen_ends() } else { (0u64, 0u64) }
+        for i in first..std.num.min(first + seen, all.len()) {
+            let l = all[i]
+            let y = y0 + i.to_f64() * ROW_TALL - top
+            if lo < hi && hi >= l.from && lo <= l.to && !(hi == l.from && i > 0) {
+                let x0 = a.inks.long(t, l.from, std.num.max(lo, l.from)) * part
+                let x1 = a.inks.long(t, l.from, std.num.min(hi, l.to)) * part + (if hi > l.to { 4.0 } else { 0.0 })
+                let (x0, x1) = (std.num.max(x0 - left * part, 0.0), std.num.min(x1 - left * part, room * part + 2.0))
+                if x1 > x0 { v.stack_at("lit", i, ui.Box { pad: at_pad(s.pad + x0, y), w: .Hug, h: .Hug }) { mut v => v.rect("lit", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(LIT, 0.85)) }), w: .Fixed { pt: (x1 - x0).to_f32() }, h: .Fixed { pt: (ROW_TALL * part).to_f32() } }) } }
+            }
+            if l.from < l.to { v.stack_at("line", i, ui.Box { pad: at_pad(s.pad, y), w: .Hug, h: .Hug }) { mut v => line_words(a, mut v, t, l, names, left, room, s.size) } }
+        }
+        if on && a.blinks() && lo <= hi {
+            let i = line_at(all, std.num.min(a.pen.at, t.len()))
+            let y = y0 + i.to_f64() * ROW_TALL - top
+            let x = (a.inks.long(t, all[i].from, std.num.min(a.pen.at, t.len())) - left) * part
+            if y > y0 - 1.0 && y < tall - 5.0 { v.stack("caret", ui.Box { pad: at_pad(s.pad + x - 0.5, y + 1.0), w: .Hug, h: .Hug }) { mut v => v.rect("caret", ui.Box { style: v.style(ui.Style { bg: .Some(grey(250u8)) }), w: .Fixed { pt: 1.5 }, h: .Fixed { pt: (ROW_TALL * part - 2.0).to_f32() } }) } }
+        }
+        if many && most > 0.0 {
+            let whole = tall - 6.0
+            let bar = std.num.max(whole * seen.to_f64() / all.len().to_f64(), 14.0)
+            v.stack("bar", ui.Box { pad: at_pad(s.wide - 6.0, 3.0 + (whole - bar) * roll / most), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(grey(74u8)), radius: 1.5 }), w: .Fixed { pt: 3.0 }, h: .Fixed { pt: bar.to_f32() } }) }
+        }
+    }
+    v.on_input_masked(ui.InputMask.pointer().union(ui.InputMask.keys()).with(.Leave).with(.Wheel).with(.Text).with(.Focus).with(.Blur)) { move e =>
+        let put: Option<Penned> = match e.kind {
+            .Down { button: .Left, clicks } => {
+                let at = a.byte_at(t, all, many, (e.x.to_f64() - s.pad) / part + left, e.y.to_f64() - y0 + top)
+                // With Ctrl, a name is gone to.
+                if e.mods.cmd { for m in names { if at >= m.from && at <= m.to && m.id is .Some(id) { return .Send(.Mention { what: .Go { id } }) } } }
+                .Some(.Down { at, clicks, more: e.mods.shift })
+            }
+            .Move => if on && a.pen.held is .Some(_) { .Some(.Drag { at: a.byte_at(t, all, many, (e.x.to_f64() - s.pad) / part + left, e.y.to_f64() - y0 + top) }) } else if a.pen.over != .Some(s.of) { .Some(.Over { on: true }) } else { .None }
+            .Leave => .Some(.Over { on: false })
+            .Up { .. } | .Cancel => .Some(.Up)
+            .Wheel { dy, .. } => if many && most > 0.0 { .Some(.Roll { by: dy.to_f64() }) } else { .None }
+            .Key { key, .. } => { let p = pen_key(key, e.mods, many, seen, a.pen.back.is_empty() && a.pen.fore.is_empty()); if p is .Some(q) { if q is .Up { return .Take } }; move p }
+            .Text { text } => .Some(.Type { text: text.clone() })
+            .Focus => .Some(.Focus)
+            .Blur => .Some(.Blur)
+            _ => .None
+        }
+        if move put is .Some(p) { .Send(.Pen { of: s.of, me, wide: room, most: if many { std.num.max(s.most, s.least) } else { 1 }, what: move p }) } else { .Pass }
+    }
+}
+
+/// The place in the words under the mouse.
+priv fn App.byte_at(a: App, t: str, all: [Line], many: bool, x: f64, y: f64) -> u64 {
+    let i = if many { std.num.min(std.num.max(std.f64.floor(y / ROW_TALL), 0.0).to_u64(), all.len() - 1) } else { 0 }
+    a.inks.near(t, all[i], x)
+}
+
+/// What a key does in words. `Up` stands for nothing at all, and None leaves it to the app. `new`: nothing was typed here yet.
+priv fn pen_key(key: ui.KeyIn, mods: ui.Mods, many: bool, seen: u64, new: bool) -> Option<Penned> {
+    let more = mods.shift
+    match key {
+        .Up | .Down => return if many && !mods.opt { .Some(.Lines { by: if key is .Up { -1 } else { 1 }, more }) } else { .Some(.Up) }
+        .PageUp | .PageDown => return if many { .Some(.Lines { by: (if key is .PageUp { -1 } else { 1 }) * std.num.max(seen.to_i64() - 1, 1), more }) } else { .Some(.Up) }
+        .Home | .End => return .Some(.Edge { right: key is .End, whole: mods.cmd || !many, more })
+        .Enter => return if many { .Some(.Type { text: "\n" }) } else { .None }
+        .Escape => return .Some(.Done)
+        .Space => return if mods.cmd || mods.opt { .None } else { .Some(.Type { text: " " }) }
+        // As in every Windows program of old.
+        .Insert => return if mods.cmd { .Some(.Copy) } else if mods.shift { .Some(.Paste) } else { .Some(.Up) }
+        _ => {}
+    }
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => .Some(.Step { unit, right, more: extend })
+        .Delete { unit, right } => .Some(.Cut { unit, right })
+        .SelectAll => .Some(.All)
+        .Copy => .Some(.Copy)
+        .Cut => .Some(.Snip)
+        .Paste => .Some(.Paste)
+        // With nothing of its own to undo, it is the app's.
+        .Undo => if new { .None } else { .Some(.Undo) }
+        .Redo => if new { .None } else { .Some(.Redo) }
+        _ => if key is .Char { ch } && !mods.cmd && !mods.opt && !mods.ctrl { .Some(.Type { text: std.text.from_scalar(ch) }) } else { .None }
+    }
+}
+
+/// One line of words, from `left` on. What its `@` names mean is in its colour.
+priv fn line_words(a: App, mut v: ui.View<Msg>, t: str, l: Line, names: [core.Mention], left: f64, room: f64, size: f64) {
+    let part = size / 12.0
+    let plain_ = v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(size.to_f32(), 0u8) })
+    // Scrolled to the side, only what shows is drawn.
+    let (from, to, x) = (l.from, l.to, 0.0f64)
+    if left > 0.0 || a.inks.long(t, l.from, l.to) > room + 2.0 {
+        while from < l.to { let (next, w) = a.inks.next(t, from); if x >= left { break }; x += w; from = next }
+        let (end, at) = (from, x)
+        while end < l.to { let (next, w) = a.inks.next(t, end); if at + w > left + room + 5.0 { break }; at += w; end = next }
+        to = end
+    }
+    x -= left
+    let k: u64 = 0
+    while from < to {
+        let (end, id): (u64, Option<u64>) = (to, .None)
+        for m in names { if from >= m.from && from < m.to { end = std.num.min(end, m.to); id = m.id } else if m.from > from && id is .None { end = std.num.min(end, m.from) } }
+        let st = if id is .Some(q) { v.style(ui.Style { color: .Some(a.ink_in(q)), font: ui.Font.sized(size.to_f32(), 0u8) }) } else { plain_ }
+        v.stack_ix(k, ui.Box { pad: at_pad(x * part, 0.0), w: .Hug, h: .Hug }) { mut v => v.text("text", t[from..end], st) }
+        x += a.inks.long(t, from, end)
+        from = end
+        k += 1
+    }
+}

@@ -172,13 +172,15 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             a.parcel_along(mut shop, depot, load, board, if puppet.on { "" } else if a.moving.from.is_empty() { "" } else { room_in(user) })
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if a.setup || a.sending() || a.moving.on || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
+            r.set_idle_wait_ms(if a.setup || a.sending() || a.moving.on || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else if a.pen.on is .Some(_) { std.num.min(a.guests_rest(), 265) } else { a.guests_rest() })
             if !puppet.turn(a, mut r, lines) { break }
             let came: Option<str> = if puppet.on { puppet.let_go() } else { door.dropped() }
             if came is .Some(file) { a.dropped(file) }
             if puppet.on { a.held = if puppet.held.is_empty() || !win.fits(a.takes_in(), puppet.held) { .None } else { .Some(puppet.held.clone()) } } else { door.open(a.takes_in()); a.held = door.over() }
             let open = r.next(mut a, { a, mut sh => sh.window_with(ui.app.MAIN, a.window_title(), ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 640.0, h: 440.0 }) } }) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => a.on(move m); a.list_cmds(mut c) })
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(a.pointer()) }
+            let letters = a.pen_asks()
+            if !letters.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut w => for s in letters { a.inks.told(s, w.measure_text(s, 12.0, 0u8, "")) } }; a.pen_follow(); r.wake_now() }
             if a.show_faces(mut r) { r.wake_now() }
             a.save(mut shop, false)
             a.send(mut shop, post, board, std.sys.Clock.now())
@@ -224,6 +226,12 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                         let ok = false
                         if puppet.on { puppet.copied = text; ok = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(text) } }
                         if ok { a.note = if a.noting.text.starts_with("@") { "Copied ${a.noting.text}" } else { "Copied. Paste it into a chat with your agent." } } else { a.trouble = .Some("Windows didn't let it be copied. Try again.") }
+                    }
+                    .Clipped => if puppet.on { puppet.copied = a.pen.copied.clone() } else { let text = a.pen.copied.clone(); let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.clipboard_write(text) } }
+                    .Paste => {
+                        let text: Option<str> = .None
+                        if puppet.on { text = .Some(puppet.copied.clone()) } else { let _ = r.with_window(ui.app.MAIN) { mut w => text = w.clipboard_read() } }
+                        if text is .Some(t) { a.paste(t) }
                     }
                     .Projects => a.binder.all = store.sisters(root, path)
                     .Fresh => if !path.is_empty() {

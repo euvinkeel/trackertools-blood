@@ -53,6 +53,8 @@ pub enum Msg {
     Track { what: Tracked }
     /// Into the selected object, or the one under the mouse on the timeline; up one level; or to one of those above, or the whole video.
     Into, Dive { x: f64, y: f64 }, Up, Within { id: Option<u64> }
+    /// A key or the mouse in a box for words, `wide` and `most` lines as its room is.
+    Pen { of: Paper, me: ui.Id, wide: f64, most: u64, what: Penned }
     /// The selected object's motion, to the clipboard for Blender or to a file.
     Copy, Save, Premiere
     /// Which frames of it.
@@ -70,7 +72,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
+@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 }, Clipped, Paste }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -113,6 +115,9 @@ pub struct App {
     pub lens: core.Lens = core.Lens {}
     /// Set once the timeline has been zoomed by hand. Until then it shows the whole video.
     pub near: bool = false
+    /// The box that has the keys, and how wide letters are.
+    pub pen: Pen = Pen {}
+    pub inks: Inks = Inks {}
     pub look: core.Look = core.Look {}
     /// The object the picture rides along with, how far to zoom in on it, and what the wheel and the middle button did since.
     pub within: Option<u64> = .None
@@ -424,11 +429,13 @@ pub fn App.on(mut a: App, move msg: Msg) {
     a.hold_view()
 }
 
-priv fn App.act(mut a: App, move msg: Msg) {
+fn App.act(mut a: App, move msg: Msg) {
     // Whatever is done from the menu, or beside it, shuts it.
     if a.menu is .Some(_) { match msg { .Menu { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .List { .. } | .Track { .. } | .Pane { .. } => {}, .Escape => { a.menu = .None; return }, _ => { a.menu = .None } } }
     if a.setup { match msg { .Kit { what } => a.fit_on(what), .Into | .Escape => a.fit_on(.Done), _ => {} }; return }
     if msg is .Find { what } { a.find_on(what.clone()); return }
+    // These change nothing, or only what is looked for.
+    if msg is .Pen { of, me, wide, most, what } && (what is .Blur || what is .Focus || what is .Over { .. } || of is .Palette || of is .Settings) { a.pen_on(of, me, wide, most, what.clone()); return }
     // So does the palette.
     if a.find.open { if msg is .Escape { a.find_on(.Shut) }; return }
     // The card about the app holds everything else back.
@@ -514,7 +521,8 @@ priv fn App.act(mut a: App, move msg: Msg) {
         .Dive { x, y } => { a.drop(); if a.roll_bar(x, y) { a.hold(x, y, .Left) } else if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) { a.enter(.Some(h.0)) } else if a.range_dive(x, y) {} else if a.on_film(y) { a.enter(.None) } else { a.hold(x, y, .Left) } }
         .Up => a.leave()
         .Within { id } => a.enter(id)
-        .Named => {}
+        .Named => a.pen_away()
+        .Pen { of, me, wide, most, what } => a.pen_on(of, me, wide, most, move what)
         .Unpin => if a.on is .Some(id) { let _ = a.do(.DropPin { id, frame: a.seen() }) }
         .Rub => a.rub()
         .Jev { what } => a.jev_on(move what)

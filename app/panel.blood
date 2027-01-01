@@ -59,10 +59,8 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     let tall: ui.Sizing = .Fixed { pt: 27.0 }
     v.row("who", ui.Box { w: .Fixed { pt: long.to_f32() }, h: tall, align: .Center, gap: 8.0 }) { mut v =>
         icon(mut v, "kind", Icon.of(kind), tint(id))
-        let room: ui.Sizing = .Fixed { pt: (long - 24.0).to_f32() }
-        let field = v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(BRIGHT)), radius: 5.0, font: small(), pad: ui.Insets.xy(8.0, 5.0) })
-        v.stack_ix(id, ui.Box { w: room, h: tall }) { mut v =>
-            v.field("name", "Name", a.h_.now.objects[i].name, ui.FieldSpec { w: room, h: tall, font: .Some(small()), style: field }) { move s => .Name { text: move s } }
+        v.stack_ix(id, ui.Box { w: .Hug, h: tall }) { mut v =>
+            sheet(a, mut v, "name", Sheet { of: .Object { id }, hint: "Name", wide: long - 24.0 })
             // Enter ends the typing here, and doesn't also go inside.
             v.on_key(.Enter, ui.Mods {}, .Named)
         }

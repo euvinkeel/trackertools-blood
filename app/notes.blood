@@ -7,8 +7,8 @@ pub enum Noted {
     /// The note's words are `text` now.
     Say { id: u64, text: str }
     Go { id: u64 }, Drop { id: u64 }
-    /// What a new subject is called, and a new note's words: a key was typed; on to the other one of the two; it is kept; it is kept if it says anything; it isn't kept.
-    Called { change: ui.FieldChange }, Words { change: ui.FieldChange }, Other, Enter, Typed, Away
+    /// What a new subject is called, and a new note's words: on to the other one of the two; it is kept; it is kept if it says anything; it isn't kept.
+    Other, Enter, Typed, Away
     /// Enter in the details.
     Said
     /// A key that does nothing here, and nothing elsewhere either.
@@ -24,12 +24,10 @@ pub struct Noting {
     draft: Option<Draft> = .None
     /// Where on the ruler a flag was pressed. Until the mouse leaves that place it is a click.
     flag: Option<f64> = .None
-    /// Turns when Enter is pressed in the details: the words there are a new field then, which gives the keys back to the app.
-    turned: bool = false
 }
 
 /// A box that gets its words now. `asks`: no subject is open, so it also asks what this is. `second`: the keys go to the words, not to that. `fresh`: they don't go there yet.
-struct Draft { at: core.Example, asks: bool, name: ui.TextField, field: ui.TextField, second: bool, fresh: bool = true }
+struct Draft { at: core.Example, asks: bool, name: str, text: str, second: bool, fresh: bool = true }
 
 /// Like paper. No object has this colour.
 pub const PAPER: u32 = 0xE4D5AE
@@ -38,7 +36,7 @@ priv const NEAR: u64 = 15
 
 pub fn App.note_on(mut a: App, move what: Noted) {
     match move what {
-        .Say { id, text } => if a.h_.now.note(id) is .Some(i) { let n = a.h_.now.notes[i].clone(); n.text = move text; a.naming_typed(.Note { id }, a.h_.now.notes[i].text, n.text); let _ = a.do(.Renote { note: move n }) }
+        .Say { id, text } => if a.h_.now.note(id) is .Some(i) { let n = a.h_.now.notes[i].clone(); n.text = move text; let _ = a.do(.Renote { note: move n }) }
         .Go { id } => if a.h_.now.note(id) is .Some(i) {
             a.on = .None
             a.noting.on = .Some(id)
@@ -46,13 +44,11 @@ pub fn App.note_on(mut a: App, move what: Noted) {
             a.player.release()
         }
         .Drop { id } => { let _ = a.do(.Unask { id }) }
-        .Called { change } => if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; let _ = q.name.apply_change(change); a.noting.draft = .Some(move q) }
-        .Words { change } => if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; let was = q.field.value.clone(); let _ = q.field.apply_change(change); let (now, caret) = (q.field.value.clone(), q.field.selection.caret); a.noting.draft = .Some(move q); a.naming_typed(.Draft, was, now, .Some(caret)) }
         .Other => if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; if q.asks { q.second = !q.second; q.fresh = true }; a.noting.draft = .Some(move q) }
         .Enter => a.note_keep(true)
         .Typed => a.note_keep(false)
         .Away => { a.noting.draft = .None }
-        .Said => { a.noting.turned = !a.noting.turned }
+        .Said => a.pen_away()
         .Still => {}
     }
 }
@@ -63,16 +59,16 @@ pub fn App.note_box(mut a: App, e: core.Example) {
     a.noting.on = .None
     a.tool = .Select
     let asks = a.subject_open() is .None
-    a.noting.draft = .Some(Draft { at: e, asks, name: ui.TextField {}, field: ui.TextField {}, second: !asks })
+    a.noting.draft = .Some(Draft { at: e, asks, name: "", text: "", second: !asks })
 }
 
 /// The new note goes into the open subject, or into a new one with the name that was typed, as one step of undo. `sure`: also a box without words.
 fn App.note_keep(mut a: App, sure: bool) {
     let .Some(d) = std.mem.take(mut a.noting.draft) else { return }
-    let text = d.field.value.trim().clone()
-    let name = d.name.value.trim().clone()
+    let text = d.text.trim().clone()
+    let name = d.name.trim().clone()
     // Without a name the words are it.
-    if name.is_empty() { name = text.clone() }
+    if name.is_empty() { name = in_one(text) }
     let r: fn(f64) -> f64 = { x => std.f64.round(x) }
     let n = core.Note { id: 0, frame: d.at.frame, x: r(d.at.x), y: r(d.at.y), w: r(d.at.w), h: r(d.at.h), text: text.clone() }
     let to: Option<u64> = a.subject_open()
@@ -92,6 +88,7 @@ fn App.note_keep(mut a: App, sure: bool) {
 fn App.note_before(mut a: App, msg: Msg) {
     if a.noting.draft is .None { return }
     match msg {
+        .Pen { of, .. } => if !(of is .Draft | .DraftName) { a.note_keep(false) }
         .Note { .. } | .Mention { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Pane { .. } | .Slide { .. } => {}
         .List { what } => if what is .Down { .. } { a.note_keep(false) }
         .Subject { what } => if !(what is .Roll { .. } || what is .At { .. } || what is .Gone) { a.note_keep(false) }
@@ -112,11 +109,13 @@ fn App.note_gone(mut a: App) -> bool {
 
 /// What the window does after a message: the keys go to the words.
 fn App.note_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
+    let fresh: Option<Paper> = .None
     if move std.mem.take(mut a.noting.draft) is .Some(d) {
         let q = move d
-        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("picture").child("area").child("stage").child("note-new").child("card").child(if q.second { "words" } else { "name" })) }
+        if q.fresh { q.fresh = false; fresh = .Some(if q.second { .Draft } else { .DraftName }); c.focus(ui.key("window").child("page").child("picture").child("area").child("stage").child("note-new").child("card").child(if q.second { "words" } else { "name" })) }
         a.noting.draft = .Some(move q)
     }
+    if fresh is .Some(w) { a.pen_to(w, !w.long()) }
 }
 
 priv fn paper(part: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(PAPER, part) }
@@ -154,17 +153,20 @@ priv fn App.note_done(a: App, n: core.Note) -> bool { if a.h_.now.subject(n.of) 
 /// Where the words of a new note are typed: under its box, or over it where there is no room. Left, top, width, height.
 fn App.draft_at(a: App) -> Option<(f64, f64, f64, f64)> {
     let .Some(d) = a.noting.draft else { return .None }
-    let tall = if d.asks { 95.0 } else { 63.0 }
     let (l, t) = a.outside(d.at.x, d.at.y)
     let (_, b) = a.outside(d.at.x, d.at.y + d.at.h)
     // Wider as more is written.
-    let w = std.num.min(std.num.clamp(std.num.max(d.field.value.len(), d.name.value.len()).to_f64() * 6.6 + 50.0, 300.0, 480.0), std.num.max(a.wide_at() - 16.0, 100.0))
+    let w = std.num.min(std.num.clamp(std.num.max(d.text.len(), d.name.len()).to_f64() * 6.6 + 50.0, 300.0, 480.0), std.num.max(a.wide_at() - 16.0, 100.0))
+    let tall = (if d.asks { 68.0 } else { 36.0 }) + a.sheet_tall(a.draft_sheet(w)).0
     let top = if b + 8.0 + tall <= a.room() - 4.0 { b + 8.0 } else if t - 8.0 - tall >= 4.0 { t - 8.0 - tall } else { a.room() - tall - 8.0 }
     // In a low picture it makes room for the list of names.
     let list = std.num.min(a.names_in(1000.0).1, 80.0)
     if list > 0.0 && std.num.max(a.room() - top - tall - 6.0, top - 6.0) < list { top = 4.0 }
     .Some((std.num.clamp(l, 8.0, std.num.max(a.wide_at() - w - 8.0, 8.0)), std.num.max(top, 4.0), w, tall))
 }
+
+/// The words of a new note, in a card `wide` points wide.
+fn App.draft_sheet(a: App, wide: f64) -> Sheet { Sheet { of: .Draft, hint: if a.noting.draft is .Some(d) && d.asks { "Anything to know or do here? It can stay empty." } else { "What should your agent know or do here?" }, wide: wide - 12.0, most: std.num.clamp(((a.room() - 110.0) / ROW_TALL).to_i64(), 1, 10).to_u64() } }
 
 /// Is the mouse on the words being typed, or on the list of names? Then it is theirs.
 fn App.on_draft(a: App, x: f64, y: f64) -> bool { for q in [a.draft_at(), a.names_at()] { if q is .Some(r) && x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3 { return true } }; false }
@@ -203,15 +205,13 @@ priv fn note_marks(a: App, mut v: ui.View<Msg>, room: f64) {
     v.stack("note-new", ui.Box { pad: at_pad(r.0, r.1), w: .Hug, h: .Hug }) { mut v =>
         v.col("card", ui.Box { style: card, w: .Fixed { pt: r.2.to_f32() }, h: .Fixed { pt: r.3.to_f32() }, gap: 4.0 }) { mut v =>
             let wide: ui.Sizing = .Fixed { pt: (r.2 - 12.0).to_f32() }
-            let field = ui.FieldSpec { w: wide, h: .Fixed { pt: 28.0 }, font: .Some(small()), style: typing_style(mut v) }
-            let empty = hint_style(mut v)
             if d.asks {
-                v.text_field("name", "What is it?", d.name, ui.FieldSpec { style: if d.name.value.is_empty() { empty } else { field.style }, ..field }) { move change => .Note { what: .Called { change: move change } } }
+                sheet(a, mut v, "name", Sheet { of: .DraftName, hint: "What is it?", wide: r.2 - 12.0, tall: 28.0 })
                 v.on_key(.Enter, ui.Mods {}, .Note { what: .Other })
                 v.on_key(.Tab, ui.Mods {}, .Note { what: .Other })
                 v.on_key(.Escape, ui.Mods {}, .Note { what: .Away })
             }
-            v.text_field("words", if d.asks { "Anything to know or do here? It can stay empty." } else { "What should your agent know or do here?" }, d.field, ui.FieldSpec { style: if d.field.value.is_empty() { empty } else { field.style }, ..field }) { move change => .Note { what: .Words { change: move change } } }
+            sheet(a, mut v, "words", a.draft_sheet(r.2))
             if !name_keys(a, mut v, .Draft) {
                 v.on_key(.Enter, ui.Mods {}, .Note { what: .Enter })
                 v.on_key(.Escape, ui.Mods {}, .Note { what: .Away })
@@ -219,14 +219,11 @@ priv fn note_marks(a: App, mut v: ui.View<Msg>, room: f64) {
                 v.on_key(.Tab, ui.Mods {}, .Note { what: .Other })
             }
             v.on_key(.Tab, ui.Mods { shift: true }, .Note { what: .Other })
-            v.text_box("keys", if a.names_at() is .Some(_) { "Enter takes the name, Escape closes the list." } else if d.asks && !d.second { "Enter goes on, Escape throws it away." } else { "Enter keeps it, Escape throws it away." }, wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT)), font: ui.Font.sized(11.0, 0u8), pad: ui.Insets { left: 3.0 } }))
+            v.text_box("keys", if a.names_at() is .Some(_) { "Enter takes the name, Escape closes the list." } else if d.asks && !d.second { "Enter goes on, Escape throws it away." } else { "Enter keeps it, Shift+Enter starts a line, Escape throws it away." }, wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT)), font: ui.Font.sized(11.0, 0u8), pad: ui.Insets { left: 3.0 } }))
         }
     }
     if a.names_at() is .Some(q) { v.stack("note-names", ui.Box { pad: at_pad(q.0, q.1), w: .Hug, h: .Hug }) { mut v => names_box(a, mut v, q.2, a.names_in(q.3).0) } }
 }
-
-/// A field with nothing in it says what belongs there, and looks like that.
-fn hint_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(FAINT)), radius: 5.0, font: small(), pad: ui.Insets.xy(8.0, 5.0) }) }
 
 /// Under a note's box: its words, or else what it is. An agent's own says who left it.
 priv fn note_tag(a: App, mut v: ui.View<Msg>, n: core.Note, on: bool, room: f64) {
@@ -330,10 +327,8 @@ priv fn note_open(a: App, mut v: ui.View<Msg>, n: core.Note, long: f64) {
             handle_tag(a, mut v, id, 70.0)
             quiet(mut v, "delete", "Delete", 52.0, false, .Note { what: .Drop { id } })
         }
-        let (label, spec) = ("What should your agent know or do here?", ui.FieldSpec { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: if n.text.is_empty() { hint_style(mut v) } else { typing_style(mut v) } })
-        if !own_field(a, mut v, "words", label, .Note { id }, spec) { v.field("words", label, n.text, spec) { move s => .Note { what: .Say { id, text: move s } } } }
-        if name_keys(a, mut v, .Note { id }) { name_list(a, mut v, wide) } else { v.on_key(.Enter, ui.Mods {}, .Note { what: .Said }) }
-        whole_text(a, mut v, n.text, wide, wide - 20.0)
+        sheet(a, mut v, "words", Sheet { of: .Note { id }, hint: "What should your agent know or do here?", wide, least: 2, most: a.room_for_words() })
+        if name_keys(a, mut v, .Note { id }) { name_list(a, mut v, wide) }
         limits_line(a, mut v, id, wide)
     }
 }

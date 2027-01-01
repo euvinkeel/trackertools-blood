@@ -127,10 +127,8 @@ priv fn open_row(a: App, mut v: ui.View<Msg>, long: f64) {
             return
         }
         let room = long - 18.0 - 16.0 - 8.0 - v.measure_text(held, small()).to_f64() - 1.0
-        let st = v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(BRIGHT)), radius: 5.0, font: small(), pad: ui.Insets.xy(8.0, 5.0) })
-        let box: ui.Sizing = .Fixed { pt: room.to_f32() }
-        v.stack("field", ui.Box { w: box, h: .Fixed { pt: 27.0 } }) { mut v =>
-            v.field("name", "Name", if a.h_.now.name.is_empty() && !a.binder.typed { a.titled() } else { a.h_.now.name }, ui.FieldSpec { w: box, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: st }) { move s => .Project { what: .Name { text: move s } } }
+        v.stack("field", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            sheet(a, mut v, "name", Sheet { of: .Project, hint: "Name", wide: room })
             v.on_key(.Enter, ui.Mods {}, .Project { what: .Typed })
         }
         v.text("held", held, words(mut v, FAINT))

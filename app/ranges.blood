@@ -6,7 +6,7 @@ pub enum Clipped {
     Keep, Clear
     Go { id: u64 }, Beside { back: bool }, Drop { id: u64 }
     /// Its name is typed: the keys go there; a key was typed; it is kept; it isn't.
-    Type { id: u64 }, Typed { change: ui.FieldChange }, Named, Unnamed
+    Type { id: u64 }, Named, Unnamed
 }
 
 pub struct Clips {
@@ -44,15 +44,11 @@ pub fn App.clip_on(mut a: App, move what: Clipped) {
             a.on = .None
             a.clips.on = .Some(id)
             if !a.sees(DETAILS) { a.pane_show(DETAILS); a.asks.push(.Panes) }
-            let field = ui.TextField {}
-            field.set(a.h_.now.ranges[i].name)
-            field.select_all()
-            a.clips.typing = .Some(Typing { id, field: move field })
+            a.clips.typing = .Some(Typing { id, text: a.h_.now.ranges[i].name.clone() })
         }
-        .Typed { change } => if move std.mem.take(mut a.clips.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.clips.typing = .Some(move q) }
         .Named => if move std.mem.take(mut a.clips.typing) is .Some(t) && a.h_.now.range(t.id) is .Some(i) {
             let c = a.h_.now.ranges[i].clone()
-            c.name = t.field.value.trim().clone()
+            c.name = t.text.trim().clone()
             if !c.name.is_empty() { a.h_.hold(); let _ = a.do(.Reclip { clip: move c }); let _ = a.h_.let_go() }
         }
         .Unnamed => { a.clips.typing = .None }
@@ -105,11 +101,13 @@ fn App.clip_after(mut a: App) {
 
 /// What the window does after a message: the keys go to the name.
 fn App.clip_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
+    let fresh: Option<u64> = .None
     if move std.mem.take(mut a.clips.typing) is .Some(t) {
         let q = move t
-        if q.fresh { q.fresh = false; c.focus(in_pane(DETAILS).child(a.sheet()).child("ranges").child("open").child("name")) }
+        if q.fresh { q.fresh = false; fresh = .Some(q.id); c.focus(in_pane(DETAILS).child(a.sheet()).child("ranges").child("open").child("name")) }
         a.clips.typing = .Some(move q)
     }
+    if fresh is .Some(id) { a.pen_to(.Range { id }, true) }
 }
 
 /// The left and right end of a range on screen. Never so far out that a number gets too big to draw.
@@ -329,10 +327,9 @@ priv fn range_open(a: App, mut v: ui.View<Msg>, c: core.Clip, long: f64) {
         }
         let (w, h): (ui.Sizing, ui.Sizing) = (.Fixed { pt: wide.to_f32() }, .Fixed { pt: 27.0 })
         if a.clips.typing is .Some(t) {
-            v.text_field("name", "Name", t.field, ui.FieldSpec { w, h, font: .Some(small()), style: typing_style(mut v) }) { move change => .Clip { what: .Typed { change: move change } } }
+            sheet(a, mut v, "name", Sheet { of: .Range { id: t.id }, hint: "Name", wide })
             v.on_key(.Enter, ui.Mods {}, .Clip { what: .Named })
             v.on_key(.Escape, ui.Mods {}, .Clip { what: .Unnamed })
-            v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Clip { what: .Named }) }
         } else {
             v.row("called", ui.Box { style: v.style(ui.Style { bg: .Some(grey(14u8)), hover_bg: .Some(grey(20u8)), radius: 5.0, pad: ui.Insets.xy(8.0, 0.0) }), w, h, align: .Center }) { mut v =>
                 v.text_box("text", shorter(mut v, c.name, wide - 46.0), .Fill, .Hug, words(mut v, BRIGHT))

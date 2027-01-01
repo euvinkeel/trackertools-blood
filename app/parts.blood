@@ -47,8 +47,9 @@ pub fn action(mut v: ui.View<Msg>, key: str, name: str, hint: str, wide: f64, mo
 pub fn words(mut v: ui.View<Msg>, light: u8) -> ui.StyleId { v.style(ui.Style { color: .Some(grey(light)), font: small() }) }
 
 /// As much of a text as fits in `wide` points, with dots after it if some is left out. The package would go on in a second line.
-pub fn shorter(mut v: ui.View<Msg>, text: str, wide: f64) -> str {
-    if v.measure_text(text, small()).to_f64() <= wide { return text.clone() }
+pub fn shorter(mut v: ui.View<Msg>, said: str, wide: f64) -> str {
+    let text = in_one(said)
+    if v.measure_text(text, small()).to_f64() <= wide { return move text }
     let all: Vec<str> = [""]
     for c in text.chars() { let s = all[all.len() - 1].clone(); s.push_char(c); all.push(move s) }
     // The longest that fits, by halves.

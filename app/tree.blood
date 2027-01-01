@@ -9,7 +9,7 @@ pub enum Listed {
     /// Click number `click` was a slow second one on the same name, unless something came after it.
     Slow { id: u64, click: u64 }
     /// The selected object's name is typed in its row; it is kept, or not.
-    Rename, Typed { change: ui.FieldChange }, Named, Unnamed
+    Rename, Named, Unnamed
 }
 
 pub struct Listing {
@@ -28,7 +28,7 @@ pub struct Listing {
 }
 
 /// A name being typed. `fresh`: the keys don't go there yet.
-struct Typing { id: u64, field: ui.TextField, fresh: bool = true }
+struct Typing { id: u64, text: str, fresh: bool = true }
 
 /// A place in the tree: inside `up`, before `next` or else last. `gap`: between rows, above row `gap`, `deep` levels in. Without it, onto `up` itself.
 @derive(Copy, Eq, Show) pub struct Aim { pub up: Option<u64> = .None, pub next: Option<u64> = .None, pub gap: Option<u64> = .None, pub deep: u64 = 0 }
@@ -145,8 +145,7 @@ pub fn App.list_on(mut a: App, move what: Listed) {
         }
         .Slow { id, click } => if click == a.list.clicks && a.on == .Some(id) && a.grab is .Nothing && a.list.mouse is .Some(m) && a.list_hit(m.0, m.1) == .Some((id, Part.Name)) { a.name_start() }
         .Rename => if a.on is .None && a.clips.on is .Some(id) { a.clip_on(.Type { id }) } else { a.name_start() }
-        .Typed { change } => if move std.mem.take(mut a.list.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.list.typing = .Some(move q) }
-        .Named => if move std.mem.take(mut a.list.typing) is .Some(t) { let name = t.field.value.trim().clone(); if !name.is_empty() { a.h_.hold(); let _ = a.do(.Rename { id: t.id, name }); let _ = a.h_.let_go() } }
+        .Named => if move std.mem.take(mut a.list.typing) is .Some(t) { let name = t.text.trim().clone(); if !name.is_empty() { a.h_.hold(); let _ = a.do(.Rename { id: t.id, name }); let _ = a.h_.let_go() } }
         .Unnamed => { a.list.typing = .None }
     }
 }
@@ -187,25 +186,24 @@ priv fn App.name_start(mut a: App) {
     let .Some(i) = a.h_.now.index(id) else { return }
     if !a.sees(OBJECTS) { a.pane_show(OBJECTS); a.asks.push(.Panes) }
     a.list_show(id)
-    let field = ui.TextField {}
-    field.set(a.h_.now.objects[i].name)
-    field.select_all()
-    a.list.typing = .Some(Typing { id, field: move field })
+    a.list.typing = .Some(Typing { id, text: a.h_.now.objects[i].name.clone() })
 }
 
 /// What the list wants from the window after a message: the keys for a name being typed, or time to tell a slow second click from a double one.
 pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     if a.list.slow && a.grab is .Nothing && a.on is .Some(id) { a.list.slow = false; c.after(std.time.millis(450), .List { what: .Slow { id, click: a.list.clicks } }) }
+    let fresh: Option<u64> = .None
     if move std.mem.take(mut a.list.typing) is .Some(t) {
         let q = move t
-        if q.fresh { q.fresh = false; c.focus(in_pane(OBJECTS).child("list").child("typing").child("name")) }
+        if q.fresh { q.fresh = false; fresh = .Some(q.id); c.focus(in_pane(OBJECTS).child("list").child("typing").child("name")) }
         a.list.typing = .Some(move q)
     }
+    if fresh is .Some(id) { a.pen_to(.Row { id }, true) }
     a.note_cmds(mut c)
     a.clip_cmds(mut c)
     a.find_cmds(mut c)
     a.subject_cmds(mut c)
-    a.mention_cmds(mut c)
+    a.pen_cmds(mut c)
 }
 
 /// Every refresh: what was selected somewhere else comes into view, and a row held near the top or bottom scrolls the list.
@@ -348,14 +346,10 @@ priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
         for r in first..end {
             if a.h_.now.objects[open[r]].id != t.id { continue }
             let x = a.list_in(a.h_.now.above(t.id).len()) + 30.0
-            let box: ui.Sizing = .Fixed { pt: (wide - x - 6.0).to_f32() }
-            let tall: ui.Sizing = .Fixed { pt: (each - 2.0).to_f32() }
             v.stack("typing", ui.Box { pad: at_pad(x, top + (r - first).to_f64() * each + 1.0), w: .Hug, h: .Hug }) { mut v =>
-                let st = v.style(ui.Style { bg: .Some(grey(12u8)), color: .Some(grey(240u8)), radius: 3.0, border_w: 1.0, border: .Some(tint(t.id)), font: small(), pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } })
-                v.text_field("name", "Name", t.field, ui.FieldSpec { w: box, h: tall, font: .Some(small()), style: st }) { move change => .List { what: .Typed { change: move change } } }
+                sheet(a, mut v, "name", Sheet { of: .Row { id: t.id }, hint: "Name", wide: wide - x - 6.0, tall: each - 2.0, pad: 4.0, edge: .Some(tint(t.id)) })
                 v.on_key(.Enter, ui.Mods {}, .List { what: .Named })
                 v.on_key(.Escape, ui.Mods {}, .List { what: .Unnamed })
-                v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.List { what: .Named }) }
             }
         }
     }

@@ -292,6 +292,7 @@ fn App.pane_back(mut a: App) -> bool {
 /// The mouse's shape: over something that can be pulled it shows which way.
 pub fn App.pointer(a: App) -> ui.PointerCursor {
     if a.on_end() { return .ResizeEW }
+    if a.pen.over is .Some(_) && a.paned.over is .None && !(a.paned.held is .Rim { .. }) { return .Text }
     match if a.paned.held is .Rim { rim, .. } { Option.Some(rim) } else { a.paned.over } { .Some(.Line { upright, .. }) => if upright { .ResizeEW } else { .ResizeNS }, .Some(.Border { x, .. }) => if x != 0 { .ResizeEW } else { .ResizeNS }, .None => .Default }
 }
 

@@ -1,6 +1,6 @@
 namespace app
 
-fn look_for(mut a: App, text: str) { a.find.field.value = text.clone(); a.find.at = 0 }
+fn look_for(mut a: App, text: str) { a.find.text = text.clone(); a.find.at = 0 }
 fn named_row(a: App, e: Everything, i: u64) -> str { let hits = a.listed(e); if i < hits.len() { e.rows[hits[i].row].name.clone() } else { "" } }
 
 test "every command and setting has its own name and id, one to three known tags, and no key twice" {
@@ -49,7 +49,7 @@ test "the palette does what it says, says why it can't, and remembers what was d
     // A setting opens the settings at it.
     look_for(mut a, "proxy size")
     a.on(.Find { what: .Run })
-    assert !a.find.open && a.sees(SETTINGS) && a.find.seek.value == "Proxy size"
+    assert !a.find.open && a.sees(SETTINGS) && a.find.seek == "Proxy size"
     // They hold nothing back.
     a.on(.Use { tool: .Sketch })
     assert a.tool is .Sketch
@@ -99,7 +99,7 @@ test "typed and clicked as Windows sends it: the palette, then a key for a comma
     let d = desked(opened())
     d.ctrl(107)
     d.types("sketc")
-    assert d.s.a.find.field.value == "sketc" && d.s.a.tool is .Select
+    assert d.s.a.find.text == "sketc" && d.s.a.tool is .Select
     d.key(.Enter)
     assert d.s.a.tool is .Sketch && !d.s.a.find.open
     d.ctrl(44)
