@@ -114,7 +114,7 @@ test "answers make the path, the confidence only decides again, and undo leaves 
     let a = shown()
     click(mut a, .Every { n: 10 })
     let board = std.sync.Mutex.new(jev.Board {})
-    board.with { mut b => b.said = [(1, see(40, 0.9, .Whole)), (1, see(30, 0.1, .Whole)), (1, see(50, 0.5, .Partly)), (1, see(60, 0.9, .Hidden)), (1, see(70, 0.8, .Whole))]; b.failed = [(1, 80)] }
+    board.with { mut b => b.said = [(1, see(40, 0.9, .Whole)), (1, see(30, 0.1, .Whole)), (1, see(50, 0.65, .Partly)), (1, see(60, 0.9, .Hidden)), (1, see(70, 0.8, .Whole))]; b.failed = [(1, 80)] }
     a.jev_trade(board)
     let sum = a.jev.answers[0].sum
     assert sum.gaps == 2 && sum.left == 4 && sum.words() == "3 found, 1 hidden, 1 unsure"
@@ -186,13 +186,13 @@ test "the key is only stars to the window, and what is typed goes where it shoul
 test "the price is in words anyone can read" {
     // Never less than what it may cost.
     for n in [1u64, 7, 60, 300, 3000, 60_000] {
-        let cents = jev.cost(jev.about(n, 3)) * 100.0
-        let words = price(n, 3)
+        let cents = jev.cost(jev.about(n, 3, true)) * 100.0
+        let words = price(n, 3, true)
         if words.starts_with("under") { assert cents < 0.1; continue }
         let said = if words.contains("$$") { std.num.parse_f64(words.split("$$")[1])? * 100.0 } else { std.num.parse_f64(words.split(" ")[2])? }
         assert said >= cents && said < cents * 1.1 + 0.1
     }
-    assert price(1, 1) == "under 0.1 cents"
+    assert price(1, 1, false) == "under 0.1 cents"
 }
 
 test "between two answers it moves the way its sketch does, also when that is drawn again" {

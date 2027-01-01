@@ -44,6 +44,7 @@ test "a shape grown in pieces has the same peaks as asking every frame" (seed: u
         seen.push(if (f + seed % 97) % 41 == 0 { .None } else { .Some(Seen { at: Pose { x, y: 0.0 } }) })
     }
     let p = Path.of(1, 10, move seen)
+    assert Shape { id: 1 }.peak() == 40u8
     let s = Shape { id: 1, first: 10 }
     let turns: u64 = 0
     while !s.grow(p, 60.0, 1080.0, 111) { turns += 1 }
@@ -59,4 +60,14 @@ test "a shape grown in pieces has the same peaks as asking every frame" (seed: u
     }
     // Zoomed far out nothing is missed, only a little widened.
     assert s.most(0, 800) >= s.most(300, 301) && s.most(0, 10) == 0u8
+}
+
+test "one jump doesn't make the rest of a path look slow" {
+    let at: fn(f64) -> u8 = { jump =>
+        let p = Path.of(1, 0, [.Some(Seen { at: Pose { x: f.to_f64() * 8.0 + (if f > 250 { jump } else { 0.0 }), y: 0.0 } }) for f in 0..500u64])
+        let s = Shape { id: 1 }
+        while !s.grow(p, 60.0, 1080.0, 1000) {}
+        s.peak()
+    }
+    assert at(0.0) == at(900.0) && at(0.0) > 120u8 && at(0.0) < 150u8
 }

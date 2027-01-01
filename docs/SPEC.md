@@ -135,7 +135,7 @@ Five parts, always in the same places:
 - **The list** on the left: everything, under what it is inside of, with lines that show it. Click selects, double click goes inside, F2 renames. Drag a row onto another to put it inside, between rows to move it, onto "Video" to take it out. An eye hides something on the picture, a lock keeps the mouse off it.
 - **Settings** on the right: for what is selected, else for the tool in hand and the video. Sliders; one drag is one undo; a double click puts the default back.
 - **Playing** under the picture.
-- **Tracks**: one for the video, the sound and every object, with its name in front. A soft hill in a tracked bar shows how fast the thing moves. Under it, light is found and dark is lost. Folding in the list folds here too.
+- **Tracks**: one for the video, the sound and every object, with its name in front. A tracked bar glows where the thing moves fast, against its own fastest moments. Dark, on a red foot, is lost. Folding in the list folds here too.
 
 The edges between the parts can be dragged, and both sidebars can be hidden. In a small window they give way to the picture. When the picture gets more or less room, because a track is added or a sidebar opens, what you see stays exactly where it is. Only a picture that is shown whole is fitted again.
 
@@ -285,20 +285,29 @@ Jev is TypeSafe's model. It gets pictures and answers with a box. It doesn't fol
 3. Set the start, the end and how often to ask: every 1, 2, 3, 4 frames, or a number of your own.
 4. Press "Find it with Jev". The cost is shown first.
 
-**What is sent.** For each frame, a crop round the sketch, as big as the sketch's box and its padding say, and the crops you took, with the thing outlined. Never the whole frame, unless the sketch's box is that big. If the thing is small in the crop, Jev looks a second time, closer.
+**What is sent.** For each frame, a crop round the sketch, as big as the sketch's box and its padding say, and the crops you took, with the thing outlined. Never the whole frame, unless the sketch's box is that big. If the thing is small in the crop, Jev looks a second time, closer, and also gets the same place 0.05 and 0.1 seconds before and after: a small thing stands out by how it moves.
 
 **Hidden or not.** A box always comes back, also for a thing that isn't there. So Jev is also asked how much of the thing can be seen, and that decides. Confidence sets how sure it must be. It can be changed afterwards without asking again. Between the frames Jev knows, the thing moves the way your sketch does.
 
 **Guess the hidden ones** asks where the thing must be on frames where it can't be seen, with pictures from before and after. It is never done by itself.
 
-**[measured]** On your bunny clip, asked on every second frame, 29 with the bunny in sight and 18 without:
+**All over at once.** No question needs the answer to another. The video is read in six places, and 24 questions are on their way at the same time, so the answers come in all along the timeline.
 
-| Sketch | Found | Half of the boxes within | Hidden frames recognised | Input for each frame |
+**[measured]** On your bunny clip, 29 frames with the bunny in sight and 20 without, three looks, a limit of 50%:
+
+| Sketch | What goes along | Right | Wrong | Hidden frames recognised |
 |---|---|---|---|---|
-| Rough | 25 of 29, one of them wrong | 1.1 pixels | 18 of 18 | 4,180 tokens |
-| Close | 28 of 29 | 0.8 pixels | 16 of 18 | 2,080 tokens |
+| Rough | nothing | 25 | 1 | 18 |
+| Rough | moments before and after | 29 | 0 | 17 |
+| Very rough, two thirds wider again | nothing | 18 | 2 | 19 |
+| Very rough | moments before and after | 27 | 0 | 19 |
+| Close | nothing (it isn't needed) | 28 | 0 | 20 |
 
-At $0.042 for a million tokens, that is less than 2 cents for 100 frames, also with the rough sketch. An answer takes about 0.1 s for each frame, because several are asked at once. One clip isn't proof: try it on others.
+A picture of the differences, and one with the moments in red, green and blue, did worse than the plain frames. Taking out the camera's movement made no clear difference, but the camera hardly moves in this clip.
+
+Your friend's finished video gives a place for the bunny on frames 3 to 130. Against it, half of Jev's boxes are within 1.6 pixels. It also showed that Jev took a pink ball for the bunny on three hidden frames, 52 to 57% sure. So the limit is now 60%. With that, no box was wrong, also on 41 frames that weren't used to choose it.
+
+At $0.042 for a million tokens, 100 frames cost about 6 cents with a rough sketch and 1 cent with a close one. 43 frames with a rough sketch took 2.1 seconds.
 
 Guessing was not clearly better than following the sketch. With the thing painted out, guesses were 8 to 10 pixels off with the close sketch, and the sketch's own motion 5. In the real gaps the guesses were nearer. That is why it is a button of its own.
 

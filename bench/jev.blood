@@ -28,7 +28,7 @@ fn ask_jev(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sy
             while (board.with { mut b => b.job is .Some(_) || b.state is .Asking }) { video.nap(5) }
             let (said, failed, state, tokens) = board.with { mut b => (std.mem.replace(mut b.said, []), b.failed.len(), b.state.clone(), b.tokens - was) }
             let ns = std.sys.Clock.now() - began
-            std.sys.Stdio.eprintln("${if guess { "guesses: " } else { "" }}${said.len()} answers, $failed failed, ${ms(ns)}, $tokens tokens, about ${jev.about(frames.len(), looks.len())} expected, ${jev.cost(tokens)} dollars, $state")
+            std.sys.Stdio.eprintln("${if guess { "guesses: " } else { "" }}${said.len()} answers, $failed failed, ${ms(ns)}, $tokens tokens, about ${jev.about(frames.len(), looks.len(), frames.any({ f => jev.small(looks, path.at(f), ask.room) }))} expected, ${jev.cost(tokens)} dollars, $state")
             for s in said { known.push(s.1) }
         }
         try { std.sys.Stdio.write_out("${std.json.encode(known)}\n")? } catch { std.sys.IoError { .. } => {} }

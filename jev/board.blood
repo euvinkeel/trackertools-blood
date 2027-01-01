@@ -33,5 +33,8 @@ pub struct Board {
 /// What tokens cost, in dollars. Only what is sent costs.
 pub fn cost(tokens: u64) -> f64 { tokens.to_f64() * 0.042 / 1_000_000.0 }
 
-/// The tokens to expect at most for this many frames, with this many looks shown. In a sketch that fits the thing closely, or where it is hidden, Jev looks only once: a third to a half of it. Measured with jev-1.16.
-pub fn about(frames: u64, looks: u64) -> u64 { frames * (3600 + 460 * std.num.min(looks, 5)) }
+/// The tokens to expect at most for this many frames, with this many looks shown. `small`: the thing is small where Jev looks, so it looks twice, and at the moments before and after too. Measured with jev-1.16.
+pub fn about(frames: u64, looks: u64, small: bool) -> u64 { frames * ((if small { 12_300 } else { 1000 }) + 460 * std.num.min(looks, 5)) }
+
+/// Will the thing be small in the picture Jev gets, if the sketch is at `s` with its box? Without a sketch it always is.
+pub fn small(looks: [core.Example], s: Option<core.Seen>, room: f64) -> bool { if s is .Some(s) { std.num.max(s.l + s.r, s.t + s.b) * std.num.max(room, 1.0) > longest(looks) * FAR } else { true } }

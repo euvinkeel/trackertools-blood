@@ -28,12 +28,23 @@ priv fn whole(state: str, names: [str], questions: str) -> str { "{\"model\":\"$
 /// Where is it, and how much of it is to be seen? The parts are `look0` and so on, and `frame`.
 ///
 /// Tried on a bunny ten pixels high in a dark game. A box drawn round the thing in each look did most: without it, Jev took other things for it. A box always comes back, and Jev may be quite sure of a wrong one, so how likely the thing is to be hidden is what tells. Calling something else "not in view" too catches the look-alikes.
-fn question(looks: u64) -> str {
+///
+/// `before` and `after`: how many pictures there are of the same place shortly before and after, `back0` and `on0` and so on, in the order of the video. A small thing stands out by how it moves: in a wide sketch Jev found 27 of 29 with them, and 18 without. A picture of the differences, or one with the moments in red, green and blue, did worse than the plain frames.
+fn question(looks: u64, before: u64, after: u64) -> str {
     let names = ["look$i" for i in 0..looks]
     let refs = ["\"img-$n\"" for n in names]
     let thing = "The thing inside the magenta outline in `examples`"
     names.push("frame")
-    whole("\"examples\":[${listed(refs)}],\"frame\":\"img-frame\"", names, "\"where\":{\"type\":\"box\",\"instructions\":${quoted("$thing, in `frame`.")}},\"view\":{\"type\":\"choice\",\"instructions\":${quoted("$thing: how much of it can be seen in `frame`?")},\"criteria\":{\"visible\":\"All or nearly all of it can be seen.\",\"partly_hidden\":\"Part of it is hidden behind something, or cut off by the edge of the picture.\",\"not_in_view\":\"It cannot be seen, or there is only something else: a thing of another colour, shape or size.\"}}")
+    let state = "\"examples\":[${listed(refs)}],\"frame\":\"img-frame\""
+    let sides: [(str, str, u64); 2] = [("frames_before", "back", before), ("frames_after", "on", after)]
+    for s in sides {
+        if s.2 == 0 { continue }
+        state.push(",\"${s.0}\":[${listed(["\"img-${s.1}$i\"" for i in 0..s.2])}]")
+        for i in 0..s.2 { names.push("${s.1}$i") }
+    }
+    let when = if before > 0 && after > 0 { "`frames_before` and `frames_after` show the same view a moment before and after" } else if before > 0 { "`frames_before` show the same view a moment before" } else { "`frames_after` show the same view a moment after" }
+    let more = if before + after == 0 { "" } else { " $when `frame`, in the order of the video. The thing moves against the scenery." }
+    whole(state, names, "\"where\":{\"type\":\"box\",\"instructions\":${quoted("$thing, in `frame`.$more")}},\"view\":{\"type\":\"choice\",\"instructions\":${quoted("$thing: how much of it can be seen in `frame`?$more")},\"criteria\":{\"visible\":\"All or nearly all of it can be seen.\",\"partly_hidden\":\"Part of it is hidden behind something, or cut off by the edge of the picture.\",\"not_in_view\":\"It cannot be seen, or there is only something else: a thing of another colour, shape or size.\"}}")
 }
 
 /// Where must it be, though it is hidden? `before` and `after`: how many frames away it was last seen, and is seen next. The parts have those names, and `frame`.

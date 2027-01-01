@@ -8,7 +8,7 @@ namespace core
     pub to: u64 = 0
     pub every: u64 = 5
     /// A box counts if Jev is at least this sure, from 0 to 1, that the thing can be seen.
-    pub sure: f64 = 0.5
+    pub sure: f64 = 0.6
     /// How much bigger than the sketch's box the picture is that Jev gets.
     pub room: f64 = 1.5
 }

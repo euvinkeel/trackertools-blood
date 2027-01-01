@@ -59,7 +59,7 @@ test "colours and places come out as they went in" {
 }
 
 test "a question names every picture once in its state and once among its assets" {
-    let v = std.json.Value.parse(question(3))?
+    let v = std.json.Value.parse(question(3, 0, 0))?
     assert v.get("model")?.as_str() == .Some("jev-1.16.0")
     let state = v.get("state")?
     assert state.get("examples")?.len() == 3 && state.get("examples")?.at(2)?.as_str() == .Some("img-look2") && state.get("frame")?.as_str() == .Some("img-frame")
@@ -67,6 +67,9 @@ test "a question names every picture once in its state and once among its assets
     assert assets.len() == 4 && assets.get("img-look0")?.get("part")?.as_str() == .Some("look0")
     assert v.get("questions")?.get("where")?.get("type")?.as_str() == .Some("box")
     assert v.get("questions")?.get("view")?.get("criteria")?.len() == 3
+    let moving = std.json.Value.parse(question(1, 2, 1))?
+    assert moving.get("assets")?.len() == 5 && moving.get("state")?.get("frames_before")?.at(1)?.as_str() == .Some("img-back1") && moving.get("state")?.get("frames_after")?.len() == 1
+    assert std.json.Value.parse(question(1, 0, 2))?.get("state")?.len() == 3
     for text in [riddle(.Some(3), .Some(9)), riddle(.None, .Some(9)), riddle(.Some(3), .None)] { assert std.json.Value.parse(text)?.get("questions")?.len() == 1 }
     let both = std.json.Value.parse(riddle(.Some(3), .Some(9)))?
     assert both.get("state")?.get("after")?.get("frames_later")?.as_u64() == .Some(9) && both.get("assets")?.len() == 3
@@ -125,7 +128,29 @@ test "a key is kept in the app's folder and found again" {
     }
 }
 
-test "what it costs" { assert cost(1_000_000) == 0.042 && about(100, 3) == 498_000 && about(0, 5) == 0 }
+test "what it costs" { assert cost(1_000_000) == 0.042 && about(100, 3, true) == 1_368_000 && about(100, 3, false) == 238_000 && about(0, 5, true) == 0 }
+
+test "the video is read in several places, each frame once" {
+    for n in [0u64, 1, 7, 8, 23, 24, 300] {
+        let all = [f * 3 for f in 0..n]
+        let parts = shared(all)
+        let back: Vec<u64> = []
+        for p in parts { for f in p { back.push(f) } }
+        assert back == all && parts.len() <= 6
+    }
+    assert shared([1, 2, 3]).len() == 1 && shared([f for f in 0..300u64]).len() == 6
+}
+
+test "the moments about a frame stay inside the video" {
+    let m = Film { w: 2, h: 2, hd: true, count: 100, apart: 3 }
+    assert m.moments(50) == [44, 47, 50, 53, 56] && m.moments(0) == [0, 3, 6] && m.moments(4) == [1, 4, 7, 10] && m.moments(99) == [93, 96, 99] && m.moments(95) == [89, 92, 95, 98]
+}
+
+test "how large the sketch is tells whether the thing is small in it" {
+    let look = [core.Example { frame: 0, x: 0.0, y: 0.0, w: 10.0, h: 20.0 }]
+    let at: fn(f64) -> Option<core.Seen> = { r => .Some(core.Seen { at: core.Pose { x: 0.0, y: 0.0 }, l: r, t: r, r, b: r }) }
+    assert small(look, at(100.0), 1.5) && !small(look, at(50.0), 1.5) && small(look, .None, 1.5)
+}
 
 test "what a killed app left behind goes, but not what is under way" {
     provide { std.sys.MemFs } {

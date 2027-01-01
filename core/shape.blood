@@ -2,7 +2,7 @@
 namespace core
 
 /// Level 0 has one value for each frame of the path, each next level the most of four of the last. 255 is as fast as it gets.
-pub struct Shape { pub id: u64, pub turn: u64 = 0, pub first: u64 = 0, levels: Vec<Vec<u8>> = [[]] }
+pub struct Shape { pub id: u64, pub turn: u64 = 0, pub first: u64 = 0, levels: Vec<Vec<u8>> = [[]], counts: Vec<u32> = [] }
 
 /// This many of the picture's heights each second is as fast as it gets.
 priv const FAST: f64 = 1.5
@@ -32,6 +32,8 @@ pub fn Shape.grow(mut s: Shape, p: Path, fps: f64, high: f64, most: u64) -> bool
 
 priv fn Shape.push(mut s: Shape, v: u8) {
     s.levels[0].push(v)
+    if s.counts.is_empty() { s.counts = Vec.filled<u32>(256, 0u32) }
+    s.counts[v.to_u64()] += 1u32
     let k: u64 = 0
     while s.levels[k].len() % 4 == 0 {
         let n = s.levels[k].len()
@@ -41,6 +43,14 @@ priv fn Shape.push(mut s: Shape, v: u8) {
         k += 1
         s.levels[k].push(m)
     }
+}
+
+/// How fast it is at its fastest, leaving out the top three in a hundred: a jump where it was lost would make all the rest look slow. Something that hardly moves isn't made to look quick.
+pub fn Shape.peak(s: Shape) -> u8 {
+    let over = s.done() * 3 / 100
+    let n: u64 = 0
+    for k in 0..s.counts.len() { let v = 255 - k; n += s.counts[v].to_u64(); if n > over { return std.num.max(v, 40).to_u8() } }
+    40u8
 }
 
 /// The most between two frames, give or take an eighth of their distance.

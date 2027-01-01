@@ -109,17 +109,28 @@ fn Pic.scaled(p: Pic, w: u64, h: u64) -> Pic {
     let across = weights(p.w, w)
     let down = weights(p.h, h)
     let half: Vec<f32> = Vec.with_capacity<f32>(w * p.h * 3)
-    for y in 0..p.h { for q in across { for c in 0..3u64 {
-        let v = 0.0
-        for k in 0..q.1.len() { v += p.rgb[(y * p.w + q.0 + k) * 3 + c].to_f64() * q.1[k] }
-        half.push(v.to_f32())
-    } } }
+    for y in 0..p.h {
+        let row = p.rgb[y * p.w * 3..(y + 1) * p.w * 3]
+        for q in across {
+            let (r, g, b) = (0.0f32, 0.0f32, 0.0f32)
+            let i = q.0 * 3
+            for k in q.1 { let v = k.to_f32(); r += row[i].to_f32() * v; g += row[i + 1].to_f32() * v; b += row[i + 2].to_f32() * v; i += 3 }
+            half.push(r)
+            half.push(g)
+            half.push(b)
+        }
+    }
+    // Whole rows at a time: far quicker than a column for each place.
     let rgb: Vec<u8> = Vec.with_capacity<u8>(w * h * 3)
-    for q in down { for i in 0..w * 3 {
-        let v = 0.0
-        for k in 0..q.1.len() { v += half[(q.0 + k) * w * 3 + i].to_f64() * q.1[k] }
-        rgb.push(byte(v))
-    } }
+    let sum = Vec.filled<f32>(w * 3, 0.0f32)
+    for q in down {
+        for k in 0..q.1.len() {
+            let v = q.1[k].to_f32()
+            let row = half[(q.0 + k) * w * 3..(q.0 + k + 1) * w * 3]
+            if k == 0 { for i in 0..w * 3 { sum[i] = row[i] * v } } else { for i in 0..w * 3 { sum[i] += row[i] * v } }
+        }
+        for v in sum { rgb.push((std.num.clamp(v, 0.0f32, 255.0f32) + 0.5f32).to_u8()) }
+    }
     Pic { w, h, rgb: move rgb }
 }
 

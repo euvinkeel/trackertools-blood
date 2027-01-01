@@ -2,14 +2,20 @@
 namespace jev
 
 /// Requests on their way at once.
-priv const TEAM: u64 = 4
+priv const TEAM: u64 = 24
+/// Places in the video that are read at once. The frames asked about are shared out among them, so the answers come in all over the timeline.
+priv const PLACES: u64 = 6
 /// In a picture this many times as long as the thing, Jev finds roughly where it is, but often misses by its own size. So it looks twice: the second time closely, round its first answer.
-priv const FAR: f64 = 8.0
+const FAR: f64 = 8.0
 /// How long the picture of the second look is, in sizes of the thing.
 priv const CLOSE: f64 = 6.0
 /// Pixels along the longer side of a close picture, and of a wide one.
 priv const NEARBY: u64 = 560
 priv const WIDE: u64 = 1120
+/// The moments before and after that go along when the thing is small, this many seconds apart, and how large they are beside a close picture.
+priv const SIDES: u64 = 2
+priv const APART: f64 = 0.05
+priv const ASIDE: u64 = 280
 /// So likely hidden after the first look, it isn't worth a second.
 priv const ENOUGH: f64 = 0.6
 /// So likely hidden, it is called hidden. Below that Jev is unsure, and how sure must be enough is the owner's to say.
@@ -40,11 +46,12 @@ pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools
     let _ = std.sync.Atomic.into_inner(move serial)
 }
 
-/// One frame to ask about. `pic` shows `on`, which is `first` with room for a closer look round anything in it. For a guess: the pictures of when it was last and next seen.
-struct Shot { frame: u64, first: Area, on: Area, pic: Pic, before: Option<u64>, after: Option<u64> }
+/// One frame to ask about. `pic` shows `on`, which is `first` with room for a closer look round anything in it. `back` and `next` show the same place before and after, in the order of the video. For a guess: the pictures of when it was last and next seen.
+struct Shot { frame: u64, first: Area, on: Area, pic: Pic, back: Vec<Pic> = [], next: Vec<Pic> = [], before: Option<u64>, after: Option<u64> }
 
 /// The size of the thing, as the owner drew it.
-fn Job.size(j: Job) -> f64 { let n = 4.0; for e in j.looks { n = std.num.max(n, std.num.max(e.w, e.h)) }; n }
+fn Job.size(j: Job) -> f64 { longest(j.looks) }
+fn longest(looks: [core.Example]) -> f64 { let n = 4.0; for e in looks { n = std.num.max(n, std.num.max(e.w, e.h)) }; n }
 
 /// Where the sketch is on frame `f`, or on the nearest frame it is on. Without one: round the nearest thing known.
 fn Job.whereabouts(j: Job, f: u64) -> Option<core.Seen> {
@@ -97,14 +104,15 @@ priv fn work(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, too
         b.version += 1
     }
     let tally = std.sync.Mutex.new(Tally {})
-    let (w, high, hd) = reel.with { mut r => (r.info.width / 2 * 2, r.info.height / 2 * 2, r.info.hd) }
-    let film = Film { w, h: high, hd }
-    let marked = if frames.is_empty() || w < 2 || high < 2 { [] } else { examples(board, reel, tools, j, frames, film) }
-    if !marked.is_empty() {
+    let (w, high, hd, count, rate) = reel.with { mut r => (r.info.width / 2 * 2, r.info.height / 2 * 2, r.info.hd, r.frames.len(), r.frames.rate()) }
+    let film = Film { w, h: high, hd, count, apart: std.num.max(std.f64.round(rate * APART).to_u64(), 1) }
+    if !frames.is_empty() && w >= 2 && high >= 2 {
         let line = std.sync.Channel.new<Shot>(TEAM)
         scope {
-            let feed = fork { shoot(board, reel, tools, j, frames, film, tally, line) }
-            std.tasks.par_for(Vec.filled<u8>(TEAM, 0u8)) { _ => ask(board, h, key, j, marked, tally, line, serial) }
+            let feed = fork { std.tasks.par_for(shared(frames)) { some => shoot(board, reel, tools, j, some, film, tally, line) }; line.close() }
+            // Cut out while the first frames are read.
+            let marked = examples(board, reel, tools, j, frames, film)
+            if marked.is_empty() { line.close() } else { std.tasks.par_for(Vec.filled<u8>(TEAM, 0u8)) { _ => ask(board, h, key, j, marked, tally, line, serial) } }
             feed.join_ok()
         }
         std.sync.Channel.release(move line)
@@ -121,7 +129,7 @@ priv fn work(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, too
 }
 
 /// The video's frames, as FFmpeg gives them.
-@derive(Copy) priv struct Film { w: u64, h: u64, hd: bool }
+@derive(Copy) struct Film { w: u64, h: u64, hd: bool, count: u64, apart: u64 }
 priv fn Film.all(m: Film) -> Area { Area { x: 0, y: 0, w: m.w, h: m.h } }
 
 /// What goes along with every question, by its frame: the looks, or for guesses, the frames beside those that are asked about. The thing is marked in each. Empty if one can't be read.
@@ -134,8 +142,11 @@ priv fn examples(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>,
         for i in 0..known.len() { if used[i] { shown.push(known[i]) } }
     } else { for i in 0..std.num.min(j.looks.len(), 5) { shown.push(j.looks[i]) } }
     let size = j.size()
-    let out: Vec<(u64, Vec<u8>)> = []
-    read(board, reel, tools, [e.frame for e in shown], film) { f, px =>
+    let done = std.sync.Mutex.new<Vec<(u64, Vec<u8>)>>([])
+    let all = [e.frame for e in shown]
+    // The looks are few and far apart.
+    let parts: Vec<Vec<u64>> = if j.guess { shared(all) } else { [[f] for f in all] }
+    std.tasks.par_for(parts) { some => read(board, reel, tools, some, film) { f, px =>
         for e in shown {
             if e.frame != f { continue }
             let side = std.num.max(e.w, e.h) * 3.0
@@ -145,10 +156,13 @@ priv fn examples(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>,
             let (a, b) = fitted(on.w, on.h, long)
             let pic = cut(px, film.w, film.h, on, film.hd).scaled(a, b)
             pic.outlined(on, e)
-            out.push((f, pic.jpeg()))
+            let made = pic.jpeg()
+            done.with { mut d => d.push((f, move made)) }
         }
         true
-    }
+    } }
+    let out = std.sync.Mutex.into_inner(move done)
+    out.sort_by { (a: (u64, Vec<u8>), b: (u64, Vec<u8>)) -> Ordering => a.0.cmp(b.0) }
     if out.len() == shown.len() { out } else { [] }
 }
 
@@ -156,21 +170,64 @@ priv fn examples(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>,
 priv fn Job.far(j: Job, on: Area) -> bool { on.long().to_f64() > j.size() * FAR }
 priv fn Job.detail(j: Job, on: Area) -> u64 { if j.far(on) { WIDE } else { NEARBY } }
 
+/// `frames` in as many parts as are read at once, each in one piece. Few frames aren't worth it.
+fn shared(frames: [u64]) -> Vec<Vec<u64>> {
+    let n = std.num.clamp(frames.len() / 4, 1, PLACES)
+    [[frames[k] for k in frames.len() * i / n..frames.len() * (i + 1) / n] for i in 0..n]
+}
+
+/// The frames that show how things move about `f`, in order, with `f` itself.
+fn Film.moments(m: Film, f: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..SIDES * 2 + 1 { let g = f + i * m.apart; if g >= SIDES * m.apart && (i == SIDES || g - SIDES * m.apart < m.count) { out.push(g - SIDES * m.apart) } }
+    out
+}
+
+/// A frame that is being put together from its moments.
+priv struct Part_ { frame: u64, first: Area, on: Area, needs: Vec<u64>, pics: Vec<Pic> }
+
 /// Cuts out what has to be asked about, one after the other.
 priv fn shoot(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, j: Job, frames: [u64], film: Film, tally: std.sync.Mutex<Tally>, line: std.sync.Channel<Shot>) needs { std.sys.Process, std.tasks.Tasks } {
     let known = j.known_boxes()
     let all = film.all()
-    read(board, reel, tools, frames, film) { f, px =>
-        if (tally.with { mut t => t.over }) { return false }
-        let .Some(s) = j.whereabouts(f) else { return true }
+    let parts: Vec<Part_> = []
+    let want: Vec<u64> = []
+    for f in frames {
+        let .Some(s) = j.whereabouts(f) else { continue }
         let first = searched(s, j.ask.room, j.size(), all)
-        let on = if !j.guess && j.far(first) { first.grown((j.size() * CLOSE / 2.0).to_u64() + 1, all) } else { first }
-        let (a, z) = beside(known, f)
-        let before: Option<u64> = if a is .Some(i) { .Some(known[i].frame) } else { .None }
-        let after: Option<u64> = if z is .Some(i) { .Some(known[i].frame) } else { .None }
-        line.send(Shot { frame: f, first, on, pic: cut(px, film.w, film.h, on, film.hd), before, after }) is .Ok(_)
+        let far = !j.guess && j.far(first)
+        let needs: Vec<u64> = if far { film.moments(f) } else { [f] }
+        for g in needs { want.push(g) }
+        parts.push(Part_ { frame: f, first, on: if far { first.grown((j.size() * CLOSE / 2.0).to_u64() + 1, all) } else { first }, needs: move needs, pics: [] })
     }
-    line.close()
+    want.sort_u64()
+    want.dedup()
+    // The first one that isn't whole yet. Those after it that need this frame as well are close behind.
+    let at: u64 = 0
+    read(board, reel, tools, want, film) { g, px =>
+        if (tally.with { mut t => t.over }) { return false }
+        for i in at..parts.len() {
+            if parts[i].needs[0] > g { break }
+            if parts[i].needs.contains(g) { let p = cut(px, film.w, film.h, parts[i].on, film.hd); parts[i].pics.push(move p) }
+        }
+        while at < parts.len() && parts[at].pics.len() == parts[at].needs.len() {
+            let f = parts[at].frame
+            let back: Vec<Pic> = []
+            let next: Vec<Pic> = []
+            let pic: Option<Pic> = .None
+            let k: u64 = 0
+            let pics = std.mem.replace(mut parts[at].pics, [])
+            pics.reverse()
+            while true { let p = pics.pop() catch { std.NotFound { .. } => break }; let n = parts[at].needs[k]; if n < f { back.push(move p) } else if n > f { next.push(move p) } else { pic = .Some(move p) }; k += 1 }
+            let (a, z) = beside(known, f)
+            let before: Option<u64> = if a is .Some(i) { .Some(known[i].frame) } else { .None }
+            let after: Option<u64> = if z is .Some(i) { .Some(known[i].frame) } else { .None }
+            let (first, on) = (parts[at].first, parts[at].on)
+            at += 1
+            if move pic is .Some(pic) { if !(line.send(Shot { frame: f, first, on, pic: move pic, back: move back, next: move next, before, after }) is .Ok(_)) { return false } }
+        }
+        true
+    }
 }
 
 /// Hands on each of `frames`, which are in order, until it is told to stop or `each` says so.
@@ -227,12 +284,15 @@ priv fn Shot.parts(s: Shot, marked: [(u64, Vec<u8>)], on: Area, long: u64) -> Ve
     for i in 0..marked.len { out.push(Part { name: "look$i", jpeg: marked[i].1.clone() }) }
     let (a, b) = fitted(on.w, on.h, long)
     out.push(Part { name: "frame", jpeg: s.pic.part(s.on, on).scaled(a, b).jpeg() })
+    let (a, b) = fitted(on.w, on.h, std.num.min(long, if long == NEARBY { ASIDE } else { WIDE }))
+    for i in 0..s.back.len() { out.push(Part { name: "back$i", jpeg: s.back[i].part(s.on, on).scaled(a, b).jpeg() }) }
+    for i in 0..s.next.len() { out.push(Part { name: "on$i", jpeg: s.next[i].part(s.on, on).scaled(a, b).jpeg() }) }
     out
 }
 
 /// Asks where it is, and how much of it is to be seen; twice if it is small in the picture. Returns what the last picture showed as well.
 priv fn look(board: std.sync.Mutex<Board>, h: Home, key: str, serial: std.sync.Atomic<u64>, j: Job, s: Shot, marked: [(u64, Vec<u8>)]) -> (Reply, Area) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let request = question(marked.len)
+    let request = question(marked.len, s.back.len(), s.next.len())
     let first = post(board, h, key, serial, request, s.parts(marked, s.first, j.detail(s.first)))
     let .Said { a } = first else { return (first, s.first) }
     if !j.far(s.first) || a.hidden > ENOUGH { return (first, s.first) }
