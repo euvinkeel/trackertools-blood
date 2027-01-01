@@ -148,6 +148,9 @@ test "the prompt says what, where, and what there is to read" {
     for f in [3u64, 40] { let _ = a.do(.Ask { note: core.Note { id: 0, of: 1, frame: f, x: 0.0, y: 0.0, w: 9.0, h: 9.0, text: "here" } }) }
     a.h_.now.name = "Cut"
     a.h_.now.in_ = .Some(10)
+    a.mcp = "C:/a b/tt-mcp.exe"
+    assert a.prompt(0).contains(" If you don't have these tools, run \"C:\\a b\\tt-mcp.exe\" --help first")
+    a.mcp = ""
     let said = a.prompt(0)
     assert said.contains("(project \"Cut\") with open_video, then call subject with subject: 1 to read my annotation: 2 notes, Sketch 1 and Sketch 2. Take it") && said.contains(" Only frames 10 to 99 matter to me. I am")
     for r in [(20u64, 30u64), (40, 50)] { let _ = a.do(.Clip { clip: core.Clip { id: 0, name: a.h_.now.range_name(), first: r.0, last: r.1 } }) }

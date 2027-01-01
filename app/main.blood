@@ -9,6 +9,15 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.tasks.PoolTasks, win.Os, win.Mine, ui.WindowHost } {
         let args = std.os.args()
         let root = store.home()
+        // An agent that has only this file asks it what to do. No window for that.
+        if kit.asked(args) is .Some(q) {
+            let own = (try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }).replace("\\", "/")
+            let bad = kit.unfold(own, root)
+            let place = kit.place(root, own)
+            win.talk()
+            let text = "${if bad is .Some(why) { "$why\n\n" } else { "" }}${kit.answer(q, place.mcp, place.user)}"
+            return if (try { std.sys.Stdio.write_out(std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }) { 0u8 } else { 1u8 }
+        }
         let _ = win.Os.timer_fine(1)
         defer { let _ = win.Os.timer_normal(1) }
         let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? ""), keys: find.Keys.parse(first_keys(), std.sys.Fs.read_text("$root/keys.txt") ?? ""), paned: Paned.parse(std.sys.Fs.read_text("$root/panes.txt") ?? "") }
@@ -22,6 +31,7 @@ pub fn main() -> u8 {
         let damaged = kit.unfold(own, root)
         let brain = track.home(root, own)
         let place = kit.place(root, own)
+        a.mcp = place.mcp.clone()
         let box = std.sync.Mutex.new(kit.Board {})
         defer { let _ = std.sync.Mutex.into_inner(move box) }
         let shop = store.Store {}

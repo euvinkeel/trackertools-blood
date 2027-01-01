@@ -1,0 +1,34 @@
+/// What both programs say to an agent that has only the file and starts it with `--help`: how to connect, and the whole guide.
+namespace kit
+
+/// What was asked for on the command line. None: nothing of this, so the program does its work.
+pub enum Ask { Help, Connect { who: str } }
+
+pub fn asked(args: [str]) -> Option<Ask> {
+    if args.len == 0 { return .None }
+    let same: fn(str, str) -> bool = { a, b => std.text.eq_ignore_ascii_case(a, b) }
+    for w in ["--help", "-help", "-h", "-?", "/?", "help", "--agents", "--mcp"] { if same(args[0], w) { return .Some(.Help) } }
+    if same(args[0], "--connect") || same(args[0], "connect") { return .Some(.Connect { who: if args.len > 1 { args[1].clone() } else { "" } }) }
+    .None
+}
+
+/// The answer. `mcp`: the program agents talk to, `user`: the owner's folder.
+pub fn answer(ask: Ask, mcp: str, user: str) -> str needs { std.sys.Fs } {
+    match ask {
+        .Help => {
+            let cut: u64 = 0
+            for i in 0..mcp.len() { if mcp.byte(i) == 47u8 { cut = i } }
+            let guide = std.sys.Fs.read_text("${mcp[0..cut]}/AGENTS.md") ?? ""
+            "${words_for_agents(mcp)}${if guide.is_empty() { "" } else { "\n----\n\n$guide" }}"
+        }
+        .Connect { who } => {
+            let all = agents_of(user)
+            for a in all { if std.text.eq_ignore_ascii_case(a.name, who) {
+                if a.on { return "trackertools is on ${a.name}'s list already. If you don't have its tools, reload your MCP servers or start ${a.name} again.\n" }
+                return if a.join(mcp) is .Some(why) { "$why\n" } else { "trackertools is on ${a.name}'s list now: ${a.file.replace("/", "\\")}. Reload your MCP servers, or start ${a.name} again. Then you have its tools; begin with open_video.\n" }
+            } }
+            let names: Vec<str> = [a.name.clone() for a in all]
+            "${if who.is_empty() { "Say which agent to connect" } else { "$who isn't one this can connect" }}. On this computer it can connect: ${if names.is_empty() { "none" } else { std.text.join(names, ", ") }}. For any other, do it yourself:\n\n${words_for_agents(mcp)}"
+        }
+    }
+}

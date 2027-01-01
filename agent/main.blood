@@ -9,6 +9,11 @@ pub fn main() -> u8 {
         let own = (try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }).replace("\\", "/")
         let brain = track.home(root, own)
         let place = kit.place(root, own)
+        let args = std.os.args()
+        let ask = kit.asked(args)
+        // Started by hand, with nobody to talk to.
+        if ask is .None && args.is_empty() && std.sys.Stdio.is_tty(0) { ask = .Some(.Help) }
+        if ask is .Some(q) { let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(kit.answer(q, place.mcp, place.user)))?; true } catch { std.sys.IoError { .. } => false }; return 0u8 }
         let box = std.sync.Mutex.new(kit.Board {})
         defer { let _ = std.sync.Mutex.into_inner(move box) }
         try {
@@ -49,7 +54,7 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
         let t2 = fork { track.seek(board, reel, tools) }
         let t3 = fork { watch(dir, mark, board) }
         if !none { desk.hand(board, mark) }
-        if owed is .Some(id) { desk.work(board); let _ = session.reply_tool(id, mcp.Tool.Result.text(desk.about(board))) }
+        if owed is .Some(id) { desk.work(board); let _ = session.reply_tool(id, mcp.Tool.Result.text("${desk.about(board)}${desk.advice()}")) }
         while true {
             let event: Option<mcp.Event> = try { runner.next(mut session)? } catch { mcp.stdio.Error { .. } => .None }
             match move event {

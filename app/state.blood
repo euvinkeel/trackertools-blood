@@ -110,6 +110,8 @@ pub enum Msg {
 pub struct App {
     pub settings: Settings
     pub name: str = ""
+    /// The program that agents talk to.
+    mcp: str = ""
     pub frames: core.Frames = core.Frames { at: [] }
     pub player: core.Player = core.Player {}
     pub lens: core.Lens = core.Lens {}

@@ -3,6 +3,13 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.25, 2027-01-01
+
+- An AI agent that has only the file finds its own way: `trackertools.exe --help` tells it how to connect, and gives it the whole guide. No window opens.
+- `--connect Antigravity`, or Codex or Cursor, puts trackertools on that program's list. Without a name it only says which are on the computer.
+- Agents get your instructions with the first video they open, also in programs that don't show them when they connect.
+- "Copy prompt" says what to do if the agent isn't connected yet.
+
 ## 0.24, 2027-01-01
 
 - Close-ups in a demo keep their place. One that loses its thing for a moment no longer goes and comes back somewhere else.

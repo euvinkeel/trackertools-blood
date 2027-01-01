@@ -6,9 +6,10 @@ trackertools finds out where things are in a video, on every frame: a face, a ca
 
 The server is `tt-mcp.exe` in this folder. It talks over stdio and takes no arguments. Its name is `trackertools`.
 
-- Codex: `codex mcp add trackertools -- "<this folder>\tt-mcp.exe"`
+- Codex, Antigravity, Cursor: `"<this folder>\tt-mcp.exe" --connect Antigravity`, or the other name. It adds one entry and changes nothing else.
+- Codex, by hand: `codex mcp add trackertools -- "<this folder>\tt-mcp.exe"`
 - Claude Code: `claude mcp add trackertools -s user -- "<this folder>\tt-mcp.exe"`
-- Antigravity: `%USERPROFILE%\.gemini\config\mcp_config.json`, under `mcpServers`: `"trackertools": { "command": "<this folder>\\tt-mcp.exe", "args": [] }`
+- Antigravity, by hand: `%USERPROFILE%\.gemini\config\mcp_config.json`, under `mcpServers`: `"trackertools": { "command": "<this folder>\\tt-mcp.exe", "args": [] }`
 
 Reload your servers, or start again.
 

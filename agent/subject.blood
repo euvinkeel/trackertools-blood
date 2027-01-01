@@ -141,7 +141,7 @@ fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails {
     joined(out, " ")
 }
 
-/// When to use which tool, the first time it starts on a subject.
+/// What it is here for and when to use which tool: once, with the first project it opens. Not every program shows its agent what the server says when it connects.
 fn Desk.advice(mut d: Desk) -> str {
     if d.me.advised { return "" }
     d.me.advised = true

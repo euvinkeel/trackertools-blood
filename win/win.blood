@@ -16,6 +16,8 @@ pub shareable extern service Os {
     fn dialog_error() -> u32 = "CommDlgExtendedError"
     fn active_window() -> u64 = "GetActiveWindow"
     fn message(owner: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
+    fn stream(which: u32) -> u64 = "GetStdHandle"
+    fn attach(process: u32) -> i32 = "AttachConsole"
     fn disk_free(path: u64, mut free: u64, total: u64, all_free: u64) -> i32 = "GetDiskFreeSpaceExW"
     fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
     fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
@@ -47,6 +49,9 @@ pub shareable extern service Os {
     file_offset: u16 = 0, file_extension: u16 = 0, default_extension: u64 = 0, data: u64 = 0, hook: u64 = 0, template: u64 = 0
     reserved: u64 = 0, reserved2: u32 = 0, flags_ex: u32 = 0
 }
+
+/// Lets a program without a terminal write to the one it was started from, unless its words go somewhere already.
+pub fn talk() needs { Os } { let out = Os.stream(0xFFFFFFF5u32); if out == 0 || out == 0xFFFFFFFFFFFFFFFF { let _ = Os.attach(0xFFFFFFFFu32) } }
 
 priv fn block(bytes: u64) -> u64 needs { Os } { Os.alloc(0, bytes, 0x3000, 4) }
 priv fn unblock(at: u64) needs { Os } { let _ = Os.release(at, 0, 0x8000) }

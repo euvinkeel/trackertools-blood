@@ -85,6 +85,29 @@ test "only agents that are here are found, and joining keeps a copy" {
     }
 }
 
+test "started with --help it tells everything, and with --connect it goes on one agent's list" {
+    assert asked([]) is .None && asked(["C:/v/clip.mp4"]) is .None && asked(["--headless"]) is .None && asked(["/?"]) is .Some(.Help) && asked(["--HELP"]) is .Some(.Help)
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path().replace("\\", "/")
+        std.sys.Fs.make_dir_all("$dir/program")?
+        std.sys.Fs.make_dir_all("$dir/.gemini")?
+        std.sys.Fs.make_dir_all("$dir/.cursor")?
+        let mcp = "$dir/program/tt-mcp.exe"
+        assert answer(.Help, mcp, dir).contains("open_video")
+        std.sys.Fs.write_atomic("$dir/program/AGENTS.md", std.bytes.of_str("You are here for your eyes."))?
+        let all = answer(.Help, mcp, dir)
+        assert all.contains("--connect Antigravity") && all.ends_with("You are here for your eyes.")
+        // Without a name nothing is changed.
+        assert answer(.Connect { who: "" }, mcp, dir).contains("can connect: Antigravity, Cursor.")
+        assert answer(.Connect { who: "codex" }, mcp, dir).starts_with("codex isn't one") && !agents_of(dir)[0].on
+        assert answer(.Connect { who: "antigravity" }, mcp, dir).contains("list now")
+        assert agents_of(dir)[0].on && !agents_of(dir)[1].on
+        assert answer(.Connect { who: "Antigravity" }, mcp, dir).contains("already")
+    }
+}
+
 test "a part is asked for once" {
     let b = Board {}
     b.want(.Dots); b.want(.Dots); b.want(.Film)
