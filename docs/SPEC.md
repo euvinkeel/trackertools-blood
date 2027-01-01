@@ -135,7 +135,7 @@ Five parts, always in the same places:
 - **The list** on the left: everything, under what it is inside of, with lines that show it. Click selects, double click goes inside, F2 renames. Drag a row onto another to put it inside, between rows to move it, onto "Video" to take it out. An eye hides something on the picture, a lock keeps the mouse off it.
 - **Settings** on the right: for what is selected, else for the tool in hand and the video. Sliders; one drag is one undo; a double click puts the default back.
 - **Playing** under the picture.
-- **Tracks**: one for the video, the sound and every object, with its name in front. A tracked bar glows where the thing moves fast, against its own fastest moments. Dark, on a red foot, is lost. Folding in the list folds here too.
+- **Tracks**: one for the video, the sound and every object, with its name in front. A tracked bar glows where the thing moves fast, against its own fastest moments. How much is Contrast, in the video's settings. Dark, on a red foot, is lost. Folding in the list folds here too.
 
 The edges between the parts can be dragged, and both sidebars can be hidden. In a small window they give way to the picture. When the picture gets more or less room, because a track is added or a sidebar opens, what you see stays exactly where it is. Only a picture that is shown whole is fitted again.
 

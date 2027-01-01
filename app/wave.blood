@@ -57,7 +57,7 @@ pub struct Strip {
 }
 
 /// What one row was painted from.
-@derive(Copy, Eq) struct Row_ { id: u64 = 0, first: u64 = 0, last: u64 = 0, turn: u64 = 0, done: u64 = 0, faint: bool = false }
+@derive(Copy, Eq) struct Row_ { id: u64 = 0, first: u64 = 0, last: u64 = 0, turn: u64 = 0, done: u64 = 0, faint: bool = false, glow: f64 = 0.0 }
 
 pub struct Easel { shapes: Vec<core.Shape> = [], rows: Vec<Row_> = [], w: u64 = 0, h: u64 = 0, scale: f64 = 0.0, pub px: Vec<u8> = [], at: u64 = 0 }
 
@@ -82,7 +82,7 @@ pub fn Easel.paint(mut e: Easel, mut a: App, scale: f64, now: u64) -> (bool, boo
     for row in from..end {
         let i = r.all[row]
         let id = a.h_.now.objects[i].id
-        let q = Row_ { id, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last }
+        let q = Row_ { id, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, glow: a.settings.glow }
         q.faint = a.h_.now.objects[i].hidden || (if a.within is .Some(w) { id != w && !a.h_.now.above(id).contains(w) } else { false })
         if a.h_.now.objects[i].tracked() && a.paths.index(id) is .Some(k) {
             any = true
@@ -156,6 +156,8 @@ priv fn Easel.row(mut e: Easel, a: App, i: u64, q: Row_, top: u64, empty: bool) 
     let peak = e.shapes[s].peak().to_f64()
     let all = 255.0 * dim
     let (base, lost, blank) = ((0.85f64 * all).to_u8(), (0.86f64 * all).to_u8(), (0.7f64 * all).to_u8())
+    // How bright the slowest and the fastest are. Without contrast they are the same.
+    let (low, high) = (0.55 - 0.45 * q.glow, 0.55 + 0.45 * q.glow)
     for k in 0..v.len() {
         let x = from + k
         if v[k] < 2u32 {
@@ -170,10 +172,11 @@ priv fn Easel.row(mut e: Easel, a: App, i: u64, q: Row_, top: u64, empty: bool) 
         // The shape holds roots, so slow movement counts. Here the eye needs the difference.
         let part = std.num.min(sum.to_f64() / n.to_f64() / peak, 1.0)
         let up = part * part
-        // Still: the bar's own dark colour. Fast: its full colour, and a little white.
-        let mix: fn(u32, f64) -> u8 = { c, up => (c.to_f64() + (255.0 - c.to_f64()) * 0.2 * up * up).to_u8() }
-        let ink = (mix(hue & 255u32, up), mix(hue >> 8 & 255u32, up), mix(hue >> 16 & 255u32, up))
-        let much = (0.82 * up * all).to_u8()
+        // Still: its colour, dark. Fast: its full colour, and a little white.
+        let (lit, white) = (low + (high - low) * up, 0.3 * q.glow * up * up)
+        let mix: fn(u32, f64, f64) -> u8 = { c, lit, white => (c.to_f64() * lit * (1.0 - white) + 255.0 * white).to_u8() }
+        let ink = (mix(hue & 255u32, lit, white), mix(hue >> 8 & 255u32, lit, white), mix(hue >> 16 & 255u32, lit, white))
+        let much = (0.9 * all).to_u8()
         for y in t..b - foot { e.dot(x, top + y, ink, much) }
         for y in b - foot..b { e.dot(x, top + y, light, base) }
     }

@@ -251,3 +251,7 @@ test "its settings draw in every state, wide and narrow" {
         }
     }
 }
+
+test "the contrast of the bars is kept between visits" {
+    assert Settings.parse(Settings { glow: 0.35, ..Settings {} }.text()).glow == 0.35 && Settings.parse("glow 7\n").glow == 1.0 && Settings.parse("").glow == Settings {}.glow
+}

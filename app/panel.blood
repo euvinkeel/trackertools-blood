@@ -45,6 +45,8 @@ priv fn video_settings(a: App, mut v: ui.View<Msg>, long: f64) {
     named(mut v, "pictures", "When pictures can't keep up", "", long)
     choice(mut v, "paces", ["Skip some", "Show every one"], if a.settings.pace is .Fast { 0 } else { 1 }, long) { i => .Pace { to: if i == 0 { .Fast } else { .Every } } }
     switch(mut v, "slices", "Sound while scrubbing", a.settings.slices, long, .Slices)
+    named(mut v, "bars", "Movement on the timeline's bars", "", long)
+    setting(a, mut v, "glow", "Contrast", percent(a.settings.glow), .Glow, long)
 }
 
 priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
