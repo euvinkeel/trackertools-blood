@@ -148,7 +148,8 @@ fn Desk.export(d: Desk, call: mcp.Tool.Call) -> str needs { std.sys.Fs } fails {
     let (text, end) = match a.format {
         "json" => (core.as_json(d.now, d.paths, o.id, from), ".json")
         "blender" => (core.for_blender(o.name, from, d.now.track(d.paths, o.id)), " for Blender.json")
-        _ => fail No.No { why: "format is \"json\" or \"blender\"." }
+        "premiere" => (core.for_premiere(o.name, from, o.id, d.now.track(d.paths, o.id)), " for Premiere.json")
+        _ => fail No.No { why: "format is \"json\", \"premiere\" or \"blender\"." }
     }
     let .Some(t) = text else { fail No.No { why: "${called(o)} has no motion yet." } }
     let .Some(file) = store.free_file(d.path, o.name, end) else { fail No.No { why: "There are too many exports beside the video." } }

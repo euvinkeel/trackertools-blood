@@ -31,6 +31,6 @@ pub fn hands() -> Vec<mcp.Tool> fails { mcp.Error } {
         edits(tool("delete", "Deletes an object. What was inside it stays where it is.", OBJECT, "\"object\"")?)
         edits(tool("undo", "Takes back your last change since the video was opened. Changes the owner made since then stay.", "", "")?)
         reads(tool("path", "Tells where an object is: which frames it was seen on, only guessed on or not found on, and a table of its middle, box, scale and angle.", "$OBJECT,\"first\":{\"type\":\"integer\"},\"last\":{\"type\":\"integer\"},\"every\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Every how many frames a row. Left out: about 60 rows.\"}", "\"object\"")?)
-        tool("export", "Saves an object's whole motion as a file beside the video and tells its name. json: every frame with place, box, scale, angle and whether it was seen. blender: what the owner's Blender add-on pastes. Nothing is written over.", "$OBJECT,\"format\":{\"type\":\"string\",\"enum\":[\"json\",\"blender\"]}", "\"object\"")?
+        tool("export", "Saves an object's whole motion as a file beside the video and tells its name. json: every frame with place, box, scale, angle and whether it was seen. blender: what the owner's Blender add-on pastes. premiere: what the EditKit Facecam Follow panel in Adobe Premiere loads. Nothing is written over.", "$OBJECT,\"format\":{\"type\":\"string\",\"enum\":[\"json\",\"blender\",\"premiere\"]}", "\"object\"")?
     ]
 }

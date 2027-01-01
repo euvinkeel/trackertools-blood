@@ -19,12 +19,13 @@ pub fn App.motion(a: App, path: str) -> Option<(str, str)> {
     .Some((text, a.count(i, keys.len())))
 }
 
-/// Saves the selected object beside the video as `clip - Paint 1.json`. Nothing already there is written over.
-fn save_json(mut a: App, path: str) needs { std.sys.Fs } {
+/// Saves the selected object beside the video as `clip - Paint 1.json`, or ` for Premiere.json`. Nothing already there is written over.
+fn save_json(mut a: App, path: str, premiere: bool) needs { std.sys.Fs } {
     let .Some(id) = a.on else { return }
     let .Some(i) = a.h_.now.index(id) else { return }
-    let .Some(text) = core.as_json(a.h_.now, a.paths, id, a.source(path)) else { a.trouble = .Some("There is no motion to save yet."); return }
-    let .Some(file) = store.free_file(path, a.h_.now.objects[i].name, ".json") else { return }
+    let made = if premiere { core.for_premiere(a.h_.now.objects[i].name, a.source(path), id, a.h_.now.track(a.paths, id)) } else { core.as_json(a.h_.now, a.paths, id, a.source(path)) }
+    let .Some(text) = made else { a.trouble = .Some("There is no motion to save yet."); return }
+    let .Some(file) = store.free_file(path, a.h_.now.objects[i].name, if premiere { " for Premiere.json" } else { ".json" }) else { return }
     let ok = try { std.sys.Fs.write_atomic(file, text)?; true } catch { std.sys.IoError { .. } => false }
     let name = file[(last(file, 47u8) ?? 0)..file.len()].clone()
     if ok { a.note = "Saved beside the video: $name" } else { a.trouble = .Some("Can't save $name beside the video.") }

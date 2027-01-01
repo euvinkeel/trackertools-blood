@@ -50,7 +50,7 @@ pub enum Msg {
     /// Into the selected object, or the one under the mouse on the timeline; up one level; or to one of those above, or the whole video.
     Into, Dive { x: f64, y: f64 }, Up, Within { id: Option<u64> }
     /// The selected object's motion, to the clipboard for Blender or to a file.
-    Copy, Save
+    Copy, Save, Premiere
     /// Something in Jev's settings.
     Jev { what: Query }
     /// Something on the setup screen.
@@ -58,7 +58,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -461,6 +461,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Retry => a.asks.push(.Retry)
         .Copy => if ready && a.on is .Some(_) { a.asks.push(.Copy) }
         .Save => if ready && a.on is .Some(_) { a.asks.push(.Save) }
+        .Premiere => if ready && a.on is .Some(_) { a.asks.push(.Premiere) }
         .Free => if a.on is .Some(id) { a.out_of(id) }
         .Undo => { if a.h_.undo() { a.check_on(); a.work() } }
         .Redo => { if a.h_.redo() { a.check_on(); a.work() } }

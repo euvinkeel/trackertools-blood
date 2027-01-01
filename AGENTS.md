@@ -21,6 +21,7 @@ Track things in videos. Read `docs/SPEC.md` first: it holds the owner's decision
 - `bench CLIP CACHE dots …` and `bench CLIP CACHE pattern …` run the trackers without a window. `TT_PYTHON` and `TT_WEIGHTS` point them, and the app, at a CoTracker that is already installed.
 - There are two CoTrackers that do the same: `track/worker.py`, and `track/brain` in Blood, a program of its own (`tools/blood build brain.main -o build/tt-brain.exe`, beside the app). Blood's is used when it and its files are there. `TT_BRAIN=python` or `blood` forces one, and `TT_RUNTIME` is the folder with `onnxruntime.dll` and `DirectML.dll`. A change to one belongs in the other too.
 - What the owner would notice goes into `CHANGELOG.md`, in plain words, before a new exe is given out: a new version on top, or more lines under today's. Then run `tools/news`, which puts it into the app.
+- The file for Premiere (`core.for_premiere`) is what a friend's panel reads. Ask before changing it.
 - The text for Blender is agreed with the euvinvse add-on. Tell it before changing `core.for_blender`.
 - `tools/pack` builds all the programs and makes the one file to give away: `build/share/trackertools.exe`. A new file the app needs beside it goes there too.
 - `TT_FFMPEG=none` makes the app see only an FFmpeg of its own, and `TT_KIT_URL=http://…` gets every download from a server of yours. With those, a `TT_DATA_DIR` and a made-up `USERPROFILE`, this PC is like a new one. Without the made-up one, Connect would write into the owner's own Codex.

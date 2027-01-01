@@ -60,6 +60,32 @@ pub fn for_blender(name: str, s: Source, keys: [(u64, Seen)]) -> Option<str> {
     .Some("{\n  \"format\": \"trackertools-motion\",\n  \"version\": 1,\n  \"name\": $title,\n  \"from\": \"subject\",\n  \"used\": 1,\n  \"pixel_centre\": 0.5,\n  \"source\": { \"path\": $path, \"width\": ${short(s.width, 4)}, \"height\": ${short(s.height, 4)}, \"fps\": [$a, $b], \"frame_count\": ${s.grid(s.frames.len() - 1) + 1} },\n  \"rotation\": true,\n  \"reference_frame\": ${s.grid(keys[0].0)},\n  \"smoothing_seconds\": { \"position\": 0, \"rotation\": 0 },\n  \"follow\": {\n    \"keys\": [\n$go\n    ]\n  },\n  \"stabilize\": {\n    \"centred\": true,\n    \"keys\": [\n$hold\n    ]\n  }\n}\n")
 }
 
+/// Text for the friends' panel in Premiere: "cotrack.tracks", version 3, which the first trackertools wrote. Their panel reads exactly this, so nothing here changes without asking them.
+///
+/// Frames count from the file's first one, on an even grid at `fps`, so frame / fps is the time in the video. A frame the thing wasn't seen on is left out, as an empty place could be read as 0, 0. `bounds` is the box: its middle, width and height.
+pub fn for_premiere(name: str, s: Source, id: u64, keys: [(u64, Seen)]) -> Option<str> {
+    if keys.len == 0 { return .None }
+    let cols: [str; 5] = ["", "", "", "", ""]
+    let before: Option<u64> = .None
+    for k in keys {
+        let f = s.grid(k.0)
+        if before == .Some(f) { continue }
+        let end = if before is .Some(_) { ", " } else { "" }
+        before = .Some(f)
+        let q = k.1
+        cols[0].push("$end$f")
+        cols[1].push("$end${short(q.at.x, 3)}")
+        cols[2].push("$end${short(q.at.y, 3)}")
+        cols[3].push("$end\"ok\"")
+        cols[4].push("$end[${short(q.at.x + (q.r - q.l) / 2.0, 3)}, ${short(q.at.y + (q.b - q.t) / 2.0, 3)}, ${short(q.l + q.r, 3)}, ${short(q.t + q.b, 3)}]")
+    }
+    let count = s.grid(s.frames.len() - 1) + 1
+    let fps = s.fps.0.to_f64() / s.fps.1.to_f64()
+    let parts = s.path.replace("\\", "/").split("/")
+    let file = std.json.encode(parts[parts.len() - 1])
+    .Some("{\n  \"format\": \"cotrack.tracks\",\n  \"version\": 3,\n  \"generator\": \"trackertools\",\n  \"coordinates\": { \"units\": \"source pixels\", \"origin\": \"top-left\" },\n  \"video\": { \"name\": $file, \"width\": ${short(s.width, 4)}, \"height\": ${short(s.height, 4)}, \"fps\": ${short(fps, 9)}, \"frameCount\": $count, \"durationSeconds\": ${short(count.to_f64() / fps, 4)} },\n  \"subjects\": [{\n    \"id\": $id,\n    \"name\": ${std.json.encode(name)},\n    \"track\": {\n      \"frame\": [${cols[0]}],\n      \"x\": [${cols[1]}],\n      \"y\": [${cols[2]}],\n      \"status\": [${cols[3]}],\n      \"bounds\": [${cols[4]}]\n    },\n    \"trackers\": []\n  }]\n}\n")
+}
+
 /// Every frame of an object as plain JSON, for scripts: its place, box, size against where it began, angle, and whether it was seen or only guessed.
 pub fn as_json(p: Project, paths: Paths, id: u64, s: Source) -> Option<str> {
     let .Some(i) = p.index(id) else { return .None }

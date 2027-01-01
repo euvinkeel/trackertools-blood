@@ -337,6 +337,7 @@ The likely split: the model says **what and roughly where** on a few frames, and
 ## 10. Getting the motion out
 
 - **Copy for Blender** (Ctrl+C), in the format your Blender add-on already reads. Frames where the thing wasn't seen are left out, and Blender goes straight between their neighbours.
+- **Save for Premiere** writes `clip - Name for Premiere.json` beside the video, in the format the friends' panel in Premiere loads (`cotrack.tracks`, version 3, the first trackertools' own). Frames where the thing wasn't seen are left out. See `docs/PREMIERE.md`.
 - **Save JSON** puts every frame in a file beside the video, with what was seen and what was guessed. It never writes over a file.
 
 **[measured]** A tracked cursor was copied from the window, pasted with your add-on in Blender 5.3, and stood in the middle of the picture in all four frames that were rendered.

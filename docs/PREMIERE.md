@@ -230,7 +230,13 @@ What we have that these mostly don't: small things that vanish and come back, sk
 - Locked in the middle or soft, and how much zoom, differs from case to case: these are settings in the panel, not questions.
 - Only one input clip at a time. A timeline cut into pieces is not a goal.
 
-## The one question for the friend
+## What the friends answered (2026-12-31)
+- Premiere 27.0.0, UXP 9.4.0, Windows 11.
+- **They keep their own panel**, which already runs in Premiere (read-only so far). It loads `cotrack.tracks` version 3 or their own `editkit.facecam.handoff` version 1. The first is the format the first trackertools exported. So we only save that file, and don't build a panel.
+- Their timeline is cut into pieces of one long recording, for example 2.3 s from 12:17 into the file. Some pieces are full screen at Scale 100. That is the panel's work: frame / fps in our file is the time in the source video, which is also what Premiere's keyframes use. One whole-file track serves all pieces.
+- They say Premiere hides the controls of opacity masks from plugins; Position, Scale and Crop are open.
+
+## Answered: the question for the friend
 Which Premiere version (Help > About)? It needs 25.6 or newer. The friend uses Windows, so our app runs there.
 
 ## Sources

@@ -25,7 +25,7 @@ Reload your servers, or start again.
 5. `status` with `wait_seconds: 45`, again and again until nothing is left to follow.
 6. Check: `look` with `object` on 8 to 16 frames spread over the clip. Never say it worked before you looked.
 7. Where it is wrong, correct that frame: paint it again with `object`, show another look, or `pin` it. Then go to 5.
-8. `path` gives the numbers. `export` writes a file beside the video: `json`, or `blender` for Blender.
+8. `path` gives the numbers. `export` writes a file beside the video: `json`, `blender` for Blender, or `premiere` for the EditKit panel in Premiere.
 
 ## Good to know
 
