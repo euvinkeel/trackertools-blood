@@ -1,0 +1,367 @@
+/// Notes for an AI agent: a box on a frame and what is to be done there. Copied, one says all an agent needs; agents also find them in the project.
+///
+/// A new note isn't in the project before its words are typed. So it is one step of undo, and no agent finds half of one.
+namespace app
+
+pub enum Noted {
+    /// The note's words are `text` now.
+    Say { id: u64, text: str }
+    Copy { id: u64 }, CopyAll, Go { id: u64 }, Drop { id: u64 }
+    /// Takes away all that are done.
+    Clear
+    /// A new note's words: a key was typed; they are done and the note is copied, or only kept.
+    Words { change: ui.FieldChange }, Enter, Typed
+    /// Enter in the sidebar: copies the note too.
+    Said { id: u64 }
+    /// A key that does nothing here, and nothing elsewhere either.
+    Still
+}
+
+pub struct Noting {
+    /// The note in hand.
+    pub on: Option<u64> = .None
+    /// What `Ask.Tell` copies.
+    pub text: str = ""
+    /// The new note being typed.
+    draft: Option<Draft> = .None
+    /// Where on the ruler a flag was pressed. Until the mouse leaves that place it is a click.
+    flag: Option<f64> = .None
+    /// Turns when Enter is pressed in the sidebar: the words there are a new field then, which gives the keys back to the app.
+    turned: bool = false
+}
+
+/// A box that gets its words now. `fresh`: the keys don't go there yet.
+struct Draft { at: core.Example, field: ui.TextField, fresh: bool = true }
+
+/// Like paper. No object has this colour.
+pub const PAPER: u32 = 0xE4D5AE
+/// For so many frames before and after its own, a note's box is there faintly.
+priv const NEAR: u64 = 15
+
+pub fn App.note_on(mut a: App, move what: Noted) {
+    match move what {
+        .Say { id, text } => if a.h_.now.note(id) is .Some(i) { let n = a.h_.now.notes[i].clone(); n.text = move text; let _ = a.do(.Renote { note: move n }) }
+        .Copy { id } => if a.h_.now.note(id) is .Some(i) && !a.h_.now.notes[i].text.trim().is_empty() { a.noting.text = a.note_words([a.h_.now.notes[i].clone()]); a.asks.push(.Tell) }
+        .CopyAll => { let all = a.open_notes(); if !all.is_empty() { a.noting.text = a.note_words(all); a.asks.push(.Tell) } }
+        .Go { id } => if a.h_.now.note(id) is .Some(i) {
+            a.on = .None
+            a.noting.on = .Some(id)
+            a.player.scrub(a.frames, a.h_.now.notes[i].frame)
+            a.player.release()
+        }
+        .Drop { id } => { let _ = a.do(.Unask { id }) }
+        .Clear => {
+            a.h_.hold()
+            for n in a.h_.now.notes.clone() { if n.done { let _ = a.do(.Unask { id: n.id }) } }
+            let _ = a.h_.let_go()
+        }
+        .Words { change } => if move std.mem.take(mut a.noting.draft) is .Some(d) { let q = move d; let _ = q.field.apply_change(change); a.noting.draft = .Some(move q) }
+        .Enter => if a.note_keep() is .Some(id) { a.note_on(.Copy { id }) }
+        .Typed => { let _ = a.note_keep() }
+        .Said { id } => { a.noting.turned = !a.noting.turned; a.note_on(.Copy { id }) }
+        .Still => {}
+    }
+}
+
+/// A box was drawn with the note tool. Its words are typed right there.
+pub fn App.note_box(mut a: App, e: core.Example) {
+    a.on = .None
+    a.noting.on = .None
+    a.tool = .Select
+    a.noting.draft = .Some(Draft { at: e, field: ui.TextField {} })
+}
+
+/// The new note goes into the project, if it says anything, as one step of undo. Its number.
+fn App.note_keep(mut a: App) -> Option<u64> {
+    let .Some(d) = std.mem.take(mut a.noting.draft) else { return .None }
+    let text = d.field.value.trim().clone()
+    if text.is_empty() { return .None }
+    let id = a.h_.now.next
+    let r: fn(f64) -> f64 = { x => std.f64.round(x) }
+    if !a.do(.Ask { note: core.Note { id: 0, frame: d.at.frame, x: r(d.at.x), y: r(d.at.y), w: r(d.at.w), h: r(d.at.h), text } }) { return .None }
+    a.on = .None
+    a.noting.on = .Some(id)
+    .Some(id)
+}
+
+/// Before every message. Whatever is done elsewhere keeps the note that was being typed. Only looking around doesn't.
+fn App.note_before(mut a: App, msg: Msg) {
+    if a.noting.draft is .None { return }
+    match msg {
+        .Note { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } => {}
+        .List { what } => if what is .Down { .. } { let _ = a.note_keep() }
+        .Track { what } => if what is .Down { .. } { let _ = a.note_keep() }
+        _ => { let _ = a.note_keep() }
+    }
+}
+
+/// After every message: a note is let go when an object is selected, or when it is gone.
+fn App.note_after(mut a: App) { if a.noting.on is .Some(id) && (a.on is .Some(_) || a.h_.now.note(id) is .None) { a.noting.on = .None } }
+
+/// Takes the selected note away. False if there is none.
+fn App.note_gone(mut a: App) -> bool {
+    let .Some(id) = a.noting.on else { return false }
+    a.noting.on = .None
+    a.do(.Unask { id })
+}
+
+/// What the window does after a message: the keys go to the words.
+fn App.note_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
+    if move std.mem.take(mut a.noting.draft) is .Some(d) {
+        let q = move d
+        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("picture").child("stage").child("note-new").child("card").child("words")) }
+        a.noting.draft = .Some(move q)
+    }
+}
+
+/// Those nobody is at yet.
+fn App.open_notes(a: App) -> Vec<core.Note> {
+    let out: Vec<core.Note> = []
+    for n in a.h_.now.notes { if !n.done && n.taken.is_empty() && !n.text.trim().is_empty() { out.push(n.clone()) } }
+    out
+}
+
+/// `0:03.65`, for someone who knows nothing about frames.
+priv fn App.at_time(a: App, f: u64) -> str {
+    let us = std.num.max(a.frames.time(f) - a.frames.time(0), 0)
+    let part = us % 1_000_000 / 10_000
+    "${core.clock(us)}.${if part < 10 { "0" } else { "" }}$part"
+}
+
+priv fn full_stop(s: str) -> str {
+    let t = s.trim()
+    for end in [".", "!", "?"] { if std.text.ends_with(t, end) { return t.clone() } }
+    "$t."
+}
+
+priv fn App.note_place(a: App, n: core.Note) -> str { "frame ${n.frame} (${a.at_time(n.frame)}), box [${n.x.to_i64()}, ${n.y.to_i64()}, ${(n.x + n.w).to_i64()}, ${(n.y + n.h).to_i64()}]" }
+
+/// What an agent that knows nothing needs to know to do these.
+pub fn App.note_words(a: App, all: [core.Note]) -> str {
+    let file = if a.doc.file.is_empty() { a.h_.now.video.clone() } else { a.doc.file.clone() }
+    let what = if !a.doc.file.is_empty() { "" } else if !a.h_.now.name.is_empty() { " (project \"${a.h_.now.name}\")" } else if a.binder.n > 0 && (a.binder.many || a.binder.n > 1) { " (project ${a.binder.n})" } else { "" }
+    let open = "Use the trackertools MCP tools. Open \"$file\"$what with open_video."
+    let (first, last) = (a.h_.now.in_ ?? 0, a.h_.now.out ?? (std.num.max(a.frames.len(), 1) - 1))
+    let range = if a.h_.now.in_ is .None && a.h_.now.out is .None { "" } else { " Only frames $first to $last matter to me." }
+    let end = "I am working in the same project, so leave my other things alone."
+    if all.len() == 1 {
+        let n = all[0]
+        return "$open My note ${n.id} is on ${a.note_place(n)} in pixels of the video: ${full_stop(n.text)}$range Take the note with the tool `note` first, do it, check it with look, then mark it done with one sentence for me. $end"
+    }
+    let out = "$open I left ${all.len()} notes there, each with a box in pixels of the video.$range\n"
+    for n in all { out = "$out- Note ${n.id}, ${a.note_place(n)}: ${full_stop(n.text)}\n" }
+    "${out}For each one: take it with the tool `note` first, do it, check it with look, then mark it done with one sentence for me. $end"
+}
+
+/// Who is at it, or what was said about it. Empty while it waits.
+priv fn note_state(n: core.Note) -> str { if n.done { if n.said.is_empty() { "Done" } else { n.said.clone() } } else if !n.taken.is_empty() { "${n.taken} is on it" } else { "" } }
+
+priv fn paper(part: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(PAPER, part) }
+priv fn check(mut c: ui.canvas.Ctx, x: f64, y: f64, ink: ui.Color) { let st = ui.canvas.StrokeStyle { width: 1.6, ink, caps: ui.CAP_ROUND }; c.line(pt(x - 3.5, y), pt(x - 1.0, y + 2.8), st); c.line(pt(x - 1.0, y + 2.8), pt(x + 3.8, y - 3.0), st) }
+
+/// A note's number, on paper while it waits. Done, it is a check mark.
+priv fn note_number(mut v: ui.View<Msg>, n: core.Note) {
+    if n.done { v.canvas("number", ui.Size { w: 18.0, h: 17.0 }) { mut c, _ => check(mut c, 9.0, 8.5, paper(0.75)) }; return }
+    let wait = n.taken.is_empty()
+    let font = ui.Font.sized(11.0, 2u8)
+    let text = "${n.id}"
+    let wide = std.num.max(v.measure_text(text, font).to_f64() + 9.0, 18.0)
+    let st = v.style(ui.Style { bg: .Some(if wait { paper() } else { ui.Color.clear() }), border_w: if wait { 0.0 } else { 1.0 }, border: .Some(paper(0.7)), radius: 4.0, pad: ui.Insets { top: 1.5 } })
+    v.stack("number", ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 17.0 } }) { mut v => v.text_box("text", text, .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(if wait { ui.Color.srgb(40u8, 34u8, 20u8, 1.0) } else { paper() }), font, text_align: .Some(.Center) })) }
+}
+
+/// Four lines, dark underneath, so they show on any picture.
+priv fn note_edge(a: App, mut c: ui.canvas.Ctx, x: f64, y: f64, w: f64, h: f64, wide: f64, part: f64) {
+    let (l, t) = a.outside(x, y)
+    let (r, b) = a.outside(x + w, y + h)
+    for st in [ui.canvas.StrokeStyle { width: (wide + 2.0).to_f32(), ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.4 * part.to_f32()) }, ui.canvas.StrokeStyle { width: wide.to_f32(), ink: paper(part.to_f32()) }] {
+        c.line(pt(l - 1.0, t), pt(r + 1.0, t), st)
+        c.line(pt(r, t), pt(r, b), st)
+        c.line(pt(r + 1.0, b), pt(l - 1.0, b), st)
+        c.line(pt(l, b), pt(l, t), st)
+    }
+}
+
+/// The note whose edge is at `x`, `y` on screen.
+fn App.note_edge_at(a: App, x: f64, y: f64) -> Option<u64> {
+    for n in a.h_.now.notes {
+        if n.frame != a.seen() { continue }
+        let (l, t) = a.outside(n.x, n.y)
+        let (r, b) = a.outside(n.x + n.w, n.y + n.h)
+        let out = x > l - 5.0 && x < r + 5.0 && y > t - 5.0 && y < b + 5.0
+        let deep = x > l + 5.0 && x < r - 5.0 && y > t + 5.0 && y < b - 5.0
+        if out && !deep { return .Some(n.id) }
+    }
+    .None
+}
+
+/// Where the words of a new note are typed: under its box, or over it where there is no room. Left, top, width, height.
+priv const WRITE: f64 = 62.0
+fn App.draft_at(a: App) -> Option<(f64, f64, f64, f64)> {
+    let .Some(d) = a.noting.draft else { return .None }
+    let (l, t) = a.outside(d.at.x, d.at.y)
+    let (_, b) = a.outside(d.at.x, d.at.y + d.at.h)
+    // Wider as more is written.
+    let w = std.num.min(std.num.clamp(d.field.value.len().to_f64() * 6.6 + 50.0, 300.0, 480.0), std.num.max(a.wide_at() - 16.0, 100.0))
+    let top = if b + 8.0 + WRITE <= a.room() - 4.0 { b + 8.0 } else if t - 8.0 - WRITE >= 4.0 { t - 8.0 - WRITE } else { a.room() - WRITE - 8.0 }
+    .Some((std.num.clamp(l, 8.0, std.num.max(a.wide_at() - w - 8.0, 8.0)), std.num.max(top, 4.0), w, WRITE))
+}
+
+/// Is the mouse on the words being typed? Then it is theirs.
+fn App.on_draft(a: App, x: f64, y: f64) -> bool { if a.draft_at() is .Some(r) { x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3 } else { false } }
+
+/// The notes of this frame, on the picture.
+priv fn note_marks(a: App, mut v: ui.View<Msg>, room: f64) {
+    let f = a.seen()
+    let all = ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }
+    for n in a.h_.now.notes {
+        let far = core.gap(n.frame, f)
+        if far > NEAR { continue }
+        let on = a.noting.on == .Some(n.id)
+        v.stack_at("note", n.id, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("edge", all) { mut c, _ => note_edge(a, mut c, n.x, n.y, n.w, n.h, if on && far == 0 { 2.0 } else { 1.25 }, (if n.done { 0.4 } else { 0.95 }) * (if far == 0 { 1.0 } else { 0.35 * (1.0 - far.to_f64() / (NEAR + 1).to_f64()) })) }
+            if far == 0 { note_tag(a, mut v, n, on, room) }
+        }
+    }
+    let .Some(d) = a.noting.draft else { return }
+    let .Some(r) = a.draft_at() else { return }
+    v.canvas("note-box", all) { mut c, _ => note_edge(a, mut c, d.at.x, d.at.y, d.at.w, d.at.h, 2.0, 1.0) }
+    let card = v.style(ui.Style { bg: .Some(grey(34u8)), radius: 7.0, border_w: 1.0, border: .Some(paper(0.55)), pad: ui.Insets.all(6.0), shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.35 })
+    v.stack("note-new", ui.Box { pad: at_pad(r.0, r.1), w: .Hug, h: .Hug }) { mut v =>
+        v.col("card", ui.Box { style: card, w: .Fixed { pt: r.2.to_f32() }, h: .Fixed { pt: r.3.to_f32() }, gap: 4.0 }) { mut v =>
+            let wide: ui.Sizing = .Fixed { pt: (r.2 - 12.0).to_f32() }
+            v.text_field("words", "What should your agent do here?", d.field, ui.FieldSpec { w: wide, h: .Fixed { pt: 28.0 }, font: .Some(small()), style: typing_style(mut v) }) { move change => .Note { what: .Words { change: move change } } }
+            v.on_key(.Enter, ui.Mods {}, .Note { what: .Enter })
+            v.on_key(.Escape, ui.Mods {}, .Note { what: .Typed })
+            // It would go inside something.
+            v.on_key(.Tab, ui.Mods {}, .Note { what: .Still })
+            v.on_input_masked(ui.InputMask.of(.Blur)) { move _ => .Send(.Note { what: .Typed }) }
+            v.text_box("keys", "Enter copies it for your agent, Escape only keeps it.", wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT)), font: ui.Font.sized(11.0, 0u8), pad: ui.Insets { left: 3.0 } }))
+        }
+    }
+}
+
+/// Under a note's box: its number, and its words or what became of it.
+priv fn note_tag(a: App, mut v: ui.View<Msg>, n: core.Note, on: bool, room: f64) {
+    let state = note_state(n)
+    let text = shorter(mut v, if state.is_empty() { n.text } else { state }, std.num.min(a.wide_at() - 50.0, 260.0))
+    let long = v.measure_text(text, small()).to_f64() + 44.0
+    let (l, _) = a.outside(n.x, n.y)
+    let (_, b) = a.outside(n.x, n.y + n.h)
+    let press = a.tool is .Select
+    let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(24u8, 23u8, 21u8, if n.done { 0.7 } else { 0.9 })), hover_bg: if press { .Some(grey(58u8)) } else { .None }, radius: 6.0, border_w: 1.0, border: .Some(paper(if on { 0.95 } else if n.done { 0.18 } else { 0.35 })), pad: ui.Insets { left: 4.0, top: 0.0, right: 8.0, bottom: 0.0, specified: true } })
+    v.stack("place", ui.Box { pad: at_pad(std.num.clamp(l, 4.0, std.num.max(a.wide_at() - long, 4.0)), std.num.clamp(b + 5.0, 4.0, std.num.max(room - 28.0, 4.0))), w: .Hug, h: .Hug }) { mut v =>
+        v.row("tag", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 7.0 }) { mut v =>
+            note_number(mut v, n)
+            v.text("words", text, v.style(ui.Style { color: .Some(if n.done { grey(SOFT) } else if state.is_empty() { grey(240u8) } else { paper() }), font: small() }))
+        }
+        if press { v.on_click(.Note { what: .Go { id: n.id } }) }
+    }
+}
+
+/// The flag on the ruler under the mouse. Where there are more, the one after the one in hand.
+fn App.flag_at(a: App, x: f64, y: f64) -> Option<u64> {
+    if y < CACHE + RULER - 16.0 || y >= CACHE + RULER { return .None }
+    let best: Option<u64> = .None
+    let passed = false
+    for n in a.h_.now.notes {
+        let at = a.lens.x(n.frame.to_f64())
+        if at < -1.0 || x < at - 3.0 || x > at + 9.0 { continue }
+        if best is .None || passed { best = .Some(n.id) }
+        passed = a.noting.on == .Some(n.id)
+    }
+    best
+}
+
+/// A press on a flag goes to its note. Pulled on from there, it scrubs as everywhere on the ruler.
+fn App.flag_press(mut a: App, x: f64, y: f64) -> bool {
+    a.noting.flag = .None
+    let .Some(id) = a.flag_at(x, y) else { return false }
+    a.note_on(.Go { id })
+    a.noting.flag = .Some(x)
+    a.grab = .Scrub
+    true
+}
+/// Is this still that click?
+fn App.flag_rests(mut a: App, x: f64) -> bool {
+    if a.noting.flag is .Some(p) && std.f64.abs(x - p) < 5.0 { return true }
+    a.noting.flag = .None
+    false
+}
+
+/// Where notes are, on the timeline's ruler: a flag for each, only its outline once it is done.
+priv fn note_ticks(a: App, mut v: ui.View<Msg>) {
+    let at: Vec<(f64, bool, bool)> = []
+    let over: Option<u64> = if a.grab is .Nothing && a.tracks.mouse is .Some(m) { a.flag_at(m.0, m.1) } else { .None }
+    for n in a.h_.now.notes {
+        let x = a.lens.x(n.frame.to_f64())
+        if x >= -1.0 && x <= a.lanes() { at.push((std.f64.floor(x) + 0.75, n.done, a.noting.on == .Some(n.id) || over == .Some(n.id))) }
+    }
+    let foot = CACHE + RULER - 1.0
+    for k in 0..(at.len() + 39) / 40 {
+        v.stack_at("flags", k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("flags", ui.Size { w: a.lanes().to_f32(), h: (foot + 1.0).to_f32() }) { mut c, _ =>
+                for q in at[k * 40..std.num.min((k + 1) * 40, at.len())] {
+                    let ink = if q.2 { grey(253u8) } else { paper(if q.1 { 0.6 } else { 1.0 }) }
+                    let st = ui.canvas.StrokeStyle { width: 1.25, ink }
+                    c.line(pt(q.0, foot - 13.0), pt(q.0, foot), ui.canvas.StrokeStyle { width: 1.5, ink })
+                    if q.1 { c.line(pt(q.0, foot - 12.4), pt(q.0 + 7.5, foot - 12.4), st); c.line(pt(q.0 + 7.5, foot - 13.0), pt(q.0 + 7.5, foot - 6.0), st); c.line(pt(q.0 + 7.5, foot - 6.6), pt(q.0, foot - 6.6), st) }
+                    else { c.line(pt(q.0, foot - 9.5), pt(q.0 + 8.0, foot - 9.5), ui.canvas.StrokeStyle { width: 7.0, ink }) }
+                }
+            }
+        }
+    }
+}
+
+/// The notes and their words, in the sidebar. False if there is nothing to show.
+priv fn notes_panel(a: App, mut v: ui.View<Msg>, long: f64) -> bool {
+    if a.h_.now.notes.is_empty() { return false }
+    group(mut v, "notes", "Notes for agents")
+    let done: u64 = 0
+    // The one in hand is on top, so it is in view however many there are.
+    if a.noting.on is .Some(id) && a.h_.now.note(id) is .Some(i) { v.stack_at(if a.noting.turned { "open" } else { "opened" }, id, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { bottom: 3.0 } }) { mut v => note_open(mut v, a.h_.now.notes[i], long) } }
+    for n in a.h_.now.notes {
+        if n.done { done += 1 }
+        if a.noting.on != .Some(n.id) { v.stack_at("note", n.id, ui.Box { w: .Hug, h: .Hug }) { mut v => note_line(mut v, n, long) } }
+    }
+    if a.open_notes().len() > 1 { action(mut v, "all", "Copy all for agent", "", long, .Note { what: .CopyAll }) }
+    if done > 0 { action(mut v, "clear", "Clear done", "", long, .Note { what: .Clear }) }
+    true
+}
+
+/// One note, in a line or two. A press goes there.
+priv fn note_line(mut v: ui.View<Msg>, n: core.Note, long: f64) {
+    let state = note_state(n)
+    let st = v.style(ui.Style { pad: ui.Insets.xy(5.0, 4.0), ..bare() })
+    v.row("line", ui.Box { style: st, w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 8.0 }) { mut v =>
+        note_number(mut v, n)
+        let wide = long - 42.0
+        v.col("says", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, gap: 1.0 }) { mut v =>
+            v.text("words", shorter(mut v, n.text, wide), words(mut v, if n.done { FAINT } else { BRIGHT }))
+            if !state.is_empty() { v.text("state", shorter(mut v, state, wide), v.style(ui.Style { color: .Some(if n.done { grey(SOFT) } else { paper() }), font: small() })) }
+        }
+    }
+    v.on_click(.Note { what: .Go { id: n.id } })
+}
+
+/// The note in hand: its words to change, all that was said about it, and what can be done with it.
+priv fn note_open(mut v: ui.View<Msg>, n: core.Note, long: f64) {
+    let st = v.style(ui.Style { bg: .Some(grey(31u8)), radius: 6.0, border_w: 1.0, border: .Some(paper(0.35)), pad: ui.Insets.all(7.0) })
+    let wide = long - 14.0
+    let id = n.id
+    v.col("open", ui.Box { style: st, w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 7.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            note_number(mut v, n)
+            v.text_box("state", if n.done { "Done" } else if n.taken.is_empty() { "Not taken yet" } else { note_state(n) }, .Fill, .Hug, words(mut v, SOFT))
+            v.text("frame", "Frame ${n.frame}", words(mut v, FAINT))
+        }
+        v.field("words", "What should your agent do here?", n.text, ui.FieldSpec { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: typing_style(mut v) }) { move s => .Note { what: .Say { id, text: move s } } }
+        v.on_key(.Enter, ui.Mods {}, .Note { what: .Said { id } })
+        if v.measure_text(n.text, small()).to_f64() > wide - 20.0 { v.text_box("whole", n.text, .Fixed { pt: wide.to_f32() }, .Hug, words(mut v, if n.said.is_empty() { SOFT } else { FAINT })) }
+        if n.done && !n.said.is_empty() { v.text_box("said", n.said, .Fixed { pt: wide.to_f32() }, .Hug, words(mut v, BRIGHT)) }
+        v.row("does", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+            button(mut v, "copy", "Copy for agent", wide - 76.0, false, .Note { what: .Copy { id } })
+            button(mut v, "delete", "Delete", 70.0, false, .Note { what: .Drop { id } })
+        }
+    }
+}

@@ -10,6 +10,9 @@ pub fn program(name: str) -> str { "$name${std.os.EXE_SUFFIX}" }
 /// The key that goes with letters, as `Ctrl+Z`. The UI calls it `cmd` on both.
 pub fn with_key(key: str) -> str { "${if on_mac() { "Cmd" } else { "Ctrl" }}+$key" }
 
+/// What the button is called that shows a file where it lies.
+pub fn show_words() -> str { if on_mac() { "Show in Finder" } else { "Show in folder" } }
+
 /// A path as the app keeps it, with `/`. On a Mac `\` may be a part of a name.
 pub fn ours(path: str) -> str { if on_mac() { path.clone() } else { path.replace("\\", "/") } }
 

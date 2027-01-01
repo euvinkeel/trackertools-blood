@@ -1,0 +1,116 @@
+/// What changed between two projects: for the words the owner reads, and for the places on the timeline that light up.
+namespace store
+
+@derive(Copy, Eq, Show) pub enum How { Added, Gone, Renamed, Pinned, Unpinned, Painted, Timed, Hidden, Shown, Put, Changed }
+
+/// One object that changed. `frames`: those that were set or cleared by hand. `spans`: the parts of its bar that are not what they were, first and last frame.
+@derive(Eq, Show) pub struct Change { pub id: u64, pub name: str, pub how: How, pub frames: Vec<u64> = [], pub spans: Vec<(u64, u64)> = [] }
+
+/// Every object that changed, in the order of the list; what is gone comes last.
+pub fn changes(was: core.Project, now: core.Project) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for o in now.objects {
+        let .Some(i) = was.index(o.id) else { out.push(Change { id: o.id, name: o.name.clone(), how: .Added, frames: [p.frame for p in o.pins], spans: [(o.first, o.last)] }); continue }
+        if was.objects[i] != o { out.push(change(was.objects[i], o)) }
+    }
+    for o in was.objects { if now.index(o.id) is .None { out.push(Change { id: o.id, name: o.name.clone(), how: .Gone }) } }
+    out
+}
+
+priv fn change(a: core.Object, b: core.Object) -> Change {
+    let c = Change { id: b.id, name: b.name.clone(), how: .Changed }
+    let all: Vec<(u64, u64)> = [(b.first, b.last)]
+    if a.follows != b.follows || a.guide != b.guide { c.how = .Put; c.spans = all; return c }
+    let e = Edit.of(a, b)
+    if !e.pins.is_empty() {
+        c.how = .Unpinned
+        for k in 0..b.pins.len() {
+            if !e.pins.contains(b.pins[k].frame) { continue }
+            c.how = .Pinned
+            // Between two new pins next to each other all of the way is new.
+            let n = c.spans.len()
+            if n > 0 && k > 0 && c.spans[n - 1].1 == b.pins[k - 1].frame { c.spans[n - 1].1 = b.pins[k].frame } else { c.spans.push((b.pins[k].frame, b.pins[k].frame)) }
+        }
+        if c.how is .Unpinned { for f in e.pins { c.spans.push((f, f)) } }
+        c.frames = e.pins.clone()
+        return c
+    }
+    if e.kind {
+        c.how = .Painted
+        let (x, y) = (marked(a.kind), marked(b.kind))
+        for q in y { if !x.contains(q) && !c.frames.contains(q.0) { c.frames.push(q.0) } }
+        for q in x { if !y.contains(q) && !c.frames.contains(q.0) { c.frames.push(q.0) } }
+        c.frames.sort()
+        c.spans = [(f, f) for f in c.frames]
+        if c.frames.is_empty() { c.how = .Changed; c.spans = all }
+        return c
+    }
+    if a.first != b.first || a.last != b.last {
+        c.how = .Timed
+        if a.first != b.first { c.spans.push((std.num.min(a.first, b.first), std.num.max(a.first, b.first))) }
+        if a.last != b.last { c.spans.push((std.num.min(a.last, b.last), std.num.max(a.last, b.last))) }
+        return c
+    }
+    c.how = if a.name != b.name { .Renamed } else if b.hidden && !a.hidden { .Hidden } else if a.hidden && !b.hidden { .Shown } else { .Changed }
+    c
+}
+
+/// The frames that were painted or boxed, each with what tells two of them apart.
+priv fn marked(k: core.Kind) -> Vec<(u64, f64, f64)> {
+    match k {
+        .Paint { strokes } => [(b.frame, b.size, std.num.max(b.xy.len(), 1).to_f64() + (if b.xy.is_empty() { 0.0 } else { b.xy[0] + b.xy[b.xy.len() - 1] * 0.37 })) for b in strokes]
+        .Pattern { looks } => [(e.frame, e.x + e.w * 0.37, e.y + e.h * 0.37) for e in looks]
+        .Jev { looks, .. } => [(e.frame, e.x + e.w * 0.37, e.y + e.h * 0.37) for e in looks]
+        _ => []
+    }
+}
+
+/// `on frame 12`, or `on 5 frames`.
+priv fn on_frames(f: [u64]) -> str { if f.len == 1 { "on frame ${f[0]}" } else { "on ${f.len} frames" } }
+
+/// What was done, in a few words, such as `Pinned Bunny on 12 frames`. "" if nothing was.
+pub fn in_words(was: core.Project, now: core.Project) -> str {
+    let all = changes(was, now)
+    if all.is_empty() {
+        for n in now.notes {
+            let .Some(i) = was.note(n.id) else { return "Added a note" }
+            if was.notes[i] == n { continue }
+            return if n.done && !was.notes[i].done { if n.said.is_empty() { "Finished a note" } else { "Finished a note: ${n.said}" } } else if !n.taken.is_empty() && was.notes[i].taken != n.taken { "Took on a note" } else { "Changed a note" }
+        }
+        if now.notes.len() < was.notes.len() { return "Deleted a note" }
+        if now.name != was.name { return if now.name.is_empty() { "Took the project's name away" } else { "Named the project ${now.name}" } }
+        if now.in_ != was.in_ || now.out != was.out { return "Changed the in and out points" }
+        return if order(now) != order(was) { "Changed the order" } else { "" }
+    }
+    let c = all[0].clone()
+    if all.len() == 1 {
+        return match c.how {
+            .Added => "Added ${c.name}"
+            .Gone => "Deleted ${c.name}"
+            .Renamed => "Renamed ${if was.index(c.id) is .Some(i) { was.objects[i].name.clone() } else { "it" }} to ${c.name}"
+            .Pinned => "Pinned ${c.name} ${on_frames(c.frames)}"
+            .Unpinned => "Cleared ${c.name} ${on_frames(c.frames)}"
+            .Painted => "${if now.index(c.id) is .Some(i) && now.objects[i].kind is .Paint { .. } { "Painted" } else { "Showed" }} ${c.name} ${on_frames(c.frames)}"
+            .Timed => "Changed when ${c.name} is there"
+            .Hidden => "Hid ${c.name}"
+            .Shown => "Showed ${c.name}"
+            .Put => if now.index(c.id) is .Some(i) && now.objects[i].up() is .Some(up) && now.index(up) is .Some(k) { "Put ${c.name} inside ${now.objects[k].name}" } else { "Took ${c.name} out" }
+            .Changed => "Changed ${c.name}"
+        }
+    }
+    let same = true
+    for x in all { if x.how != c.how { same = false } }
+    let verb = if !same { "Changed" } else { match c.how { .Added => "Added", .Gone => "Deleted", .Pinned => "Pinned", _ => "Changed" } }
+    if all.len() == 2 { "$verb ${c.name} and ${all[1].name}" } else { "$verb ${c.name} and ${all.len() - 1} more" }
+}
+
+/// The change from `was` to `now` with objects `but` left as they were, and, unless `rest`, everything that isn't an object.
+pub fn without(was: core.Project, now: core.Project, but: Vec<u64>, rest: bool) -> core.Project {
+    let q = if rest { now.clone() } else { was.clone() }
+    q.next = now.next
+    q.objects = []
+    for o in now.objects { if !but.contains(o.id) { q.objects.push(o.clone()) } else if was.index(o.id) is .Some(i) { q.objects.push(was.objects[i].clone()) } }
+    for o in was.objects { if but.contains(o.id) && now.index(o.id) is .None { q.objects.push(o.clone()) } }
+    q.objects = q.sorted()
+    q
+}

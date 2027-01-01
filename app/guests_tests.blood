@@ -1,0 +1,130 @@
+namespace app
+
+priv fn guest(name: str, at: i64) -> store.Guest { store.Guest { id: name.clone(), name: name.clone(), at } }
+/// Three points of the owner's and two agents here, a day after 1970.
+priv fn shared() -> Bare {
+    let s = Bare { a: tracks(3) }
+    s.a.wall = 86_400_000_000_000
+    s.a.around.all = [guest("Claude", s.a.wall), guest("Codex", s.a.wall - 5_000_000_000)]
+    for n in ["Claude", "Codex"] { s.a.meet(n) }
+    s
+}
+priv fn someone(mut a: App, c: core.Command) { a.take_in(a.h_.now.after(c, 100) ?? a.h_.now.clone()) }
+priv fn at_frame(f: u64, x: f64) -> core.Pin { core.Pin { frame: f, at: core.Pose { x, y: 300.0 } } }
+
+test "what an agent does is told, kept to be taken back, and not in the owner's undo" {
+    let s = shared()
+    s.a.around.all[1].object = .Some(2)
+    someone(mut s.a, .SetPin { id: 2, pin: at_frame(40, 5.0) })
+    someone(mut s.a, .SetPin { id: 2, pin: at_frame(50, 5.0) })
+    someone(mut s.a, .Add { object: core.Object { id: 0, name: "Ball", last: 99, pins: [at_frame(0, 1.0)], kind: .Point, by: "Claude" } })
+    assert s.a.around.deeds.len() == 2
+    assert s.a.around.deeds[0].who == "Codex" && s.a.around.deeds[0].words == "Pinned Point 2 on 2 frames"
+    assert s.a.around.deeds[1].who == "Claude" && s.a.note == "Claude: added Ball"
+    assert s.a.h_.past.len() == 3
+    // Codex's two pins go, with what Claude and the owner did staying.
+    s.a.on(.Hide { id: 1 })
+    s.a.on(.Guest { what: .TakeBack { i: 0 } })
+    assert s.a.h_.now.objects.len() == 4 && s.a.h_.now.objects[1].pins.len() == 1 && s.a.h_.now.objects[0].hidden && s.a.around.deeds.len() == 1
+    s.a.on(.Undo)
+    assert s.a.h_.now.objects[1].pins.len() == 3 && s.a.h_.now.objects[0].hidden
+    s.a.on(.Undo)
+    assert s.a.h_.now.objects[1].pins.len() == 3 && !s.a.h_.now.objects[0].hidden && s.a.h_.now.objects.len() == 4
+}
+
+test "the owner's own message, selection and place in the list stay when an agent changes something" {
+    let s = shared()
+    s.a.on = .Some(3)
+    s.a.note = "Saved."
+    someone(mut s.a, .Rename { id: 1, name: "Car" })
+    assert s.a.on == .Some(3) && s.a.note == "Saved." && s.a.around.deeds[0].who == "Claude"
+    s.a.around.all = []
+    s.a.note = ""
+    someone(mut s.a, .Remove { id: 3 })
+    assert s.a.on is .None && s.a.note == "Another program: deleted Point 3"
+}
+
+test "every agent here has a colour of its own, which stays when another one comes" {
+    let a = shared().a.clone()
+    let was = a.ink_of("Claude")
+    let names = ["Claude", "Codex", "Claude 2", "Gemini", "Cursor", "Antigravity", "Agent", "Zoe"]
+    for n in names { a.meet(n) }
+    for i in 0..names.len() { for k in 0..i { assert a.ink_of(names[i]) != a.ink_of(names[k]) } }
+    assert a.ink_of("Claude") == was
+}
+
+test "only a light that fades or an agent at work keeps the window awake" {
+    let s = shared()
+    assert s.a.guests_rest() == 500
+    s.a.around.all[0].busy = true
+    assert s.a.guests_rest() < 100
+    s.a.around.all[0].busy = false
+    someone(mut s.a, .Rename { id: 1, name: "Car" })
+    assert s.a.guests_rest() < 40 && s.a.glow_of(1) is .Some(_) && s.a.glow_of(2) is .None
+    s.a.wall += GLOW
+    provide { std.sys.Host } { s.a.guests_along("", 1) }
+    assert s.a.guests_rest() == 500 && s.a.glow_of(1) is .None
+}
+
+test "the badge opens the card, and Escape or a press beside it closes it while everything else goes on" {
+    let s = shared()
+    someone(mut s.a, .Rename { id: 1, name: "Car" })
+    s.a.vw = 1214.0
+    for how in 0..3u64 {
+        let w = ui.Scene.open<Msg>(16384, 1214.0, 900.0)
+        let sh = ui.FakeShell {}
+        s.a.on(.Guest { what: .Card })
+        let _ = w.step(s, mut sh, ui.OutlineText {})
+        // Playing works with the card open.
+        w.input(mut s, .Key { key: .Space, mods: ui.Mods {} })
+        assert s.a.player.motion is .Play { .. } && s.a.around.card
+        w.input(mut s, .Key { key: .Space, mods: ui.Mods {} })
+        if how == 0 { w.input(mut s, .Key { key: .Escape, mods: ui.Mods {} }) }
+        if how == 1 { w.input(mut s, .Down { x: 300.0, y: 300.0 }); w.input(mut s, .Up { x: 300.0, y: 300.0 }) }
+        // On the card itself it stays.
+        if how == 2 { w.input(mut s, .Down { x: 1000.0, y: 60.0 }); w.input(mut s, .Up { x: 1000.0, y: 60.0 }); assert s.a.around.card; s.a.on(.Guest { what: .Card }) }
+        assert !s.a.around.card
+    }
+}
+
+test "the guessed parts of a bar are the frames core calls guessed" {
+    let a = tracks(1)
+    for seed in 0..40u64 {
+        let pins: Vec<core.Pin> = []
+        for f in 0..100u64 { if (f * 7 + seed * 13) % 11 == 0 { let p = at_frame(f, 1.0); p.guess = (f / 11 + seed) % 3 == 0; pins.push(p) } }
+        a.h_.now.objects[0].pins = pins.clone()
+        a.h_.now.objects[0].first = seed % 7
+        a.h_.now.objects[0].last = 99 - seed % 5
+        let runs = a.guessed_runs(0)
+        for f in 0..100u64 {
+            let x = a.lens.x(f.to_f64() + 0.5)
+            let on = false
+            for r in runs { if x > r.0 && x < r.1 { on = true } }
+            assert on == (f >= seed % 7 && f <= 99 - seed % 5 && core.guessed(pins, f))
+        }
+    }
+}
+
+test "two agents at once: each is told what it did" {
+    let s = shared()
+    s.a.around.all[0].object = .Some(1)
+    s.a.around.all[1].object = .Some(2)
+    let p = s.a.h_.now.clone()
+    for c in [core.Command.SetPin { id: 1, pin: at_frame(40, 5.0) }, .SetPin { id: 2, pin: at_frame(50, 5.0) }, .SetPin { id: 2, pin: at_frame(60, 5.0) }] { p = p.after(c, 100) ?? p.clone() }
+    s.a.take_in(p)
+    assert s.a.around.deeds.len() == 2
+    assert s.a.around.deeds[0].who == "Claude" && s.a.around.deeds[0].words == "Pinned Point 1 on frame 40"
+    assert s.a.around.deeds[1].who == "Codex" && s.a.around.deeds[1].words == "Pinned Point 2 on 2 frames"
+    s.a.on(.Guest { what: .TakeBack { i: 1 } })
+    assert s.a.h_.now.objects[1].pins.len() == 1 && s.a.h_.now.objects[0].pins.len() == 2
+}
+
+test "pins are drawn for every track, fewer of them where they would cover each other" {
+    let a = tracks(8)
+    for i in 0..8u64 { a.h_.now.objects[i].pins = [at_frame(f, 1.0) for f in 0..100u64] }
+    a.frames = core.Frames { at: [i.to_i64() * 20_000 for i in 0..400u64] }
+    a.fit()
+    let r = a.rows()
+    let at = a.pin_marks(r, 0, 8, 1.0)
+    assert at.len() == 800 && a.pin_marks(r, 0, 8, 9.0).len() < 400
+}

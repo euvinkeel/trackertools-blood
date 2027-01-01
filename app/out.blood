@@ -19,6 +19,15 @@ pub fn App.motion(a: App, path: str) -> Option<(str, str)> {
     .Some((text, a.count(i, keys.len())))
 }
 
+/// Says that a file was written, with a button that shows it in its folder.
+fn App.wrote_to(mut a: App, note: str, file: str) { a.note = note.clone(); a.wrote_note = note.clone(); a.wrote = file.clone() }
+
+/// What "Show in folder" shows: the file written last, or else the project's file, or else the video.
+fn App.to_show(a: App, video: str) -> str needs { std.sys.Fs } {
+    for f in [a.wrote.clone(), a.doc.file.clone()] { if !f.is_empty() && (std.sys.Fs.exists(f) ?? false) { return f.clone() } }
+    video.clone()
+}
+
 /// Saves the selected object beside the video as `clip - Paint 1.json`, or ` for Premiere.json`. Nothing already there is written over.
 fn save_json(mut a: App, path: str, premiere: bool) needs { std.sys.Fs } {
     let .Some(id) = a.on else { return }
@@ -28,5 +37,5 @@ fn save_json(mut a: App, path: str, premiere: bool) needs { std.sys.Fs } {
     let .Some(file) = store.free_file(path, a.h_.now.objects[i].name, if premiere { " for Premiere.json" } else { ".json" }) else { return }
     let ok = try { std.sys.Fs.write_atomic(file, text)?; true } catch { std.sys.IoError { .. } => false }
     let name = file[(last(file, 47u8) ?? 0)..file.len()].clone()
-    if ok { a.note = "Saved beside the video: $name" } else { a.trouble = .Some("Can't save $name beside the video.") }
+    if ok { a.wrote_to("Saved beside the video: $name", file) } else { a.trouble = .Some("Can't save $name beside the video.") }
 }

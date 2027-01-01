@@ -3,7 +3,7 @@ Package {
     name: "win"
     version: "0.1.0"
     ffi: Ffi {
-        symbols: ["waveOut*", "timeBeginPeriod", "timeEndPeriod", "GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError", "GetActiveWindow", "MessageBoxW", "GetDiskFreeSpaceExW", "VirtualAlloc", "VirtualFree", "memcpy", "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "DragQueryFileW", "ReleaseStgMedium", "CreateWindowExW", "DestroyWindow", "SHParseDisplayName", "SHCreateDataObject", "CoTaskMemFree", "ILFindLastID", "tt_door_*", "@indirect",
+        symbols: ["waveOut*", "timeBeginPeriod", "timeEndPeriod", "GetOpenFileNameW", "GetSaveFileNameW", "CommDlgExtendedError", "GetActiveWindow", "MessageBoxW", "GetDiskFreeSpaceExW", "VirtualAlloc", "VirtualFree", "memcpy", "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "OleInitialize", "RegisterDragDrop", "RevokeDragDrop", "DragQueryFileW", "ReleaseStgMedium", "CreateWindowExW", "DestroyWindow", "SHParseDisplayName", "SHCreateDataObject", "CoTaskMemFree", "ILFindLastID", "ILCreateFromPathW", "ILFree", "SHOpenFolderAndSelectItems", "tt_door_*", "@indirect",
             "calloc", "free", "objc_*", "object_getClass", "sel_registerName", "class_addMethod", "statfs", "AudioQueue*", "tt_mac_*"]
         windows: Link { libs: ["winmm", "comdlg32", "user32", "kernel32", "ole32", "shell32"] }
         macos: Link { frameworks: ["AppKit", "AudioToolbox", "UniformTypeIdentifiers"] }

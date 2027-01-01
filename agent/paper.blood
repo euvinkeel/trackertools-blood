@@ -103,8 +103,8 @@ fn Paper.object(mut p: Paper, o: core.Object, s: core.Seen, on: On) {
     let x = (s.at.x - on.part.x) * on.k
     let y = (s.at.y - on.part.y) * on.k
     if s.l + s.r > 0.0 { for i in 0..4u64 { p.line(on, at[i], at[(i + 1) % 4], rgb, !s.sure) } }
-    p.line(on, (x - 6.0, y), (x + 6.0, y), rgb, false)
-    p.line(on, (x, y - 6.0), (x, y + 6.0), rgb, false)
+    // A guess has no middle.
+    for q in [(1.0f64, 0.0f64), (-1.0f64, 0.0f64), (0.0f64, 1.0f64), (0.0f64, -1.0f64)] { let a: f64 = if s.sure { 0.0 } else { 5.0 }; let b: f64 = if s.sure { 6.0 } else { 11.0 }; p.line(on, (x + q.0 * a, y + q.1 * a), (x + q.0 * b, y + q.1 * b), rgb, false) }
     // The number goes over the box's corner, or inside if there is no room.
     let ly = if at[0].1 >= 18.0 { at[0].1 - 18.0 } else { at[0].1 + 3.0 }
     let lx = if s.l + s.r > 0.0 { at[0].0 } else { at[0].0 + 8.0 }

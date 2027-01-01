@@ -11,6 +11,20 @@ test "the drive says how much is free" {
     }
 }
 
+// The folder itself is never opened by a test: it would come up in front of someone.
+@target(os: "macos") test "a Mac finds the file to show in Finder" {
+    provide { Os } { assert mac_there("/System/Library/CoreServices/Finder.app") && !mac_there("/System/not here") && !show_file("/System/not here") }
+}
+
+@target(os: "windows") test "Windows finds the file to show in its folder" {
+    provide { Os } {
+        let it = place_at("C:/Windows/explorer.exe")
+        assert it != 0
+        Os.free_place(it)
+        assert place_at("C:/Windows/not here.exe") == 0 && !show_file("C:/Windows/not here.exe")
+    }
+}
+
 // The real ones are never opened by a test: someone may be listening to something.
 test "silent speakers take sound as fast as real ones, and keep it" {
     provide { Os, std.sys.Clock.Live } {

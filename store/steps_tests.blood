@@ -1,0 +1,141 @@
+namespace store
+
+priv fn pin(f: u64, x: f64) -> core.Pin { core.Pin { frame: f, at: core.Pose { x } } }
+/// The owner's undo with `p` in it, and the agent's work on top of what it has now, taken in.
+priv fn owner(all: Vec<core.Command>) -> core.History { let h = core.History {}; for c in all { let _ = h.do(c, 100) }; h }
+priv fn agent(mut h: core.History, all: Vec<core.Command>) { let base = h.now.clone(); let theirs = made(base, all); let _ = take_in(mut h, base, theirs, theirs) }
+priv fn xs(p: core.Project, id: u64) -> str { let s = ""; if p.index(id) is .Some(i) { for k in p.objects[i].pins { s.push("${k.frame}:${k.at.x.to_i64()} ") } }; s }
+
+test "Ctrl+Z takes back only what the owner did, and Ctrl+Y brings it back beside the agent's work" {
+    let h = owner([.Add { object: point("a", 1.0) }])
+    agent(mut h, [.Add { object: point("b", 2.0) }])
+    assert names(h.now) == "1a 2b "
+    assert h.undo() && names(h.now) == "2b " && h.now.next == 3
+    assert !h.undo()
+    assert h.redo() && names(h.now) == "1a 2b " && !h.redo()
+    // Also when the agent comes while something is undone.
+    assert h.undo()
+    agent(mut h, [.SetPin { id: 2, pin: pin(9, 9.0) }, .Add { object: point("c", 3.0) }])
+    assert names(h.now) == "2b 3c "
+    assert h.redo() && names(h.now) == "1a 2b 3c " && xs(h.now, 2) == "0:2 9:9 "
+}
+
+test "what the agent did to the owner's object stays while older steps are undone" {
+    let h = owner([.Add { object: point("a", 1.0) }, .SetPin { id: 1, pin: pin(10, 10.0) }, .Rename { id: 1, name: "Car" }])
+    agent(mut h, [.SetPin { id: 1, pin: pin(50, 50.0) }])
+    assert h.undo() && names(h.now) == "1a " && xs(h.now, 1) == "0:1 10:10 50:50 "
+    assert h.undo() && xs(h.now, 1) == "0:1 50:50 "
+    assert h.undo() && names(h.now) == ""
+    assert h.redo() && xs(h.now, 1) == "0:1 50:50 " && h.redo() && h.redo() && names(h.now) == "1Car " && xs(h.now, 1) == "0:1 10:10 50:50 "
+}
+
+test "what the agent deleted doesn't come back with Ctrl+Z, and steps with nothing left in them are passed over" {
+    let h = owner([.Add { object: point("a", 1.0) }, .Add { object: point("b", 2.0) }, .SetPin { id: 1, pin: pin(10, 10.0) }, .SetPin { id: 1, pin: pin(20, 10.0) }])
+    agent(mut h, [.Remove { id: 1 }])
+    assert names(h.now) == "2b "
+    // The two pins were the deleted one's. The next step is adding b.
+    assert h.undo() && names(h.now) == "" && !h.undo()
+    assert h.redo() && names(h.now) == "2b " && !h.redo()
+}
+
+test "both changed it at once: each of the owner's steps can be undone by itself" {
+    let h = owner([.Add { object: point("a", 1.0) }])
+    let base = h.now.clone()
+    for c in [core.Command.SetPin { id: 1, pin: pin(10, 1.0) }, .SetPin { id: 1, pin: pin(20, 2.0) }, .Add { object: point("m", 3.0) }] { assert h.do(c, 100) }
+    let theirs = made(base, [.Add { object: point("t", 4.0) }, .SetPin { id: 1, pin: pin(30, 3.0) }])
+    let now = merge(base, h.now, theirs)
+    let t = take_in(mut h, base, theirs, now)
+    // Theirs got another number, here and in the steps.
+    assert names(h.now) == names(now) && names(t) == "1a 3t " && t.objects.len() == 2
+    assert h.undo() && names(h.now) == "1a 3t " && xs(h.now, 1) == "0:1 10:1 20:2 30:3 "
+    assert h.undo() && xs(h.now, 1) == "0:1 10:1 30:3 "
+    assert h.undo() && xs(h.now, 1) == "0:1 30:3 "
+    assert h.undo() && names(h.now) == "3t " && !h.undo()
+    while h.redo() {}
+    assert h.now.objects == now.objects
+}
+
+test "something they deleted while the owner changed it stays, in every step" {
+    let h = owner([.Add { object: point("a", 1.0) }, .Add { object: point("b", 2.0) }])
+    let base = h.now.clone()
+    assert h.do(.SetPin { id: 2, pin: pin(10, 1.0) }, 100)
+    let theirs = made(base, [.Remove { id: 2 }, .Remove { id: 1 }])
+    let _ = take_in(mut h, base, theirs, merge(base, h.now, theirs))
+    assert names(h.now) == "2b "
+    assert h.undo() && names(h.now) == "2b " && xs(h.now, 2) == "0:2 " && h.undo() && names(h.now) == ""
+}
+
+test "something undone and never saved can't get mixed up with something new that has its number" {
+    let h = owner([.Add { object: point("a", 1.0) }, .Add { object: core.Object { follows: .Some(1), ..point("in a", 1.0) } }])
+    assert h.undo() && h.undo() && h.now.next == 1
+    agent(mut h, [.Add { object: point("b", 2.0) }])
+    assert names(h.now) == "1b " && h.now.next > 2
+    let _ = h.redo()
+    let _ = h.redo()
+    let q = h.now.clone()
+    assert q.objects.len() == 3 && q.objects[q.index(1) ?? 9].name == "b"
+    for o in q.objects { if o.name == "in a" { assert q.objects[q.index(o.follows ?? 99) ?? 99].name == "a" } }
+    assert h.now.next > 3
+}
+
+test "notes: done stays done" {
+    let h = owner([.Ask { note: core.Note { id: 0, frame: 3, x: 0.0, y: 0.0, w: 1.0, h: 1.0, text: "find it" } }, .Title { name: "Race" }])
+    let n = h.now.notes[0].clone()
+    n.done = true
+    n.said = "found"
+    agent(mut h, [.Renote { note: n }])
+    assert h.undo() && h.now.name == "" && h.now.notes[0].done
+    assert h.undo() && h.now.notes.is_empty() && h.redo() && h.now.notes[0].said == "found"
+}
+
+/// 200 steps, each with 10 objects of 300 pins.
+fn long_history() -> core.History {
+    let h = core.History {}
+    for n in 0..10u64 { let _ = h.do(.Add { object: core.Object { id: 0, name: "Object $n", last: 9999, pins: [core.Pin { frame: i * 30, at: core.Pose { x: i.to_f64() } } for i in 0..300u64], kind: .Point } }, 10000) }
+    for n in 0..220u64 { let _ = h.do(.SetPin { id: n % 10 + 1, pin: pin(n * 30 + 7, 5.0) }, 10000) }
+    h
+}
+
+test "taking in a change is fast with 200 long steps" {
+    let h = long_history()
+    let all: Vec<u64> = []
+    for change in [core.Command.SetPin { id: 3, pin: pin(3001, 1.0) }, .Add { object: point("new", 1.0) }, .Remove { id: 2 }, .Rename { id: 5, name: "x" }] {
+        let base = h.now.clone()
+        let theirs = base.after(change, 10000) ?? base.clone()
+        let began = std.perf.now_ns()
+        let _ = take_in(mut h, base, theirs, theirs)
+        let us = (std.perf.now_ns() - began) / 1000
+        all.push(us)
+    }
+    for us in all { assert us < 8_000 }
+    assert h.past.len() == 200
+}
+
+test "a step comes out as if all of it had been merged" {
+    let seed: u64 = 7
+    for round in 0..60u64 {
+        let h = owner([.Add { object: point("a", 1.0) }, .Add { object: point("b", 2.0) }, .Add { object: point("c", 3.0) }])
+        let pick: fn(u64, u64) -> u64 = { s, n => s / 1000 % n }
+        let some: fn(u64, u64) -> core.Command = { s, n =>
+            let id = s / 10 % 3 + 1
+            match n {
+                0 | 1 | 2 => .SetPin { id, pin: pin(s / 100 % 12, (s / 77 % 5).to_f64()) }
+                3 => .DropPin { id, frame: s / 100 % 12 }
+                4 => .Rename { id, name: "n${s / 50 % 3}" }
+                5 => .Trim { id, first: s / 100 % 20, last: s / 90 % 30 }
+                6 => .Hide { id, on: s / 64 % 2 == 0 }
+                7 => .Follow { id, on: .Some(s / 333 % 3 + 1), pins: [pin(4, 2.0)] }
+                8 => .Row { id, to: s / 100 % 3 }
+                _ => .Add { object: point("x", 9.0) }
+            }
+        }
+        let next: fn(u64) -> u64 = { s => (s * 1103515245 + 12345) % 2147483648 }
+        for _ in 0..8u64 { seed = next(seed); let _ = h.do(some(seed, pick(seed, 9)), 100) }
+        let base = h.now.clone()
+        let theirs = base.clone()
+        for _ in 0..(if round % 2 == 0 { 3u64 } else { 25 }) { seed = next(seed); theirs = theirs.after(some(seed, pick(seed, 10)), 100) ?? theirs.clone() }
+        let was = [merge(base, v, theirs) for v in h.past]
+        let _ = take_in(mut h, base, theirs, theirs)
+        for i in 0..was.len() { assert was[i].objects == h.past[i].objects && was[i].next <= h.past[i].next }
+    }
+}

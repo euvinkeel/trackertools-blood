@@ -1,7 +1,7 @@
 namespace agent
 
 /// What an agent is told about the program before anything else.
-priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. If anything isn't installed yet, setup tells, and installs it. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWhich object to use: add_paint for a thing with some texture that moves, turns or grows (you paint over it, a model follows it); add_pattern for something small that always looks the same, such as a mouse cursor or an icon; add_point to place something by hand on a few frames, with a smooth way between them; add_image to put a picture on the video. After adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong: paint again on that frame, show another look, or pin it."
+priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. If anything isn't installed yet, setup tells, and installs it. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWhich object to use: add_paint for a thing with some texture that moves, turns or grows (you paint over it, a model follows it), but not if it is smaller than about 15 pixels or hidden again and again; add_pattern for something small that always looks the same, such as a mouse cursor or an icon; add_point to place something by hand, with a smooth way between the frames you pin: your own eye is the best tracker for something tiny that changes its looks, or that goes behind things, so look at enlarged frames and pin it every few frames, closer together where it disappears and comes back; add_image to put a picture on the video. After adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong: paint again on that frame, show another look, or pin it.\n\nYou may not be alone. The owner and other agents can work in the same project at the same time, and status tells who is here, what they are at, and who made what. Change only what you made or were asked to change; if something else has to be touched, say so. The owner leaves notes: a box on a frame, and what to do there. Take one with note, so that nobody else does it too, do it, check it, and mark it done with a short sentence. Two subagents that share one connection also share the open video and undo, so give each a connection of its own."
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
@@ -16,7 +16,8 @@ pub fn main() -> u8 {
             config.instructions = .Some(ABOUT)
             let session = mcp.Session.new(move config, mcp.Catalog.new(tools: hands()?)?)?
             let runner = mcp.stdio.Runner.new()
-            let desk = Desk {}
+            let desk = Desk { root: root.clone() }
+            desk.me.id = try { std.enc.hex_str(std.sys.Random.bytes(8)?) } catch { std.os.Errno { .. } => "${std.sys.Clock.wall().ns}" }
             let owed: Option<mcp.CallId> = .None
             scope {
                 let t = fork { kit.run(box, place) }
@@ -42,6 +43,7 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
     let mark = std.sync.Mutex.new(desk.shop.mark)
     let dir = desk.shop.dir.clone()
     let next: Option<(Desk, mcp.CallId)> = .None
+    let here = store.hold(dir, desk.me.id)
     scope {
         let t1 = fork { track.run(board, reel, tools, brain) }
         let t2 = fork { track.seek(board, reel, tools) }
@@ -55,13 +57,18 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
                 .Some(.CallTool(call)) => {
                     if call.name == "setup" { let _ = session.reply_tool(call.id, set_up(call, box, root)) }
                     else if call.name == "open_video" {
-                        match move open(call, desk.path, desk.shop.file, found(root), root) {
+                        if call.meta.client_info is .Some(c) { desk.me.client = c.name.clone() }
+                        match move open(call, desk, found(root)) {
                             .Failed { why } => { let _ = session.reply_tool(call.id, mcp.Tool.Result.error(why)) }
-                            .Same => { let _ = session.reply_tool(call.id, desk.answer(call, board, mark, reel, tools)) }
-                            .Opened { desk: d } => { next = .Some((move d, call.id)); break }
+                            .Same { wish } => {
+                                if wish != desk.me.wish && !wish.is_empty() { desk.rename(wish, board, mark) }
+                                let _ = session.reply_tool(call.id, desk.call(call, board, mark, reel, tools))
+                            }
+                            .Opened { desk: d } => { d.arrive(); next = .Some((move d, call.id)); break }
                         }
-                    } else { let _ = session.reply_tool(call.id, desk.answer(call, board, mark, reel, tools)) }
+                    } else { let _ = session.reply_tool(call.id, desk.call(call, board, mark, reel, tools)) }
                 }
+                .Some(.Initialized { client, .. }) => { desk.me.client = client.name.clone() }
                 _ => {}
             }
         }
@@ -69,6 +76,8 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
         board.with { mut b => b.stop = true }
         t1.join_ok(); t2.join_ok(); t3.join_ok()
     }
+    if move here is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    store.sign_out(desk.shop.dir, desk.me.id)
     desk.send()
     let _ = std.sync.Mutex.into_inner(move reel)
     let _ = std.sync.Mutex.into_inner(move board)
@@ -86,13 +95,26 @@ priv fn watch(dir: str, mark: std.sync.Mutex<store.Mark>, board: std.sync.Mutex<
     }
 }
 
-enum Opening { Failed { why: str }, Same, Opened { desk: Desk } }
+enum Opening { Failed { why: str }, Same { wish: str }, Opened { desk: Desk } }
 
-@derive(std.Json) @std.Json(deny_unknown_fields) struct File { path: str }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct File { path: str, project: Option<std.json.Value> = .None, name: Option<str> = .None }
 
-/// Reads what the video is, and its project. `now`, `now_file`: the video and the project file that are open already.
-priv fn open(call: mcp.Tool.Call, now: str, now_file: str, tools: video.Tools, root: str) -> Opening needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+/// Which of a video's projects `want` is: its name, or its number.
+fn pick(all: [store.Sister], want: str) -> u64 fails { No } {
+    let found: Vec<u64> = []
+    for s in all { if std.text.eq_ignore_ascii_case(s.name, want) { found.push(s.n) } }
+    if found.is_empty() { for s in all { if "${s.n}" == want { found.push(s.n) } } }
+    if found.len() == 1 { return found[0] }
+    let list: Vec<str> = []
+    for s in all { list.push("${s.n} ${s.name}") }
+    fail No.No { why: if all.len == 0 { "This video has no project yet. Leave project out to start the first one." } else if found.is_empty() { "This video has no project $want. It has: ${joined(list, ", ")}." } else { "More than one project is called $want. Give the number: ${joined(list, ", ")}." } }
+}
+
+/// Reads what the video is, and its project. `old`: what is open already.
+priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let a: File = call.decode<File>() catch { bad => return .Failed { why: bad.format() } }
+    let root = old.root.clone()
+    let wish = short(a.name ?? "", NAME)
     let path = core.ours(a.path)
     let file = if store.is_file(path) { path.clone() } else { "" }
     if !file.is_empty() {
@@ -102,12 +124,24 @@ priv fn open(call: mcp.Tool.Call, now: str, now_file: str, tools: video.Tools, r
             .Go { video } => { path = video }
         }
     }
-    if path == now && store.same_file(file, now_file) { return .Same }
+    let last: u64 = if file.is_empty() { store.last_sister(root, path) } else { 0 }
+    let n = last
+    if a.project is .Some(want) {
+        if !file.is_empty() { return .Failed { why: "A project file holds one project. Leave project out, or open the video itself." } }
+        let said = match want { .Str { value } => std.text.trim(value), _ => std.json.encode(want) }
+        n = try { pick(store.sisters(root, path), said)? } catch { No.No { why } => return .Failed { why } }
+    }
+    if path == old.path && store.same_file(file, old.shop.file) && n == old.shop.n { return .Same { wish } }
     if tools.ffmpeg.is_empty() { return .Failed { why: "FFmpeg isn't installed on this computer. Call setup with install to get it." } }
     if !video.there(path) { return .Failed { why: "There is no file $path. Give the whole path." } }
     let .Some(info) = (video.probe(tools, path) { false }) else { return .Failed { why: "$path isn't a video FFmpeg can read." } }
     let .Some(frames) = video.times(tools, path) else { return .Failed { why: "$path has no frames FFmpeg can read." } }
     let wall = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
-    let (shop, project, trouble) = if file.is_empty() { store.Store.open(root, path, wall, "-agent") } else { store.Store.open_file(root, file, path, wall, "-agent") }
-    .Opened { desk: Desk { path, info, frames: move frames, shop: move shop, now: move project, trouble } }
+    let (shop, project, trouble) = if file.is_empty() { store.Store.open_one(root, path, n, wall, "-agent") } else { store.Store.open_file(root, file, path, wall, "-agent") }
+    let me = old.me.clone()
+    if !wish.is_empty() { me.wish = wish }
+    me.did = "Opened the project"
+    me.object = .None
+    me.frame = .None
+    .Opened { desk: Desk { path, info, frames: move frames, shop: move shop, now: move project, trouble, me: move me, root, last } }
 }

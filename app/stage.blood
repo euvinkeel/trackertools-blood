@@ -12,6 +12,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             if a.view is .None && a.look == (core.Look {}) { v.stack("video", ui.Box { pad: at_pad(l, t), ..all }) { mut v => v.image("frame", ui.Size { w: w.to_f32(), h: h.to_f32() }, ui.ImageId.external(FRAME)) } } else { riding(a, mut v) }
             images(a, mut v)
             marks(a, mut v, room)
+            note_marks(a, mut v, room)
             hand(a, mut v, room)
             dots(a, mut v, room)
             frame_look(a, mut v, room)
@@ -30,6 +31,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             // Two fingers on a Mac's trackpad: they move the picture, or zoom it with Cmd, as far as they went.
             .Wheel { dx, dy, precise } if precise && core.on_mac() => if e.mods.cmd || a.pulling() is .Some(_) { .Send(.Look { x, y, by: fingers(-dy), mods: ui.Mods {} }) } else { .Send(.Glide { x: dx.to_f64(), y: dy.to_f64() }) }
             .Wheel { dy, .. } => .Send(.Look { x, y, by: if dy < 0.0 { 1.2 } else { 1.0 / 1.2 }, mods: e.mods })
+            .Down { .. } | .Move if a.on_draft(x, y) => .Pass
             .Down { button, clicks } => .Send(.Press { x, y, button, clicks, mods: e.mods })
             .Move => if a.tool is .Select && a.grab is .Nothing { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
             .Up { .. } | .Cancel => .Send(.Let)

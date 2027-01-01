@@ -70,6 +70,26 @@ priv fn mac_question(why: str, safe: str, yes: str, first: bool) -> bool needs {
     tell(a, c"runModal", 0, 0) == (if first { 1000 } else { 1001 })
 }
 
+/// Is there a file, or a folder, at `path`?
+fn mac_there(path: str) -> bool needs { Os } {
+    let pool = Os.pool()
+    defer Os.drain(pool)
+    // A BOOL is one byte; what is above it means nothing.
+    tell(tell(Os.class(c"NSFileManager"), c"defaultManager", 0, 0), c"fileExistsAtPath:", ns(path), 0) & 255 != 0
+}
+
+/// Finder comes up with the file selected.
+priv fn mac_show(path: str) -> bool needs { Os } {
+    if !mac_there(path) { return false }
+    let pool = Os.pool()
+    defer Os.drain(pool)
+    let url = tell(Os.class(c"NSURL"), c"fileURLWithPath:", ns(path), 0)
+    let finder = tell(Os.class(c"NSWorkspace"), c"sharedWorkspace", 0, 0)
+    if url == 0 || finder == 0 { return false }
+    let _ = tell(finder, c"activateFileViewerSelectingURLs:", tell(Os.class(c"NSArray"), c"arrayWithObject:", url, 0), 0)
+    true
+}
+
 /// What `statfs` says: the size of a block, and how many of them are free for this user.
 priv fn mac_free(path: str) -> Option<u64> needs { Os } {
     let at = block(8192)

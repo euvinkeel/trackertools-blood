@@ -180,7 +180,7 @@ test "the key is only stars to the window, and what is typed goes where it shoul
     a.jev.key = false
     a.jev.typed = move f
     a.jev.state = .NoKey
-    assert !a.state("").contains("secret") && !a.h_.now.text().contains("secret")
+    assert !a.state("", "").contains("secret") && !a.h_.now.text().contains("secret")
 }
 
 test "the price is in words anyone can read" {

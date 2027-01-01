@@ -3,14 +3,22 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.17, 2026-12-31
+
+- There is an app for Macs with Apple's chip. Setup gets FFmpeg and CoTracker with the same one button, 183 MB in all.
+- On a Mac's trackpad two fingers move the picture, and zoom it with Cmd. On the timeline they move along, and zoom up and down.
+
 ## 0.16, 2026-12-31
 
-- Paint works on a Mac too: CoTracker follows it on Apple's chip. Setup gets it together with FFmpeg, with the same one button, 183 MB in all.
+- Show in folder: a button next to "Saved ...", and in the sidebar and the project's menu. It opens the folder with the file selected.
 
 ## 0.15, 2026-12-31
 
-- There is an app for Macs with Apple's chip. Everything works there but following paint: CoTracker doesn't run on a Mac yet.
-- On a Mac's trackpad two fingers move the picture, and zoom it with Cmd. On the timeline they move along, and zoom up and down.
+- You and AI agents can work on the same project at once. At the top you see who is here. A tag on the picture and light on the timeline show what each one is doing.
+- Undo only takes back your own changes. An agent's card has Take back for what it did.
+- Notes for an agent: press N, draw a box, say what should be done. Copy for agent gives a text to paste into its chat.
+- A video can have several projects. Click the name at the top for the others, or for a new one.
+- A pin can be marked as a guess, for where the thing can't be seen.
 
 ## 0.14, 2026-12-31
 

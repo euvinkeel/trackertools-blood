@@ -7,6 +7,8 @@ namespace agent
 
 /// Longer than this, and the agent's side may give up on the answer.
 priv const LONGEST: f64 = 45.0
+/// How often it says that it is still waiting.
+priv const FRESH: u64 = 5_000_000_000
 /// Rows `path` gives at most.
 priv const ROWS: u64 = 1000
 
@@ -14,13 +16,38 @@ fn tenth(v: f64) -> str { let r = std.f64.round(v * 10.0) / 10.0; if r == std.f6
 fn fine(v: f64) -> str { let r = std.f64.round(v * 1000.0) / 1000.0; if r == std.f64.round(r) { "${r.to_i64()}" } else { "$r" } }
 
 /// The video in a few lines, and what is in its project.
-pub fn Desk.about(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
+pub fn Desk.about(d: Desk, board: std.sync.Mutex<track.Board>) -> str needs { std.sys.Fs, std.sys.Clock } {
     let n = d.frames.len()
     let s = "${d.path}\n${d.info.width} x ${d.info.height} pixels, $n frames (0 to ${n - 1}), ${fine(d.frames.rate())} frames a second, ${tenth((d.frames.end() - d.frames.time(0)).to_f64() / 1_000_000.0)} seconds.\n"
     if d.now.in_ is .Some(a) { s.push("The owner set In to frame $a.\n") }
     if d.now.out is .Some(b) { s.push("The owner set Out to frame $b.\n") }
     if d.trouble is .Some(t) { s.push("$t\n") }
+    s.push(d.which())
+    s.push(d.around())
     s.push(d.listed(board))
+    s
+}
+
+/// Which project it is, and the video's other ones.
+priv fn Desk.which(d: Desk) -> str needs { std.sys.Fs } {
+    if d.shop.n == 0 { return "" }
+    let s = "Project: ${store.title(d.now, d.shop.n)}."
+    let more: Vec<str> = []
+    for t in store.sisters(d.root, d.path) { if t.n != d.shop.n && !t.unused { more.push("${t.n} ${t.name}") } }
+    if !more.is_empty() { s.push(" It is number ${d.shop.n}. This video's other projects: ${joined(more, ", ")}. Open one with project.") }
+    "$s\n"
+}
+
+/// Who is here, and what the owner wants done.
+priv fn Desk.around(d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let here = d.others()
+    let s = if d.me.name.is_empty() { "" } else { "The owner sees you as ${d.me.name}.\n" }
+    if d.shop.n > 0 {
+        let last = store.last_sister(d.root, d.path)
+        if last != d.last && last != d.shop.n { s.push("The owner has opened another project of this video since, number $last. You are still in number ${d.shop.n}.\n") }
+    }
+    s.push(company(here, std.sys.Clock.wall().ns))
+    s.push(d.noted(here))
     s
 }
 
@@ -38,8 +65,10 @@ priv fn Desk.listed(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
             .Jev { looks, .. } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "followed by Jev, shown on ${frames_of(f)}" }
         }
         s.push("\n${"  ".repeat(d.now.above(o.id).len())}${called(o)}: $what; there on frames ${o.first} to ${o.last}")
-        if o.pins.len() > 0 { let f: Vec<u64> = []; for p in o.pins { f.push(p.frame) }; s.push("; pinned on ${frames_of(f)}") }
+        if o.pins.len() > 0 { let f: Vec<u64> = []; for p in o.pins { f.push(p.frame) }; s.push("; pinned on ${frames_of(f)}"); let g: Vec<u64> = []; for p in o.pins { if p.guess && !o.tracked() { g.push(p.frame) } }; if !g.is_empty() { s.push(", guessed on ${frames_of(g)}") } }
         if o.up() is .Some(up) { s.push("; inside #$up") }
+        let who = d.maker(o)
+        if !who.is_empty() { s.push("; made by $who") }
         if d.gone(board, o.id) is .Some(g) {
             let seen: u64 = 0
             for f in o.first..o.last + 1 { if d.now.place(d.paths, o.id, f) is .Some(p) && p.sure { seen += 1 } }
@@ -64,7 +93,7 @@ priv fn Desk.settled(d: Desk, board: std.sync.Mutex<track.Board>, paint: bool) -
 }
 
 /// Waits until everything has been followed, or as long as asked, and tells what there is.
-fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { No } {
+fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { No } {
     if call.name == "open_video" { return d.about(board) }
     let a = read<Wait>(call)?
     // Asking again is the agent's way to try again.
@@ -72,8 +101,10 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
     let end = std.sys.Clock.now() + (std.num.clamp(a.wait_seconds, 0.0, LONGEST) * 1_000_000_000.0).to_u64()
     let state = board.with { mut b => b.state.clone() }
     // Paint that can't be followed isn't worth waiting for, but patterns are.
+    let signed: u64 = 0
     while !d.settled(board, !(state is .Missing { .. } || state is .Broken { .. })) && std.sys.Clock.now() < end {
         let began = std.sys.Clock.now()
+        if began - signed > FRESH { signed = began; d.sign(true, if d.settled(board, false) { "Waiting for paint" } else { "Waiting for patterns" }) }
         d.work(board)
         // For an hour of video that takes a while, and the trackers have to wait for it.
         video.nap(std.num.max(100, ((std.sys.Clock.now() - began) / 1_000_000 * 5).to_i64()))
@@ -90,7 +121,7 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
             _ => if to_seek > 0 { "Searching for patterns: $sought of $to_seek frames, ${seek_rate.to_u64()} a second." } else { "Following paint: $done of $total frames of this run, ${rate.to_u64()} a second." }
         }
     }
-    "$how\n${d.listed(board)}"
+    "${d.around()}$how\n${d.listed(board)}"
 }
 
 /// Where an object is: which frames it was seen on, and a table of places.

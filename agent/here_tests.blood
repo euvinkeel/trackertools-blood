@@ -1,0 +1,104 @@
+namespace agent
+
+priv fn dot(move name: str, move by: str) -> core.Command { .Add { object: core.Object { id: 0, name, last: 299, kind: .Point, by, pins: [core.Pin { frame: 0, at: core.Pose {} }] } } }
+priv fn shared() -> Desk {
+    let at: Vec<i64> = []
+    for i in 0..300i64 { at.push(i * 33_333) }
+    let p = core.Project {}
+    for c in [dot("Bunny", ""), dot("Bird", "Claude 2"), .Ask { note: core.Note { id: 0, frame: 40, x: 10.0, y: 20.0, w: 30.0, h: 40.0, text: "track the\ncat" } }] { p = p.after(c, 300) ?? p }
+    Desk { path: "C:/clip.mp4", info: video.Info { width: 1920, height: 1080 }, frames: core.Frames { at }, now: p, me: Me { id: "me", name: "Claude", was: ["Claude"] } }
+}
+priv fn guest(move name: str) -> store.Guest { store.Guest { id: name.clone(), name } }
+
+test "an agent gets a name the owner can read, and a number if it is taken" {
+    assert known("claude-code") == "Claude" && known("codex-mcp-client") == "Codex" && known("") == "Agent" && known("something") == "Agent"
+    assert free_name("Claude", []) == "Claude" && free_name("Claude", [guest("claude")]) == "Claude 2" && free_name("Claude", [guest("Claude"), guest("Claude 2"), guest("Codex")]) == "Claude 3"
+    assert short("  Bunny\n tracker ", 32) == "Bunny tracker" && short("ééééé", 5) == "éé…"
+}
+
+test "what the owner reads about a call" {
+    let p = shared().now
+    let bird = p.after(dot("Cat", "Claude"), 300) ?? p
+    let say: fn(str, str, core.Project, core.Project) -> str = { tool, raw, a, b => let q = deed(tool, raw, a, b); "${q.at} / ${q.did}" }
+    assert say("look", r#"{"frames":[232,210,221]}"#, p, p) == "Looking at frames 210 to 232 / Looked at frames 210 to 232"
+    assert say("look", r#"{"frames":[7],"object":1}"#, p, p) == "Checking Bunny on frame 7 / Checked Bunny on frame 7"
+    assert say("pin", r#"{"object":1,"pins":[{"frame":3,"x":1,"y":1,"guess":true},{"frame":9,"x":1,"y":1}]}"#, p, p) == "Pinning Bunny on 2 frames / Pinned Bunny on 2 frames"
+    assert say("add_point", r#"{"pins":[{"frame":3,"x":1,"y":1}]}"#, p, bird) == "Adding a point / Added Cat"
+    assert say("delete", r#"{"object":1}"#, p, p.after(.Remove { id: 1 }, 300) ?? p) == "Deleting Bunny / Deleted Bunny"
+    assert say("change", r#"{"object":1,"name":"Hare"}"#, p, p.after(.Rename { id: 1, name: "Hare" }, 300) ?? p) == "Changing Bunny / Renamed Bunny to Hare"
+    assert say("status", "{}", p, p) == " / " && say("pin", "nonsense", p, p).len() > 0
+    let n = deed("note", r#"{"note":3,"done":true}"#, p, p)
+    assert n.did == "Finished note 3" && n.frame == .Some(40)
+    assert deed("add_point", r#"{"pins":[{"frame":3,"x":1,"y":1}]}"#, p, bird).object == .Some(4)
+}
+
+test "whose something is, is said only if it isn't this agent's" {
+    let d = shared()
+    let _ = d.add_point(NewPoint { pins: [Spot { frame: 0, x: 1.0, y: 1.0 }] })?
+    let id = d.now.next - 1
+    assert d.now.objects[d.find(id)?].by == "Claude"
+    assert d.whose(d.now, "pin", "{\"object\":$id}") == "" && d.whose(d.now, "pin", "{\"object\":1}") == " #1 Bunny belongs to the owner." && d.whose(d.now, "delete", "{\"object\":2}") == " #2 Bird belonged to Claude 2."
+}
+
+test "a note is taken by one agent at a time, and done with a word for the owner" {
+    let d = shared()
+    assert d.noted([]) == "Notes from the owner, to be done:\n  note 3, frame 40, box [10, 20, 40, 60]: track the cat\n"
+    let _ = d.note(Noted { note: 3, take: .Some(true) }, [])?
+    assert d.now.notes[0].taken == "Claude" && d.noted([]).contains("(you took it)")
+    // Someone else can't have it while Claude is here, but can afterwards.
+    let e = shared()
+    e.now = d.now.clone()
+    e.me = Me { id: "other", name: "Codex" }
+    let r = try e.note(Noted { note: 3, take: .Some(true) }, [guest("Claude")])
+    let assert .Err(No.No { why }) = r
+    assert why.contains("Claude has note 3") && (try e.note(Noted { note: 3, done: .Some(true), say: .Some("Done") }, [guest("Claude")])) is .Err(_)
+    assert e.noted([guest("Claude")]).contains("(Claude is at it)") && e.noted([]).contains("isn't here any more")
+    let _ = e.note(Noted { note: 3, take: .Some(true) }, [])?
+    assert e.now.notes[0].taken == "Codex"
+    assert (try d.note(Noted { note: 3, done: .Some(true) }, [])) is .Err(_)
+    let _ = d.note(Noted { note: 3, done: .Some(true), say: .Some("Tracked as #2.") }, [])?
+    assert d.now.notes[0].done && d.now.notes[0].said == "Tracked as #2." && d.noted([]) == "" && (try d.note(Noted { note: 3, take: .Some(true) }, [])) is .Err(_)
+}
+
+test "a pin can be a guess, but only on something placed by hand" {
+    let d = shared()
+    let said = d.pin(Pins { object: 1, pins: [Spot { frame: 10, x: 5.0, y: 5.0, guess: true }, Spot { frame: 20, x: 9.0, y: 9.0 }] })?
+    assert said == "Pinned #1 Bunny on 2 frames. Guesses: 1 of them."
+    let sure: fn(Desk, u64) -> bool = { d, f => d.now.place(d.paths, 1, f) is .Some(s) && s.sure }
+    assert sure(d, 0) && !sure(d, 10) && !sure(d, 15) && sure(d, 20) && sure(d, 25)
+    // Seen after all.
+    let _ = d.pin(Pins { object: 1, pins: [Spot { frame: 10, x: 5.0, y: 5.0 }] })?
+    assert sure(d, 10)
+    let _ = d.add_paint(NewPaint { frame: 5, strokes: [Stroke { radius: 5.0, points: [[20.0, 20.0]] }] })?
+    let id = d.now.next - 1
+    d.paths.put(core.Path.of(id, 0, [.Some(core.Seen { at: core.Pose {} })]))
+    let said = d.pin(Pins { object: id, pins: [Spot { frame: 0, x: 5.0, y: 5.0, guess: true }] })?
+    assert said.contains("left out") && !d.now.objects[d.find(id)?].pins[0].guess
+}
+
+test "a project is found by its name or its number" {
+    let one: fn(u64, str) -> store.Sister = { n, name => store.Sister { n, dir: "", name: name.clone(), things: 0, at: 0 } }
+    let all = [one(1, "Project 1"), one(2, "Cursor"), one(3, "cursor")]
+    assert pick(all, "project 1")? == 1 && pick(all, "3")? == 3
+    assert (try pick(all, "Cursor")) is .Err(_) && (try pick(all, "9")) is .Err(_) && (try pick([], "1")) is .Err(_)
+}
+
+test "who else is here, in a line each" {
+    let g = guest("Codex")
+    g.at = 5_000_000_000
+    g.doing = "Pinned Bunny on 12 frames"
+    g.object = .Some(1)
+    assert company([g], 45_000_000_000) == "Also here:\n  Codex, 40 seconds ago: Pinned Bunny on 12 frames (#1)\n" && company([], 1) == ""
+}
+
+test "with another name, its own things are still its own, and undo still works" {
+    let d = shared()
+    let before = d.now.clone()
+    let _ = d.add_point(NewPoint { pins: [Spot { frame: 0, x: 1.0, y: 1.0 }] })?
+    let _ = d.note(Noted { note: 3, take: .Some(true) }, [])?
+    d.now = signed(d.now, "Claude", "Bunny tracker")
+    d.steps.push((signed(before, "Claude", "Bunny tracker"), d.now.clone()))
+    assert d.now.notes[0].taken == "Bunny tracker" && d.now.objects[2].by == "Bunny tracker" && d.now.objects[1].by == "Claude 2" && d.now.objects[0].by == ""
+    let _ = d.undo()?
+    assert d.now.objects.len() == 2
+}
