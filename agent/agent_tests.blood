@@ -9,12 +9,12 @@ priv fn text(d: Desk) -> str { let s = ""; for o in d.now.objects { s.push("${ca
 
 test "a point goes through its pins, and what is put inside it sticks to it" {
     let d = sample()
-    let _ = d.add_point(NewPoint { pins: [Spot { frame: 10, x: 100.0, y: 100.0 }, Spot { frame: 0, x: 0.0, y: 50.0 }] })?
+    let _ = d.add_manual(NewManual { pins: [Spot { frame: 10, x: 100.0, y: 100.0 }, Spot { frame: 0, x: 0.0, y: 50.0 }] })?
     let up = d.now.objects[0].id
-    let _ = d.add_point(NewPoint { pins: [Spot { frame: 10, x: 110.0, y: 105.0 }], name: .Some("tip"), inside: .Some(up) })?
+    let _ = d.add_manual(NewManual { pins: [Spot { frame: 10, x: 110.0, y: 105.0 }], name: .Some("tip"), inside: .Some(up) })?
     let tip = d.now.objects[1].id
     let assert .Some(a) = d.now.place(d.paths, tip, 0)
-    assert a.at.x == 10.0 && a.at.y == 55.0 && text(d) == "#11 Point 1 0-299; #22 tip 0-299; "
+    assert a.at.x == 10.0 && a.at.y == 55.0 && text(d) == "#11 Manual 1 0-299; #22 tip 0-299; "
     // Moved by hand, in the video's pixels.
     let _ = d.pin(Pins { object: tip, pins: [Spot { frame: 0, x: 7.0, y: 7.0, angle: .Some(90.0) }] })?
     let assert .Some(b) = d.now.place(d.paths, tip, 0)
@@ -52,7 +52,7 @@ test "what can't be is refused, with the reason" {
 test "undo takes back what the agent did, not what the owner did since" {
     let d = sample()
     let before = d.now.clone()
-    let _ = d.add_point(NewPoint { pins: [Spot { frame: 0, x: 1.0, y: 1.0 }] })?
+    let _ = d.add_manual(NewManual { pins: [Spot { frame: 0, x: 1.0, y: 1.0 }] })?
     d.steps.push((move before, d.now.clone()))
     let assert .Some(p) = d.now.after(.Add { object: core.Object { id: 0, name: "mine", kind: .Point, pins: [core.Pin { frame: 0, at: core.Pose {} }] } }, 300)
     d.now = p

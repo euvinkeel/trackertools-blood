@@ -90,19 +90,34 @@ test "rows change places" {
     assert h.do(.Row { id: 3, to: 1 }, 100) && order(h.now) == "acb"
 }
 
-test "a tracked path bends through its pins" {
+test "a pin on something tracked puts right only its own frame, or a stretch by hand" {
     let h = History {}
-    assert h.do(.Add { object: Object { id: 0, name: "p", first: 0, last: 9, kind: .Pattern { looks: [] } } }, 10)
+    assert h.do(.Add { object: Object { id: 0, name: "p", first: 0, last: 19, kind: .Pattern { looks: [] } } }, 20)
     let paths = Paths {}
+    // Frames 12 to 15 aren't found.
     let seen: Vec<Option<Seen>> = []
-    for f in 0..10u64 { seen.push(.Some(Seen { at: Pose { x: f.to_f64() * 10.0 }, l: 5.0, r: 5.0 })) }
-    paths.put(Path { id: 1, seen: move seen })
-    assert h.do(.SetPin { id: 1, pin: Pin { frame: 4, at: Pose { x: 47.0, y: 3.0 } } }, 10)
+    for f in 0..20u64 { seen.push(if f >= 12 && f < 16 { .None } else { .Some(Seen { at: Pose { x: f.to_f64() * 10.0 }, l: 5.0, r: 5.0, sure: f != 3 }) }) }
+    paths.put(Path.of(1, 0, move seen))
+    let xs: fn(History, Paths) -> str = { h, paths => let s = ""; for f in 0..20u64 { s.push(if h.now.place(paths, 1, f) is .Some(q) { "${std.f64.round(q.at.x).to_i64()} " } else { "- " }) }; s }
+    let plain = xs(h, paths).clone()
+    assert h.do(.SetPin { id: 1, pin: Pin { frame: 4, at: Pose { x: 47.0, y: 3.0 } } }, 20)
+    assert xs(h, paths) == plain.replace(" 40 ", " 47 ")
     let assert .Some(s) = h.now.place(paths, 1, 4)
-    assert near(s.at.x, 47.0) && near(s.at.y, 3.0)
-    let assert .Some(t) = h.now.place(paths, 1, 9)
-    assert near(t.at.x, 97.0)
-    assert !h.do(.Slide { id: 1, by: 3 }, 10)
+    assert near(s.at.y, 3.0) && near(s.l, 5.0) && s.sure
+    // Where nothing was found it is there now, with the box it had last.
+    assert h.do(.SetPins { id: 1, pins: [Pin { frame: 12, at: Pose { x: 200.0 } }, Pin { frame: 14, at: Pose { x: 220.0 }, guess: true }] }, 20)
+    let assert .Some(g) = h.now.place(paths, 1, 14)
+    assert near(g.at.x, 220.0) && near(g.r, 5.0) && !g.sure && h.now.place(paths, 1, 13) is .None
+    // By hand from 4 to 14: the tracker in between doesn't count, and a pin put in there is part of it.
+    assert h.do(.Join { id: 1, from: 4, to: 14, on: true }, 20) && xs(h, paths).contains("200 ") && h.now.place(paths, 1, 13) is .Some(_)
+    let assert .Some(m) = h.now.place(paths, 1, 8)
+    assert m.at.x > 110.0 && m.at.x < 140.0
+    assert h.do(.SetPin { id: 1, pin: Pin { frame: 8, at: Pose { x: 99.0 } } }, 20) && h.now.objects[0].pins[1].joins
+    assert h.now.place(paths, 1, 15) is .None
+    // The last pin gone, it ends at the one before, and doesn't reach out to one set later.
+    assert h.do(.DropPins { id: 1, from: 13, to: 20 }, 20) && h.do(.SetPin { id: 1, pin: Pin { frame: 18, at: Pose { x: 1.0 } } }, 20)
+    assert h.now.place(paths, 1, 13) is .None && xs(h, paths).contains(" 170 1 190 ")
+    assert !h.do(.Slide { id: 1, by: 3 }, 20)
 }
 
 test "the smallest thing under the mouse is the one" {

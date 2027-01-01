@@ -22,15 +22,22 @@ pub struct Desk {
     pub me: Me = Me {}
     pub root: str = ""
     pub last: u64 = 0
+    /// The subject the agent took without having read it: the answer tells it all.
+    pub tell: Option<u64> = .None
 }
 
-priv const EDITS: [str; 11] = ["add_point", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "note"]
+priv const EDITS: [str; 11] = ["add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
 
 /// Does what a call asks.
 pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     if d.path.is_empty() { return mcp.Tool.Result.error("No video is open. Start with open_video.") }
     let edits = false
     for e in EDITS { if e == call.name { edits = true } }
+    let topic = About {}
+    if call.name == "subject" {
+        topic = try { read<About>(call)? } catch { No.No { why } => return mcp.Tool.Result.error(why) }
+        edits = topic.edits()
+    }
     // Whoever changes the project keeps everyone else from writing it meanwhile, and starts from what is in the file.
     let lock: Option<std.sys.Fs.Lock> = if edits { d.shop.lock(3000) } else { .None }
     defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
@@ -47,6 +54,7 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
                 "look" => d.look(call, reel, tools)?
                 "status" | "open_video" => mcp.Tool.Result.text(d.status(call, board)?)
                 "path" => mcp.Tool.Result.text(d.path_of(call)?)
+                "subject" => if topic.subject is .Some(id) { mcp.Tool.Result { content: d.tell_subject(id, topic.pictures, board, reel, tools)? } } else { mcp.Tool.Result.error("Give the number of a subject, or a name to make a new one. status lists them.") }
                 "export" => mcp.Tool.Result.text(d.export(call)?)
                 _ => mcp.Tool.Result.error("There is no tool ${call.name}.")
             }
@@ -57,8 +65,8 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
     let said: str = try { if call.name == "undo" { d.undo()? } else { d.edit(call, tools)? } } catch { No.No { why } => { d.now = before; return mcp.Tool.Result.error(why) } }
     if d.now == before { return mcp.Tool.Result.text(said) }
     if !d.shop.write(d.now) { d.now = before; return mcp.Tool.Result.error("Can't write the project to ${d.shop.dir}. Nothing was changed.") }
-    // A note isn't the agent's to undo.
-    if call.name == "note" { return mcp.Tool.Result.text(said) }
+    // Who is at a subject isn't for undo; a note or a subject of its own is.
+    if call.name == "subject" && topic.note is .None && topic.name is .None { return mcp.Tool.Result.text(said) }
     if call.name != "undo" { said.push(d.whose(before, call.name, call.arguments_raw)); d.steps.push((move before, d.now.clone())) }
     d.hand(board, mark)
     mcp.Tool.Result.text(said)
@@ -73,6 +81,8 @@ fn Desk.undo(mut d: Desk) -> str fails { No } {
     d.now = store.merge(after, d.now, before)
     let gone: Vec<str> = []
     for o in after.objects { if d.now.index(o.id) is .None { gone.push(called(o)) } }
+    for s in after.subjects { if d.now.subject(s.id) is .None { gone.push("subject ${titled(s)}") } }
+    for n in after.notes { if d.now.note(n.id) is .None && d.now.subject(n.of) is .Some(_) { gone.push("the note on frame ${n.frame}") } }
     if gone.is_empty() { "Undone. ${d.steps.len()} more of your changes can be undone." } else { "Undone: ${joined(gone, ", ")} is gone. ${d.steps.len()} more of your changes can be undone." }
 }
 

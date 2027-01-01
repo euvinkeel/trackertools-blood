@@ -14,6 +14,10 @@ namespace core
     Row { id: u64, to: u64 }
     SetPin { id: u64, pin: Pin }
     DropPin { id: u64, frame: u64 }
+    /// Sets many pins, and takes away those from `from` up to and including `to`.
+    SetPins { id: u64, pins: Vec<Pin> }, DropPins { id: u64, from: u64, to: u64 }
+    /// For something tracked: whether the way from each pin in these frames to the next one goes by hand.
+    Join { id: u64, from: u64, to: u64, on: bool }
     /// Follows `on` from now on. `pins` are its own pins, measured from `on`.
     Follow { id: u64, on: Option<u64>, pins: Vec<Pin> }
     /// Puts something tracked inside another object.
@@ -99,11 +103,23 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             if left.len() < p.objects.len() { left.push(p.objects[i].clone()) }
             q.objects = move left
         }
-        .SetPin { id, pin } => { let .Some(i) = p.index(id) else { return .None }; pin_in(mut q.objects[i].pins, pin) }
-        .DropPin { id, frame } => {
+        .SetPin { id, pin } => { let .Some(i) = p.index(id) else { return .None }; if p.objects[i].tracked() { pin_on(mut q.objects[i].pins, pin); q.objects[i].pins[q.objects[i].pins.len() - 1].joins = false } else { pin_in(mut q.objects[i].pins, pin) } }
+        .SetPins { id, pins } => { let .Some(i) = p.index(id) else { return .None }; for k in pins { if k.frame <= end { if p.objects[i].tracked() { pin_on(mut q.objects[i].pins, k) } else { pin_in(mut q.objects[i].pins, k) } } }; let n = q.objects[i].pins.len(); if n > 0 { q.objects[i].pins[n - 1].joins = false } }
+        .Join { id, from, to, on } => {
+            let .Some(i) = p.index(id) else { return .None }
+            if !p.objects[i].tracked() { return .None }
+            // The last one has nothing to go on to.
+            for k in 0..p.objects[i].pins.len() { let f = p.objects[i].pins[k].frame; if f >= from && f < to { q.objects[i].pins[k].joins = on && k + 1 < p.objects[i].pins.len() } }
+        }
+        .DropPin { id, frame } => return p.after(.DropPins { id, from: frame, to: frame }, count)
+        .DropPins { id, from, to } => {
             let .Some(i) = p.index(id) else { return .None }
             let left: Vec<Pin> = []
-            for k in p.objects[i].pins { if k.frame != frame { left.push(k) } }
+            for k in p.objects[i].pins {
+                if k.frame < from || k.frame > to { left.push(k); continue }
+                // A stretch by hand that loses its end ends one pin sooner.
+                if !k.joins && !left.is_empty() && left[left.len() - 1].joins { left[left.len() - 1].joins = false }
+            }
             // Something placed by hand needs a place.
             if left.is_empty() && !p.objects[i].tracked() { return .None }
             q.objects[i].pins = move left
@@ -154,7 +170,12 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             let .Some(i) = p.subject(of) else { return .None }
             if !on { q.subjects[i].uses.retain { u => u != id } } else if !p.subjects[i].uses.contains(id) { q.subjects[i].uses.push(id) }
         }
-        .Ask { note } => { if p.subject(note.of) is .None { return .None }; let n = note.clone(); n.id = q.next; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n) }
+        .Ask { note } => {
+            let .Some(i) = p.subject(note.of) else { return .None }
+            // Something new from the owner means that there is more to do.
+            if note.by.is_empty() && q.subjects[i].done { q.subjects[i].done = false; q.subjects[i].taken = "" }
+            let n = note.clone(); n.id = q.next; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n)
+        }
         .Renote { note } => { let .Some(i) = p.note(note.id) else { return .None }; if p.subject(note.of) is .None { return .None }; q.notes[i] = note.clone(); q.notes[i].frame = std.num.min(note.frame, end) }
         .Unask { id } => { if p.note(id) is .None { return .None }; q.notes.retain { n => n.id != id } }
         .Title { name } => { q.name = name.clone() }

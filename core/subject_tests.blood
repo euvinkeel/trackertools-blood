@@ -17,6 +17,17 @@ test "a subject holds its notes and things together, and lets go of what is dele
     assert h.undo() && h.now.notes.len() == 3 && Project.read(h.now.text()) == .Some(h.now.clone())
 }
 
+test "a new note of the owner opens a finished subject again, an agent's doesn't" {
+    let h = History {}
+    assert h.do(.Subject { subject: Subject { id: 0, name: "Cat", taken: "Claude", done: true, said: "Found it." }, notes: [] }, 50)
+    let n = note(1, 3, "not sure here")
+    n.by = "Claude"
+    assert h.do(.Ask { note: n }, 50) && h.now.subjects[0].done
+    assert h.do(.Ask { note: note(1, 4, "it is behind the door") }, 50)
+    let s = h.now.subjects[0].clone()
+    assert !s.done && s.taken == "" && s.said == "Found it." && h.undo() && h.now.subjects[0].done
+}
+
 test "typing a subject's name is one step" {
     let h = History {}
     assert h.do(.Subject { subject: Subject { id: 0, name: "" }, notes: [] }, 9)

@@ -16,18 +16,28 @@ Reload your servers, or start again.
 
 1. `setup`: is everything installed? If not, ask your owner, then call it with `install: true`. Call it again to see how far it is.
 2. `open_video` with the whole path of a video, or of a project file (`.trackertools`). Give a `name` if you have a special job, such as "Bunny tracker": your owner sees it. A video can have many projects; without `project` you get the one your owner had open last.
-3. Read the notes it lists. A note is a box on a frame and what your owner wants done there. Take one with `note` and `take: true`, so that no other agent does it too.
+3. It lists the subjects: what your owner wants tracked, such as "End of the binoculars". Call `subject` with a number: you get your owner's notes (a box on a frame, and words), the things that already show where it is, and pictures of both. Take it with `take: true`, so that no other agent does it too. What you add from then on goes into it.
 4. `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger.
-5. Add the thing to follow:
-   - `add_paint` for something with texture that moves, turns or grows, and is larger than about 15 pixels. Paint only the thing, a little inside its edge.
-   - `add_pattern` for something small that always looks the same, such as a cursor or an icon. Draw the box closely.
-   - `add_point` to track by hand. It goes smoothly between the frames you pin. Best for something tiny, or often hidden: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `guess: true`, so that your owner and the exports know.
-   - `add_image` to put a picture on the video. `put_inside` makes it stick to something.
+5. Add the thing to follow, as an object of its own:
+   - See "Which tool" below.
+   - By hand: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `guess: true`, so that your owner and the exports know.
+   - Paint only the thing, a little inside its edge. Draw a pattern's box closely.
+   - Is there a sketch in the subject? It says roughly where and when, not exactly. Don't correct it. Go by its places to look closely, and put paint or a pattern `inside` it.
+   - `put_inside` makes a picture, or something placed by hand, stick to something.
 6. `status` with `wait_seconds: 45`, again and again until nothing is left to follow.
 7. Check: `look` with `object` on 8 to 16 frames spread over the clip. Never say it worked before you looked.
-8. Where it is wrong, correct that frame: paint it again with `object`, show another look, or `pin` it. Then go to 6.
-9. Was it a note? Mark it done: `note` with `done: true`, and `say` in one short sentence what you did. Then take the next one.
+8. Correct it. A tracker is wrong on a few frames: put those right with `pin`. Lost for a while: `pin` it along the way with `by_hand: true`. Wrong everywhere: paint it again with `object` or show another look, or do it with Manual. `clear_frame` takes corrections away. Then go to 6.
+9. Mark the subject done: `subject` with `done: true`, and `say` in one short sentence what you did. Are you unsure somewhere, or is there a question? Leave a `note` in it, with a frame and a box. Then take the next one.
 10. `path` gives the numbers. `export` writes a file beside the video: `json`, `blender` for Blender, or `premiere` for the EditKit panel in Premiere.
+
+## Which tool
+
+- **Manual** (`add_manual`): you place it by your own judgement, frame by frame. You will use this the most. It is right for anything small, precise or often hidden. Look at enlarged frames and pin it every few frames, closer together where it turns, disappears or comes back.
+- **Paint** (`add_paint`): CoTracker, a model that follows what you paint over. For bigger, organic shapes and blobs that move fairly continuously. Never for tiny or precise things.
+- **Pattern** (`add_pattern`): searches every frame for the same look. Only for mouse cursors and really flat things, such as user interface. It isn't clever: check it, and correct it by hand.
+- **Sketch**: a rough area your owner followed by hand. You don't make sketches. Put paint or a pattern inside one: it then only looks at that part of the video, which helps it a lot.
+- **Media** (`add_image`): a picture put on the video, also as a reference.
+- **Jev**: a paid service that needs your owner's own key. Don't use it, and don't suggest it by yourself. Only if your owner clearly asks for it: it is in the window only (key G), and your owner puts the key into its settings there. Never ask for the key in a chat, and be sparing with frames.
 
 ## You may not be alone
 
@@ -35,7 +45,8 @@ Reload your servers, or start again.
 - Change only what you made or were asked to change. If something else has to be touched, say so to your owner.
 - `undo` takes back your own last change. What your owner and other agents changed stays.
 - Two subagents that share one connection also share the open video and `undo`. Give each a connection of its own.
-- Only your owner adds and deletes notes.
+- Is something done, but your owner added to it or wants more? Take it again.
+- Only your owner renames and deletes subjects. With a `name` and no number, `subject` makes a new one for you.
 
 ## Good to know
 
@@ -43,4 +54,3 @@ Reload your servers, or start again.
 - A broken outline, or a cross without a middle, means: only guessed there, not seen.
 - The project is saved by itself. Don't write its files.
 - `window.txt` in this folder names the window's program. Start it with a video's path to show your owner the result.
-- Jev, a tool that asks a paid service, is only in the window. Your owner uses it.

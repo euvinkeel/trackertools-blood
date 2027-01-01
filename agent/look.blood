@@ -54,42 +54,60 @@ fn Desk.look(d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>, too
         }
     } else { for f in a.frames { parts.push(Part { frame: f, x: 0.0, y: 0.0, w, h }) } }
     for f in a.frames { if f >= d.frames.len() { fail No.No { why: "There is no frame $f. The last one is ${d.frames.len() - 1}." } } }
-    let (cols, rows, k) = laid(parts.len(), w, h)
-    // Shown smaller than it is, FFmpeg shrinks it, which is better than leaving pixels out.
-    let sw = std.num.max((d.info.width.to_f64() * std.num.min(k, 1.0) / 2.0 + 0.5).to_u64() * 2, 2)
-    let sh = std.num.max((d.info.height.to_f64() * std.num.min(k, 1.0) / 2.0 + 0.5).to_u64() * 2, 2)
-    let tw = (w * k).to_u64()
-    let th = (h * k).to_u64()
-    let paper = Paper.new(cols * (tw + LEFT.to_u64()), rows * (th + TOP.to_u64()))
+    let (cols, _, k) = laid(parts.len(), w, h)
+    let (jpeg, got) = d.sheet(parts, cols, w * k, h * k, if a.plain { Drawn {} } else { Drawn { grid: true, objects: [o.id for o in d.now.objects] } }, reel, tools)?
     let text = ""
+    for i in 0..parts.len() {
+        let p = parts[i]
+        text.push("${if text.is_empty() { "" } else { "\n" }}Frame ${p.frame} (${fine((d.frames.time(p.frame) - d.frames.time(0)).to_f64() / 1_000_000.0)} s), x ${tenth(p.x)} to ${tenth(p.x + p.w)}, y ${tenth(p.y)} to ${tenth(p.y + p.h)}${if got[i] { "" } else { ": this frame can't be read." }}")
+        for o in d.now.objects {
+            let .Some(s) = d.now.place(d.paths, o.id, p.frame) else { if about == .Some(o.id) { text.push("\n  ${called(o)} isn't found here") }; continue }
+            text.push("\n  ${called(o)} at ${tenth(s.at.x)}, ${tenth(s.at.y)}")
+            if s.l + s.r > 0.0 { text.push(", box [${tenth(s.at.x - s.l)}, ${tenth(s.at.y - s.t)}, ${tenth(s.at.x + s.r)}, ${tenth(s.at.y + s.b)}]") }
+            if !s.sure { text.push(", guessed: it isn't seen here") }
+        }
+    }
+    mcp.Tool.Result { content: [.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }, .Text { text }] }
+}
+
+/// What is drawn on the frames: lines every so many pixels, these objects, and these notes on their own frames.
+struct Drawn { grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [] }
+
+/// Parts of frames beside and below each other in one picture, each at most `wide` x `high`, as a JPEG. Also which of them could be read.
+fn Desk.sheet(d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Drawn, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> (Vec<u8>, Vec<bool>) needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+    let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+    // Rounded first, so that what is as wide as allowed isn't a pixel short.
+    let cw = (wide + 0.001).to_u64() + LEFT.to_u64()
+    let ch = (high + 0.001).to_u64() + TOP.to_u64()
+    let paper = Paper.new(cols * cw, (parts.len + cols - 1) / cols * ch)
+    let read: Vec<bool> = []
     let i: u64 = 0
-    while i < parts.len() {
+    while i < parts.len {
         // Four FFmpegs at once are enough.
-        let few = parts.slice(i, std.num.min(i + 4, parts.len()))
-        let got = std.tasks.par_map(few) { p => picture(reel, tools, p.frame, sw, sh) }
+        let few = parts[i..std.num.min(i + 4, parts.len)].to_vec()
+        let got = std.tasks.par_map(few) { p => let k = larger(p, wide, high); picture(reel, tools, p.frame, even(vw, k), even(vh, k)) }
         for j in 0..few.len() {
             let p = few[j]
-            let x = ((i + j) % cols) * (tw + LEFT.to_u64()) + LEFT.to_u64()
-            let y = ((i + j) / cols) * (th + TOP.to_u64()) + TOP.to_u64()
-            let on = On { x: x.to_i64(), y: y.to_i64(), w: tw.to_i64(), h: th.to_i64(), part: p, k }
-            if got[j] is .Some(px) { paper.paint(px, sw, sh, vw, d.info.hd, on) }
-            if !a.plain { paper.grid(on) }
+            let k = larger(p, wide, high)
+            let on = On { x: (((i + j) % cols) * cw + LEFT.to_u64()).to_i64(), y: (((i + j) / cols) * ch + TOP.to_u64()).to_i64(), w: (p.w * k + 0.001).to_i64(), h: (p.h * k + 0.001).to_i64(), part: p, k }
+            if got[j] is .Some(px) { paper.paint(px, even(vw, k), even(vh, k), vw, d.info.hd, on) }
+            read.push(got[j] is .Some(_))
+            if draw.grid { paper.grid(on) }
             paper.rulers(on)
-            text.push("${if text.is_empty() { "" } else { "\n" }}Frame ${p.frame} (${fine((d.frames.time(p.frame) - d.frames.time(0)).to_f64() / 1_000_000.0)} s), x ${tenth(p.x)} to ${tenth(p.x + p.w)}, y ${tenth(p.y)} to ${tenth(p.y + p.h)}${if got[j] is .None { ": this frame can't be read." } else { "" }}")
-            for o in d.now.objects {
-                let .Some(s) = d.now.place(d.paths, o.id, p.frame) else { if about == .Some(o.id) { text.push("\n  ${called(o)} isn't found here") }; continue }
-                if !a.plain { paper.object(o, s, on) }
-                text.push("\n  ${called(o)} at ${tenth(s.at.x)}, ${tenth(s.at.y)}")
-                if s.l + s.r > 0.0 { text.push(", box [${tenth(s.at.x - s.l)}, ${tenth(s.at.y - s.t)}, ${tenth(s.at.x + s.r)}, ${tenth(s.at.y + s.b)}]") }
-                if !s.sure { text.push(", guessed: it isn't seen here") }
-            }
+            for id in draw.objects { if d.now.index(id) is .Some(n) && d.now.place(d.paths, id, p.frame) is .Some(s) { paper.object(d.now.objects[n], s, on) } }
+            for n in draw.notes { if n.frame == p.frame { paper.note(n, on) } }
             paper.label(on)
         }
         i += few.len()
     }
     let jpeg = image.jpeg_encode(image.Image { w: paper.w.to_u32(), h: paper.h.to_u32(), pixels: move paper.px }, 88u32) catch { _ => fail No.No { why: "The picture couldn't be made." } }
-    mcp.Tool.Result { content: [.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }, .Text { text }] }
+    (move jpeg, move read)
 }
+
+/// Points for one video pixel, so that all of the part fits.
+priv fn larger(p: Part, wide: f64, high: f64) -> f64 { std.num.min(std.num.min(wide / p.w, high / p.h), 8.0) }
+/// Shown smaller than it is, FFmpeg shrinks it, which is better than leaving pixels out.
+priv fn even(v: f64, k: f64) -> u64 { std.num.max((v * std.num.min(k, 1.0) / 2.0 + 0.5).to_u64() * 2, 2) }
 
 /// One original frame, `w` x `h`, as yuv420p.
 priv fn picture(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, f: u64, w: u64, h: u64) -> Option<Vec<u8>> needs { std.sys.Process } {

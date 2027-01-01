@@ -114,6 +114,14 @@ fn Paper.object(mut p: Paper, o: core.Object, s: core.Seen, on: On) {
     }
 }
 
+/// A note: its box in white, and its number.
+fn Paper.note(mut p: Paper, n: core.Note, on: On) {
+    let (l, t, r, b) = ((n.x - on.part.x) * on.k, (n.y - on.part.y) * on.k, (n.x + n.w - on.part.x) * on.k, (n.y + n.h - on.part.y) * on.k)
+    for q in [((l, t), (r, t)), ((r, t), (r, b)), ((r, b), (l, b)), ((l, b), (l, t))] { p.line(on, q.0, q.1, WHITE, false) }
+    let s = "#${n.id}"
+    p.tag(on, std.num.clamp(l.to_i64(), 0, std.num.max(on.w - s.len().to_i64() * 12 - 4, 0)), std.num.clamp((if t >= 18.0 { t - 18.0 } else { b + 3.0 }).to_i64(), 0, std.num.max(on.h - 18, 0)), s, WHITE)
+}
+
 priv fn Paper.line(mut p: Paper, on: On, a: (f64, f64), b: (f64, f64), rgb: u32, broken: bool) {
     let long = std.num.max(std.f64.abs(b.0 - a.0), std.f64.abs(b.1 - a.1))
     // Far outside there is nothing to see, however long the line.

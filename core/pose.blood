@@ -22,7 +22,25 @@ pub fn Pose.within(on: Pose, at: Pose) -> Pose {
 }
 
 /// A place set by hand on one frame. `guess`: nobody saw it there, somebody worked out that it must be.
-@derive(Copy, Eq, Show, std.Json) pub struct Pin { pub frame: u64, pub at: Pose, pub guess: bool = false }
+///
+/// On something tracked a pin puts right only its own frame. With `joins`, the way on to the next pin is by hand too, and the tracker doesn't count there.
+@derive(Copy, Eq, Show, std.Json) pub struct Pin { pub frame: u64, pub at: Pose, pub guess: bool = false, pub joins: bool = false }
+
+/// The pins that say where something tracked is on frame `f`: the one on it, or those of the stretch by hand that it lies in, as the places of the first and the one after the last. None where the tracker counts.
+pub fn taken_over(pins: [Pin], f: u64) -> Option<(u64, u64)> {
+    let lo: u64 = 0
+    let hi = pins.len
+    while lo < hi { let mid = (lo + hi) / 2; if pins[mid].frame <= f { lo = mid + 1 } else { hi = mid } }
+    if lo == 0 { return .None }
+    let i = lo - 1
+    if pins[i].frame == f { return .Some((i, i + 1)) }
+    if !pins[i].joins || lo == pins.len { return .None }
+    let from = i
+    while from > 0 && pins[from - 1].joins { from -= 1 }
+    let to = lo
+    while to + 1 < pins.len && pins[to].joins { to += 1 }
+    .Some((from, to + 1))
+}
 
 /// Is the way between the pins only guessed on frame `f`? On a pin's own frame that pin says so, and between two either of them.
 pub fn guessed(pins: [Pin], f: u64) -> bool {
@@ -73,6 +91,13 @@ pub fn between(pins: [Pin], frame: f64) -> Option<Pose> {
     let a: Vec<f64> = []
     for p in pins { t.push(p.frame.to_f64()); x.push(p.at.x); y.push(p.at.y); s.push(p.at.scale); a.push(p.at.turn) }
     .Some(Pose { x: joined(t, x, frame), y: joined(t, y, frame), scale: joined(t, s, frame), turn: joined(t, a, frame) })
+}
+
+/// Sets the pin on its frame, keeping pins in order. Inside a stretch by hand it becomes a part of that.
+pub fn pin_on(mut pins: Vec<Pin>, p: Pin) {
+    let q = p
+    if taken_over(pins, p.frame) is .Some(h) { q.joins = p.joins || (if h.1 == h.0 + 1 { pins[h.0].joins } else { true }) }
+    pin_in(mut pins, q)
 }
 
 /// Sets the pin on its frame, keeping pins in order.

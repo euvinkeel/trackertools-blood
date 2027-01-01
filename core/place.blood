@@ -58,10 +58,15 @@ priv fn find(p: Project, paths: Paths, i: u64, f: u64, deep: u64) -> Option<Seen
     if deep > 32 { return .None }
     let (w, h): (f64, f64) = match p.objects[i].kind { .Media { w, h, .. } => (w, h), _ => (0.0f64, 0.0f64) }
     if p.objects[i].tracked() {
-        let .Some(s) = paths.at(p.objects[i].id, f) else { return .None }
-        if p.objects[i].pins.is_empty() { return .Some(s) }
-        let .Some(d) = between(offsets(p.objects[i].pins, paths, p.objects[i].id), f.to_f64()) else { return .Some(s) }
-        return .Some(Seen { at: Pose { x: s.at.x + d.x, y: s.at.y + d.y, scale: s.at.scale * d.scale, turn: s.at.turn + d.turn }, l: s.l * d.scale, t: s.t * d.scale, r: s.r * d.scale, b: s.b * d.scale, sure: s.sure })
+        let s = paths.at(p.objects[i].id, f)
+        let pins = p.objects[i].pins
+        let .Some(h) = taken_over(pins, f) else { return s }
+        let .Some(at) = between(pins[h.0..h.1], f.to_f64()) else { return s }
+        // The box is the tracker's, from the nearest frame it has.
+        if s is .None && paths.index(p.objects[i].id) is .Some(k) && paths.all[k].near(f) is .Some(g) { s = paths.all[k].at(g) }
+        let b = s ?? Seen { at }
+        let k = at.scale / std.num.max(b.at.scale, 0.000001)
+        return .Some(Seen { at, l: b.l * k, t: b.t * k, r: b.r * k, b: b.b * k, sure: !guessed(pins[h.0..h.1], f) })
     }
     let .Some(own) = between(p.objects[i].pins, f.to_f64()) else { return .None }
     let at = match p.objects[i].follows {
@@ -81,17 +86,6 @@ priv fn round_it(at: Pose, w: f64, h: f64) -> Seen {
     let x = w / 2.0 * at.scale
     let y = h / 2.0 * at.scale
     Seen { at, l: x, t: y, r: x, b: y }
-}
-
-/// How far each pin moves a tracked path, so the path bends through the pins.
-priv fn offsets(pins: [Pin], paths: Paths, id: u64) -> Vec<Pin> {
-    let out: Vec<Pin> = []
-    for q in pins {
-        if paths.at(id, q.frame) is .Some(s) {
-            out.push(Pin { frame: q.frame, at: Pose { x: q.at.x - s.at.x, y: q.at.y - s.at.y, scale: q.at.scale / std.num.max(s.at.scale, 0.000001), turn: q.at.turn - s.at.turn } })
-        }
-    }
-    out
 }
 
 /// `at`, a place in the picture, as a pin of object `id` holds it: measured from what the object follows.

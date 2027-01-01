@@ -22,7 +22,7 @@ priv const CALM: f64 = 0.1
 pub fn Project.ride(p: Project, paths: Paths, id: u64, f: u64, fps: f64) -> Option<(f64, f64)> {
     let .Some(i) = p.index(id) else { return .None }
     let at = f
-    if p.objects[i].tracked() {
+    if p.objects[i].tracked() && p.path(paths, id, f) is .None {
         let .Some(k) = paths.index(id) else { return .None }
         let .Some(g) = paths.all[k].near(f) else { return .None }
         at = g

@@ -15,6 +15,11 @@ pub struct Me {
     did: str = ""
     object: Option<u64> = .None
     frame: Option<u64> = .None
+    /// The subject it took last, and those it has read, each with how much was in it.
+    pub on: Option<u64> = .None
+    pub read: Vec<(u64, u64)> = []
+    /// It was told when to use which tool.
+    pub advised: bool = false
 }
 
 /// Longer than this, and a name is cut off.
@@ -71,7 +76,8 @@ pub fn Desk.arrive(mut d: Desk) needs { std.sys.Fs, std.sys.Clock } {
 fn signed(p: core.Project, old: str, new: str) -> core.Project {
     let q = p.clone()
     for i in 0..q.objects.len() { if q.objects[i].by == old { q.objects[i].by = new.clone() } }
-    for i in 0..q.notes.len() { if q.notes[i].taken == old { q.notes[i].taken = new.clone() } }
+    for i in 0..q.notes.len() { if q.notes[i].by == old { q.notes[i].by = new.clone() } }
+    for i in 0..q.subjects.len() { if q.subjects[i].taken == old { q.subjects[i].taken = new.clone() } }
     q
 }
 
@@ -112,6 +118,11 @@ pub fn Desk.call(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.B
     let now = deed(call.name, call.arguments_raw, was, was)
     if !now.at.is_empty() { d.me.object = now.object; d.me.frame = now.frame; d.sign(true, now.at) }
     let r = d.answer(call, board, mark, reel, tools)
+    // It took a subject it hasn't read. By now nobody waits for us to let go of the project.
+    if d.tell is .Some(id) && !r.is_error() {
+        d.tell = .None
+        try { r.content.append_move(d.tell_subject(id, true, board, reel, tools)?) } catch { No.No { .. } => {} }
+    }
     let then = deed(call.name, call.arguments_raw, was, d.now)
     if r.is_error() { d.me.object = object; d.me.frame = frame } else if !then.did.is_empty() { d.me.did = then.did.clone(); d.me.object = then.object; d.me.frame = then.frame }
     d.sign(false, "")
@@ -119,7 +130,7 @@ pub fn Desk.call(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.B
 }
 
 /// What a call says about where the agent is at. The rest of it is for the tool itself.
-@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<u64> = .None, done: Option<bool> = .None }
+@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<On1> = .None, subject: Option<u64> = .None, take: Option<bool> = .None, done: Option<bool> = .None }
 @derive(std.Json) struct On1 { frame: u64 = 0 }
 
 /// A call in a few words for the owner: while it is at it, and when it is done. "" says nothing.
@@ -138,7 +149,7 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
     let it = if g.object is .Some(id) { let n = label(now, id); short(if n.is_empty() { label(was, id) } else { n }, 30) } else { "" }
     let plain = tool.starts_with("add_") && g.object is .None
     if plain {
-        let what = if g.name is .Some(n) { short(n, 30) } else { match tool { "add_paint" => "paint", "add_pattern" => "a pattern", "add_image" => "a picture", _ => "a point" } }
+        let what = if g.name is .Some(n) { short(n, 30) } else { match tool { "add_paint" => "paint", "add_pattern" => "a pattern", "add_image" => "a picture", _ => "something by hand" } }
         let new: Option<u64> = .None
         for o in now.objects { if was.index(o.id) is .None { new = .Some(o.id) } }
         if new is .Some(id) { it = short(label(now, id), 30) }
@@ -156,10 +167,18 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
         "put_inside" => if g.inside is .Some(up) { let into = short(label(now, up), 30); ("Putting $it inside $into", "Put $it inside $into") } else { ("Taking $it out", "Took $it out") }
         "delete" => ("Deleting $it", "Deleted $it")
         "undo" => ("Taking its last change back", "Took its last change back")
-        "note" => { let n = "note ${g.note ?? 0}"; if g.done == .Some(true) { ("Finishing $n", "Finished $n") } else { ("Taking $n", if now.note(g.note ?? 0) is .Some(k) && now.notes[k].taken.is_empty() { "Put $n back" } else { "Working on $n" }) } }
+        "subject" => {
+            let n = if g.subject is .Some(id) { short(now.name_of(id), 30) } else { short(g.name ?? "", 30) }
+            if g.done == .Some(true) { ("Finishing $n", "Finished $n") }
+            else if g.subject is .None && g.name is .Some(_) { ("Adding the subject $n", "Added the subject $n") }
+            else if g.take == .Some(true) { ("Taking on $n", "Working on $n") }
+            else if g.take == .Some(false) { ("Giving $n back", "Gave $n back") }
+            else if g.note is .Some(_) { ("Leaving a note about $n", "Left a note about $n") }
+            else { ("Reading about $n", "Read about $n") }
+        }
         _ => ("", "")
     }
-    if g.note is .Some(n) && now.note(n) is .Some(k) { frame = .Some(now.notes[k].frame) }
+    if g.note is .Some(n) { frame = .Some(n.frame) }
     Deed { at, did, object, frame }
 }
 priv fn label(p: core.Project, id: u64) -> str { if p.index(id) is .Some(i) { p.objects[i].name.clone() } else { "" } }

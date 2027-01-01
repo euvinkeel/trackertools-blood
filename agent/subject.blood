@@ -1,0 +1,271 @@
+/// Subjects: what the owner wants tracked, with its notes and things together. An agent reads all about one in a single answer, takes it, tracks it and says when it is done.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Remark { frame: u64, box: Vec<f64>, text: str }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, name: Option<str> = .None, about: Option<str> = .None }
+
+/// Does a call to the tool `subject` change anything?
+fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.name is .Some(_) || a.about is .Some(_) }
+
+/// How many notes and frames the pictures show, and on how many frames an object's place is told.
+priv const SHOWN: u64 = 8
+priv const SIGHTS: u64 = 6
+priv const PLACES: u64 = 8
+/// Things told in full.
+priv const THINGS: u64 = 12
+
+/// `3, "End of the binoculars"`.
+fn titled(s: core.Subject) -> str { "${s.id}, \"${short(s.name, 60)}\"" }
+
+/// Who among those here is at it, if it is someone else.
+priv fn holder(s: core.Subject, me: Me, here: [store.Guest]) -> Option<str> {
+    if s.taken.is_empty() || s.done || me.is(s.taken) { return .None }
+    for g in here { if g.name == s.taken { return .Some(g.name.clone()) } }
+    .None
+}
+
+/// Whose it is at the moment.
+priv fn Desk.state(d: Desk, s: core.Subject, here: [store.Guest]) -> str {
+    if s.done { "done${if s.taken.is_empty() { "" } else if d.me.is(s.taken) { " by you" } else { " by ${s.taken}" }}${if s.said.is_empty() { "" } else { ": ${s.said}" }}" }
+    else if s.taken.is_empty() { "nobody is at it" }
+    else if d.me.is(s.taken) { "you took it" }
+    else if holder(s, d.me, here) is .Some(w) { "$w is at it" }
+    else { "${s.taken} took it, but isn't here any more" }
+}
+
+priv fn many(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+/// How much there is about a subject.
+priv fn Desk.holds(d: Desk, s: core.Subject) -> str {
+    let things: u64 = 0
+    for u in s.uses { if d.now.index(u) is .Some(_) { things += 1 } }
+    "${many(d.now.notes_of(s.id).len(), "note")}, ${many(things, "thing")}"
+}
+
+/// The subjects still to be tracked, one a line, and the names of those that are done.
+fn Desk.subjects(d: Desk, here: [store.Guest]) -> str {
+    let open = ""
+    let done: Vec<str> = []
+    for s in d.now.subjects { if s.done { done.push("${s.id} ${short(s.name, 30)}") } else { open.push("\n  subject ${titled(s)}: ${d.holds(s)} (${d.state(s, here)})") } }
+    let out = if open.is_empty() { "" } else { "Subjects to track (the tool subject tells all about one):$open\n" }
+    if !done.is_empty() { out.push("Subjects that are done: ${joined(done[0..std.num.min(done.len(), 20)], ", ")}${if done.len() > 20 { " and ${done.len() - 20} more" } else { "" }}.\n") }
+    out
+}
+
+/// The subject that what this agent makes goes into: the one it took last.
+fn Desk.goal(d: Desk) -> Option<u64> {
+    if d.me.on is .Some(id) && d.now.subject(id) is .Some(i) && !d.now.subjects[i].done && d.me.is(d.now.subjects[i].taken) { return .Some(id) }
+    // After a new start, or when that one is done: the only other one it has.
+    let mine: Vec<u64> = []
+    for s in d.now.subjects { if !s.done && d.me.is(s.taken) { mine.push(s.id) } }
+    if mine.len() == 1 { .Some(mine[0]) } else { .None }
+}
+
+priv fn Desk.topic(d: Desk, id: u64) -> u64 fails { No } { let .Some(i) = d.now.subject(id) else { fail No.No { why: if d.now.index(id) is .Some(k) { "${called(d.now.objects[k])} is an object, not a subject. status lists both." } else { "There is no subject $id. status lists them." } } }; i }
+
+/// A box an agent gave, as a note.
+priv fn Desk.remark(d: Desk, r: Remark, of: u64) -> core.Note fails { No } {
+    let f = d.on(r.frame)?
+    if r.box.len() != 4 { fail No.No { why: "box is [left, top, right, bottom]." } }
+    let (w, h) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let (l, t) = (std.num.clamp(r.box[0], 0.0, w), std.num.clamp(r.box[1], 0.0, h))
+    let (right, low) = (std.num.clamp(r.box[2], 0.0, w), std.num.clamp(r.box[3], 0.0, h))
+    if right <= l || low <= t { fail No.No { why: "The box has to be inside the video, which is ${d.info.width} x ${d.info.height} pixels. It is [left, top, right, bottom]." } }
+    let text = short(r.text, 300)
+    if text.is_empty() { fail No.No { why: "A note needs a few words." } }
+    core.Note { id: 0, of, frame: f, x: l, y: t, w: right - l, h: low - t, text, by: d.me.name.clone() }
+}
+
+/// Takes a subject, gives it back, says it is done, leaves a note in it, or makes a new one.
+fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails { No } {
+    let .Some(id) = a.subject else {
+        let name = short(a.name ?? "", 80)
+        if name.is_empty() { fail No.No { why: "Give the number of a subject, or a name to make a new one." } }
+        if a.done is .Some(_) || a.say is .Some(_) { fail No.No { why: "A new subject can't be done yet. Nothing was changed." } }
+        let notes: Vec<core.Note> = []
+        if a.note is .Some(r) { notes.push(d.remark(r, 0)?) }
+        // As with objects: the owner may add something in this very moment.
+        d.now.next += 10
+        let new = d.now.next
+        d.do(.Subject { subject: core.Subject { id: 0, name, about: a.about.clone() ?? "", taken: if a.take == .Some(false) { "" } else { d.me.name.clone() } }, notes })?
+        if a.take != .Some(false) { d.me.on = .Some(new) }
+        let said = "Added subject ${titled(d.now.subjects[d.topic(new)?])}."
+        if a.take != .Some(false) { said.push(" It is yours, and what you add from now on goes into it."); said.push(d.advice()) }
+        return said
+    }
+    let s = d.now.subjects[d.topic(id)?].clone()
+    if a.name is .Some(_) || a.about is .Some(_) { fail No.No { why: "name and about are for a new subject, without a number. Only the owner changes those of this one. Nothing was changed." } }
+    let out: Vec<str> = []
+    if a.note is .Some(r) {
+        let n = d.remark(r, id)?
+        let f = n.frame
+        d.now.next += 10
+        d.do(.Ask { note: move n })?
+        out.push("Left a note on frame $f in subject ${titled(s)}.")
+    }
+    if a.done == .Some(true) || a.take is .Some(_) { if holder(s, d.me, here) is .Some(who) { fail No.No { why: "$who has subject ${titled(s)} and is still here. Leave it, and take another one. Nothing was changed." } } }
+    if a.done == .Some(true) {
+        let say = short(a.say ?? "", 300)
+        if say.is_empty() { fail No.No { why: "Tell the owner in one short sentence what you did: give it as say. Nothing was changed." } }
+        s.done = true
+        s.said = say
+        s.taken = d.me.name.clone()
+        if s != d.now.subjects[d.topic(id)?] { d.do(.Resubject { subject: s.clone() })? }
+        out.push("Subject ${titled(s)} is done, and the owner can read what you said.${if d.goal() is .Some(g) { " What you add goes into subject $g now." } else { "" }}")
+        return joined(out, " ")
+    }
+    if a.say is .Some(_) { fail No.No { why: "say goes with done: true. To leave words while you are at it, use note. Nothing was changed." } }
+    if a.done == .Some(false) && a.take is .None { fail No.No { why: "To go on with it, take it again with take: true." } }
+    match a.take {
+        .Some(true) => {
+            let again = s.done
+            s.taken = d.me.name.clone()
+            s.done = false
+            if s != d.now.subjects[d.topic(id)?] { d.do(.Resubject { subject: s.clone() })? }
+            d.me.on = .Some(id)
+            // Whoever takes it without having read it gets it all now.
+            if !d.me.read.contains((id, d.size(s))) { d.tell = .Some(id) }
+            out.push("Subject ${titled(s)} is yours${if again { " again" } else { "" }}. What you add from now on goes into it.")
+        }
+        .Some(false) => {
+            if s.taken.is_empty() || s.done { out.push("Nobody has subject ${titled(s)}.") } else {
+                s.taken = ""
+                d.do(.Resubject { subject: s.clone() })?
+                out.push("Subject ${titled(s)} is free again.")
+            }
+        }
+        .None => {}
+    }
+    joined(out, " ")
+}
+
+/// When to use which tool, the first time it starts on a subject.
+fn Desk.advice(mut d: Desk) -> str {
+    if d.me.advised { return "" }
+    d.me.advised = true
+    "\n\n$WHICH"
+}
+
+/// Another number when something was added to a subject.
+priv fn Desk.size(d: Desk, s: core.Subject) -> u64 { s.uses.len() * 10_000 + d.now.notes_of(s.id).len() }
+
+/// `frame 120 (2 s), box [10, 20, 30, 40]: the tip`.
+priv fn Desk.worded(d: Desk, n: core.Note) -> str {
+    let text = joined(std.text.split_whitespace(n.text), " ")
+    "note ${n.id}, frame ${n.frame} (${fine((d.frames.time(n.frame) - d.frames.time(0)).to_f64() / 1_000_000.0)} s), box [${tenth(n.x)}, ${tenth(n.y)}, ${tenth(n.x + n.w)}, ${tenth(n.y + n.h)}]: ${if text.is_empty() { "(no words)" } else { text }}${if n.by.is_empty() { "" } else if d.me.is(n.by) { " (left by you)" } else { " (left by ${n.by})" }}"
+}
+
+/// `n` frames from `a` to `b`, both among them.
+fn spread(a: u64, b: u64, n: u64) -> Vec<u64> {
+    let m = std.num.min(n, b - a + 1)
+    if m < 2 { return [a] }
+    [a + (b - a) * i / (m - 1) for i in 0..m]
+}
+
+/// Where an object is, on a few frames of its bar.
+priv fn Desk.sights(d: Desk, o: core.Object) -> str {
+    let s: Vec<str> = []
+    let box = false
+    for f in spread(o.first, o.last, PLACES) {
+        let .Some(p) = d.now.place(d.paths, o.id, f) else { s.push("$f: not found"); continue }
+        if p.l + p.r > 0.0 { box = true }
+        s.push("$f: ${tenth(p.at.x)}, ${tenth(p.at.y)}${if p.l + p.r > 0.0 { ", ${tenth(p.l + p.r)} x ${tenth(p.t + p.b)}" } else { "" }}${if p.sure { "" } else { ", guessed" }}")
+    }
+    "on frame: middle${if box { ", size" } else { "" }}: ${joined(s, "; ")}"
+}
+
+/// All about a subject in words.
+fn Desk.annotation(d: Desk, id: u64, here: [store.Guest], board: std.sync.Mutex<track.Board>) -> str fails { No } {
+    let s = d.now.subjects[d.topic(id)?].clone()
+    let out = "Subject ${titled(s)}: ${d.state(s, here)}."
+    let about = [joined(std.text.split_whitespace(l), " ") for l in std.text.split(s.about, "\n")]
+    about.retain { l => !l.is_empty() }
+    if !about.is_empty() { out.push("\nWhat the owner says about it: ${joined(about, "\n  ")}") }
+    let notes = d.now.notes_of(id)
+    if !notes.is_empty() { out.push("\nNotes, in the order of the video:"); for n in notes { out.push("\n  ${d.worded(n)}") } }
+    let things: Vec<core.Object> = []
+    for o in d.now.objects { if s.uses.contains(o.id) { things.push(o.clone()) } }
+    if !things.is_empty() { out.push("\nThings that show where it is:") }
+    let rough = false
+    for i in 0..things.len() {
+        let o = things[i].clone()
+        if o.kind is .Sketch { .. } { rough = true }
+        out.push("\n  ${d.line(o, board)}")
+        if i < THINGS { out.push("\n    ${d.sights(o)}") }
+    }
+    if rough { out.push("\nA sketch was made by hand while the video played, so it says roughly where and when. Don't correct it: track the subject itself exactly, as an object of its own. Paint or a pattern can be put inside the sketch, and is looked for near it then.") }
+    let more: Vec<str> = []
+    for u in s.uses { if d.now.subject(u) is .Some(k) { let t = d.now.subjects[k].clone(); more.push("\n  subject ${titled(t)}: ${d.holds(t)} (${d.state(t, here)})") } }
+    if !more.is_empty() { out.push("\nOther subjects it has to do with:${joined(more, "")}") }
+    if notes.is_empty() && things.is_empty() && more.is_empty() { out.push("\nThere is nothing in it yet.") }
+    out
+}
+
+/// What the picture of a note shows: the box with what is round it.
+fn round_note(n: core.Note, vw: f64, vh: f64) -> Part {
+    let w = std.num.max(std.num.max(n.w * 2.5, n.h * 2.5 * 4.0 / 3.0), vw / 8.0)
+    let h = std.num.clamp(w * 0.75, 16.0, vh)
+    w = std.num.clamp(w, 16.0, vw)
+    Part { frame: n.frame, x: std.num.clamp(n.x + n.w / 2.0 - w / 2.0, 0.0, vw - w), y: std.num.clamp(n.y + n.h / 2.0 - h / 2.0, 0.0, vh - h), w, h }
+}
+
+/// The same size of picture for a few frames: what is round all things there.
+fn Desk.round_things(d: Desk, ids: [u64]) -> Vec<Part> {
+    let (lo, hi) = (std.u64.MAX, 0u64)
+    for id in ids { if d.now.index(id) is .Some(i) { lo = std.num.min(lo, d.now.objects[i].first); hi = std.num.max(hi, d.now.objects[i].last) } }
+    let out: Vec<Part> = []
+    if lo > hi { return out }
+    // A bar can reach further than what was found.
+    let found: fn(Desk, [u64], u64) -> bool = { d, ids, f => for id in ids { if d.now.place(d.paths, id, f) is .Some(_) { return true } }; false }
+    while lo < hi && !found(d, ids, lo) { lo += 1 }
+    while lo < hi && !found(d, ids, hi) { hi -= 1 }
+    let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let (w, h) = (vw / 6.0, vh / 6.0)
+    for f in spread(lo, hi, SIGHTS) {
+        let (l, t, r, b) = (vw, vh, 0.0f64, 0.0f64)
+        for id in ids { if d.now.place(d.paths, id, f) is .Some(s) { l = std.num.min(l, s.at.x - s.l); t = std.num.min(t, s.at.y - s.t); r = std.num.max(r, s.at.x + s.r); b = std.num.max(b, s.at.y + s.b) } }
+        if r < l || b < t { continue }
+        w = std.num.max(w, (r - l) * 1.5)
+        h = std.num.max(h, (b - t) * 1.5)
+        out.push(Part { frame: f, x: (l + r) / 2.0, y: (t + b) / 2.0, w: 0.0, h: 0.0 })
+    }
+    // In the shape of the video.
+    w = std.num.clamp(std.num.max(w, h * vw / vh), 16.0, vw)
+    h = std.num.clamp(w * vh / vw, 16.0, vh)
+    [Part { frame: p.frame, x: std.num.clamp(p.x - w / 2.0, 0.0, vw - w), y: std.num.clamp(p.y - h / 2.0, 0.0, vh - h), w, h } for p in out]
+}
+
+/// All about a subject, in words and pictures.
+fn Desk.tell_subject(mut d: Desk, id: u64, pictures: bool, board: std.sync.Mutex<track.Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> Vec<mcp.Content> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { No } {
+    let text = d.annotation(id, d.others(), board)?
+    let s = d.now.subjects[d.topic(id)?].clone()
+    let out: Vec<mcp.Content> = []
+    if pictures {
+        let notes = d.now.notes_of(id)
+        let few = notes[0..std.num.min(notes.len(), SHOWN)].to_vec()
+        let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+        if !few.is_empty() {
+            let parts = [round_note(n, vw, vh) for n in few]
+            let cols: u64 = if few.len() == 1 { 1 } else if few.len() < 5 { 2 } else { 3 }
+            let (tw, th): (f64, f64) = if cols == 1 { (900.0, 675.0) } else if cols == 2 { (680.0, 510.0) } else { (439.0, 330.0) }
+            let (jpeg, _) = d.sheet(parts, cols, tw, th, Drawn { notes: few.clone() }, reel, tools)?
+            out.push(.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" })
+            text.push("\n\nA picture shows the ${if notes.len() > few.len() { "first ${few.len()} " } else { "" }}notes, enlarged: the white boxes, with the notes' numbers.${if notes.len() > few.len() { " See the others with look: give a note's frame, and as box a bit more than its box." } else { "" }}")
+        }
+        let ids: Vec<u64> = []
+        for u in s.uses { if d.now.index(u) is .Some(_) { ids.push(u) } }
+        let parts = d.round_things(ids)
+        if !parts.is_empty() {
+            let (cols, _, k) = laid(parts.len(), parts[0].w, parts[0].h)
+            let (jpeg, _) = d.sheet(parts, cols, parts[0].w * k, parts[0].h * k, Drawn { objects: ids, notes: notes.clone() }, reel, tools)?
+            out.push(.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" })
+            text.push("${if out.len() == 1 { "\n\nA" } else { " Another" }} picture shows its things on ${frames_of([p.frame for p in parts])}.")
+        }
+    }
+    text.push(d.advice())
+    let size = d.size(s)
+    d.me.read.retain { r => r.0 != id }
+    d.me.read.push((id, size))
+    out.insert(0, .Text { text }) catch { std.NotFound { .. } => {} }
+    out
+}

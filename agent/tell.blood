@@ -47,7 +47,7 @@ priv fn Desk.around(d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
         if last != d.last && last != d.shop.n { s.push("The owner has opened another project of this video since, number $last. You are still in number ${d.shop.n}.\n") }
     }
     s.push(company(here, std.sys.Clock.wall().ns))
-    s.push(d.noted(here))
+    s.push(d.subjects(here))
     s
 }
 
@@ -56,30 +56,55 @@ priv fn Desk.listed(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
     if d.now.objects.is_empty() { return "No objects yet." }
     let s = "Objects:"
     for o in d.now.objects {
-        let what = match o.kind {
-            .Point => "point"
-            .Media { file, w, h } => "image $file, ${tenth(w)} x ${tenth(h)}"
-            .Sketch { .. } => "sketch, followed by the owner's hand"
-            .Paint { strokes, .. } => "paint, painted on ${frames_of(core.paints(strokes))}"
-            .Pattern { looks } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "pattern, shown on ${frames_of(f)}" }
-            .Jev { looks, .. } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "followed by Jev, shown on ${frames_of(f)}" }
-        }
-        s.push("\n${"  ".repeat(d.now.above(o.id).len())}${called(o)}: $what; there on frames ${o.first} to ${o.last}")
-        if o.pins.len() > 0 { let f: Vec<u64> = []; for p in o.pins { f.push(p.frame) }; s.push("; pinned on ${frames_of(f)}"); let g: Vec<u64> = []; for p in o.pins { if p.guess && !o.tracked() { g.push(p.frame) } }; if !g.is_empty() { s.push(", guessed on ${frames_of(g)}") } }
-        if o.up() is .Some(up) { s.push("; inside #$up") }
-        let who = d.maker(o)
-        if !who.is_empty() { s.push("; made by $who") }
-        if d.gone(board, o.id) is .Some(g) {
-            let seen: u64 = 0
-            for f in o.first..o.last + 1 { if d.now.place(d.paths, o.id, f) is .Some(p) && p.sure { seen += 1 } }
-            s.push(if g.2 { "; done, seen on $seen of ${o.last + 1 - o.first} frames" } else { "; ${g.0 * 100 / std.num.max(g.1, 1)}% followed so far" })
-        }
+        s.push("\n${"  ".repeat(d.now.above(o.id).len())}${d.line(o, board)}")
+        let of: Vec<str> = []
+        for t in d.now.subjects { if t.uses.contains(o.id) { of.push("${t.id}") } }
+        if !of.is_empty() { s.push("; in subject ${joined(of, " and ")}") }
     }
     s
 }
 
+/// An object in one line.
+fn Desk.line(d: Desk, o: core.Object, board: std.sync.Mutex<track.Board>) -> str {
+    let what = match o.kind {
+        .Point => "manual"
+        .Media { file, w, h } => "image $file, ${tenth(w)} x ${tenth(h)}"
+        .Sketch { .. } => "sketch by the owner's hand, rough"
+        .Paint { strokes, .. } => "paint, painted on ${frames_of(core.paints(strokes))}"
+        .Pattern { looks } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "pattern, shown on ${frames_of(f)}" }
+        .Jev { looks, .. } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "followed by Jev, shown on ${frames_of(f)}" }
+    }
+    let s = "${called(o)}: $what; there on frames ${o.first} to ${o.last}"
+    if o.pins.len() > 0 {
+        s.push(if o.tracked() { "; by hand on ${by_hand(o.pins)}" } else { "; pinned on ${frames_of([p.frame for p in o.pins])}" })
+        let g: Vec<u64> = []
+        for p in o.pins { if p.guess { g.push(p.frame) } }
+        if !g.is_empty() { s.push(", guessed on ${frames_of(g)}") }
+    }
+    if o.up() is .Some(up) { s.push("; inside #$up") }
+    let who = d.maker(o)
+    if !who.is_empty() { s.push("; made by $who") }
+    if d.gone(board, o.id) is .Some(g) {
+        let seen: u64 = 0
+        for f in o.first..o.last + 1 { if d.now.place(d.paths, o.id, f) is .Some(p) && p.sure { seen += 1 } }
+        s.push(if g.2 { "; done, seen on $seen of ${o.last + 1 - o.first} frames" } else { "; ${g.0 * 100 / std.num.max(g.1, 1)}% followed so far" })
+    }
+    s
+}
+
+/// Where something tracked goes by hand: `frames 20 to 35, 41`.
+fn by_hand(pins: [core.Pin]) -> str {
+    let runs: Vec<(u64, u64)> = []
+    for i in 0..pins.len {
+        let n = runs.len()
+        if n > 0 && (pins[i - 1].joins || pins[i].frame == runs[n - 1].1 + 1) { runs[n - 1].1 = pins[i].frame } else { runs.push((pins[i].frame, pins[i].frame)) }
+    }
+    let s = [if r.0 == r.1 { "${r.0}" } else { "${r.0} to ${r.1}" } for r in runs]
+    "${if pins.len == 1 { "frame" } else { "frames" }} ${joined(s[0..std.num.min(s.len(), 12)], ", ")}${if s.len() > 12 { " and ${s.len() - 12} more" } else { "" }}"
+}
+
 /// `frames 3, 7, 12`, and not more than a handful.
-priv fn frames_of(all: [u64]) -> str {
+fn frames_of(all: [u64]) -> str {
     let s = if all.len == 1 { "frame " } else { "frames " }
     for i in 0..std.num.min(all.len, 12) { s.push(if i > 0 { ", ${all[i]}" } else { "${all[i]}" }) }
     if all.len > 12 { s.push(" and ${all.len - 12} more") }
@@ -114,7 +139,7 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
     let how = if d.settled(board, true) { "Nothing is left to follow." } else {
         let (done, total, rate, sought, to_seek, seek_rate) = board.with { mut b => (b.done, b.total, b.rate, b.sought, b.to_seek, b.seek_rate) }
         match state {
-            .Missing { size } => "Paint can't be followed yet: CoTracker isn't installed. Call setup with install to get it (a $size download), or let the owner press \"Set it up\" in the window. Patterns, points and images work without it."
+            .Missing { size } => "Paint can't be followed yet: CoTracker isn't installed. Call setup with install to get it (a $size download), or let the owner press \"Set it up\" in the window. Everything else works without it."
             .Broken { why } => "Following paint went wrong: $why Ask for status again to retry."
             .Elsewhere => "The trackertools window is tracking at the moment. What it finds is used here too."
             .Starting => "CoTracker is starting, which takes a few seconds."
