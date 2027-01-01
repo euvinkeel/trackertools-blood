@@ -3,6 +3,10 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.16, 2026-12-31
+
+- Paint works on a Mac too: CoTracker follows it on Apple's chip. Setup gets it together with FFmpeg, with the same one button, 183 MB in all.
+
 ## 0.15, 2026-12-31
 
 - There is an app for Macs with Apple's chip. Everything works there but following paint: CoTracker doesn't run on a Mac yet.

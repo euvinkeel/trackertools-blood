@@ -6,8 +6,7 @@ mkdir -p build/share
 if [ "$(uname)" = Darwin ]; then mac=1 x=; else mac= x=.exe; fi
 if [ "$1" != "--no-build" ]; then
   tools/blood build app.main -o build/trackertools-new$x
-  # CoTracker doesn't run on a Mac yet.
-  [ "$mac" ] || tools/blood build brain.main -o build/tt-brain-new.exe
+  tools/blood build brain.main -o build/tt-brain-new$x
   tools/blood build agent.main -o build/tt-mcp-new$x
 fi
 out=build/share/trackertools.part
@@ -19,15 +18,16 @@ sum() { if [ "$mac" ]; then shasum -a 256; else sha256sum; fi; }
 # put FILE NAME
 put() { cat "$1" >> "$out"; echo "$(wc -c < "$1" | tr -d ' ') $(sum < "$1" | cut -d' ' -f1) $2" >> "$list"; }
 put build/tt-mcp-new$x tt-mcp$x
+put build/tt-brain-new$x tt-brain$x
+if [ "$mac" ]; then solve=solve-mac; else solve=solve; fi
+for g in look match $solve; do put "track/brain/$g.onnx" "track/brain/$g.onnx"; done
+put track/LICENSE-cotracker.md LICENSE-cotracker.md
 if [ "$mac" ]; then
   # The guide, with names and paths as a Mac has them.
   sed 's/tt-mcp\.exe/tt-mcp/g; s/\\\\/\//g; s/\\/\//g; s/%USERPROFILE%/~/g' docs/AGENTS-GUIDE.md > build/share/guide.md
   put build/share/guide.md AGENTS.md
   rm build/share/guide.md
 else
-  put build/tt-brain-new.exe tt-brain.exe
-  for g in look match solve; do put "track/brain/$g.onnx" "track/brain/$g.onnx"; done
-  put track/LICENSE-cotracker.md LICENSE-cotracker.md
   put docs/AGENTS-GUIDE.md AGENTS.md
 fi
 # The licences of what is inside.

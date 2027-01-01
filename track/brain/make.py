@@ -1,4 +1,4 @@
-"""Makes the three graphs beside this file. For developers: the app never runs it, and no Python is needed to use them.
+"""Makes the graphs beside this file. For developers: the app never runs it, and no Python is needed to use them.
 
     python make.py WEIGHTS OUT        (needs torch 2.14.1, onnx, onnxscript)
 
@@ -6,7 +6,7 @@ look.onnx and solve.onnx are the network of ../model.py written down for ONNX Ru
 (github.com/facebookresearch/co-tracker, commit 82e02e8), under CC BY-NC 4.0: ../LICENSE-cotracker.md. So the graphs are
 too: they may be passed on with this note, and not be used commercially. What was changed: see ../model.py, and below.
 They hold none of Meta's weights, only the place of each in Meta's own file, scaled_online.pth, which is read from there and
-halved when a graph opens. match.onnx has nothing of Meta's.
+halved when a graph opens. match.onnx has nothing of Meta's. solve-mac.onnx is solve.onnx once more, for a Mac.
 """
 
 import mmap
@@ -198,6 +198,59 @@ def match():
     return h.make_model(h.make_graph(nodes, "match", ins, [h.make_tensor_value_info("like", P.FLOAT, ["prints", places])]), opset_imports=[h.make_opsetid("", 17)], ir_version=8)
 
 
+def for_mac(m):
+    """solve.onnx as ONNX Runtime's WebGPU takes it: which dots are there as numbers to add, and places counted in 32 bits, because it has no 64."""
+    g = m.graph
+    const = {t.name: t for t in g.initializer}
+    by = {o: x for x in g.node for o in x.output}
+    short, before = {}, {}  # before: a node's name for its first output -> what has to come right before it
+
+    def small(name, user):
+        """A whole number, or many, in 32 bits."""
+        if name in short:
+            return short[name]
+        x = by.get(name)
+        if name in const:
+            short[name] = name + ".32"
+            g.initializer.append(nh.from_array(nh.to_array(const[name]).astype(np.int32), name + ".32"))
+        elif x is not None and x.op_type in ("Add", "Mul", "Clip", "Unsqueeze", "Reshape", "Expand"):
+            short[name] = name
+            numbers = 1 if x.op_type in ("Unsqueeze", "Reshape", "Expand") else len(x.input)
+            for i in range(numbers):
+                x.input[i] = small(x.input[i], x)
+        elif x is not None and x.op_type == "Cast":
+            short[name] = name
+            x.attribute[0].i = P.INT32
+        else:
+            short[name] = name + ".32"
+            before.setdefault(user.output[0], []).append(h.make_node("Cast", [name], [name + ".32"], to=P.INT32))
+        return short[name]
+
+    bias = {}
+    for name, a in (("bias.shape", np.array([1, 8, 64, 1])), ("bias.axes", np.array([1, 2])), ("bias.low", np.array(-60000, np.float16)), ("bias.one", np.array(1, np.int32))):
+        g.initializer.append(nh.from_array(a, name))
+    for x in g.node:
+        if x.op_type == "Gather" and by.get(x.input[1]) is not None and by[x.input[1]].op_type == "Reshape":
+            x.input[1] = small(x.input[1], x)
+        if x.op_type == "MultiHeadAttention" and len(x.input) > 4 and x.input[4]:
+            k = x.input[4]
+            if k not in bias:
+                bias[k] = k + ".bias"
+                before.setdefault(x.output[0], []).extend([
+                    h.make_node("Sub", ["bias.one", k], [k + ".not"]),
+                    h.make_node("Cast", [k + ".not"], [k + ".half"], to=P.FLOAT16),
+                    h.make_node("Mul", [k + ".half", "bias.low"], [k + ".low"]),
+                    h.make_node("Unsqueeze", [k + ".low", "bias.axes"], [k + ".wide"]),
+                    h.make_node("Expand", [k + ".wide", "bias.shape"], [k + ".bias"]),
+                ])
+            x.input[4] = ""
+            x.input.append(bias[k])
+    nodes = [y for x in g.node for y in (*before.get(x.output[0], []), x)]
+    del g.node[:]
+    g.node.extend(nodes)
+    return m
+
+
 def main(weights, out):
     m = Model()
     kept = torch.load(weights, map_location="cpu", weights_only=True)
@@ -220,6 +273,7 @@ def main(weights, out):
     for name, g in (("look", bare(look, kept, raw)), ("solve", bare(solve, kept, raw)), ("match", match())):
         onnx.save(g, os.path.join(out, name + ".onnx"))
         print(name, os.path.getsize(os.path.join(out, name + ".onnx")), "bytes")
+    onnx.save(for_mac(onnx.load(os.path.join(out, "solve.onnx"), load_external_data=False)), os.path.join(out, "solve-mac.onnx"))
 
 
 if __name__ == "__main__":

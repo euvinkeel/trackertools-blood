@@ -161,6 +161,7 @@ test "the first answer has the dots where they were put" {
 test "what the graphics driver says is understood" {
     assert gone("DmlCommandRecorder.cpp(371) 887A0005 The GPU device instance has been suspended.") && !gone("8007000E Not enough memory")
     assert full("8007000E Not enough memory resources are available to complete this operation.") && !full("887A0005")
+    assert gone("WebGPU device lost (1): Device was destroyed.") && full("Failed to create buffer: out of memory") && !full("WebGPU device lost (1)")
     assert most_for(24_000_000_000) == 228 && most_for(2_200_000_000) == 160 && most_for(1_000_000_000) == 112
 }
 
@@ -210,4 +211,19 @@ test "the graphics card rests four ticks for every six it works, and other work 
     p.went(900, 960)
     assert p.owed == 40
     assert (Pause {}).wait(5) == 0u32
+}
+
+@target(os: "macos") test "a Mac's clock, its memory, and a place for CoreML's files" {
+    provide { std.sys.Host, std.Unsafe, Sys } {
+        let was = mac_now()
+        mac_wait(5u32)
+        assert mac_now() - was >= 5_000_000 && mac_card().free > 1_000_000_000
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let o = Ort { api: 0, env: 0, memory: 0, room: 0, weights: temp.path().clone() }
+        o.sweep()
+        std.sys.Fs.make_dir_all("${o.made_here()}/deep")?
+        o.sweep()
+        assert std.sys.Fs.list(o.weights)?.is_empty()
+    }
 }

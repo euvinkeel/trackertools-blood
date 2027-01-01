@@ -8,6 +8,9 @@ fn sizes() -> Vec<u64> { [64, 112, 160, 228, 360, 528] }
 /// A dot's look at one of the four sizes: 128 rows of 7 x 7, two bytes each.
 priv const LOOK: u64 = 12544
 
+/// The same graph twice: a Mac can't do some of its sums as Windows can.
+const SOLVE: str = if std.os.target() is .MacOs { "solve-mac" } else { "solve" }
+
 struct Solver { size: u64, graph: Graph, ins: Vec<Tensor> }
 struct Seeker { graph: Graph, map: Tensor, prints: Tensor }
 
@@ -21,7 +24,9 @@ priv fn file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Wrong } { std.sy
 
 fn Net.new(move ort: Ort, dir: str, on: Backend, most: u64) -> Net needs { Sys, Call, std.sys.Fs } fails { Wrong } {
     let o = ort
-    let look = o.graph(file("$dir/look.onnx")?, on, [("pictures", BATCH)], ["x"], ["l0", "l1", "l2", "l3"])?
+    if std.os.target() is .MacOs { o.sweep() }
+    let look = o.graph(file("$dir/look.onnx")?, if on is .Card { .Pictures } else { on }, [("pictures", BATCH)], ["x"], ["l0", "l1", "l2", "l3"])?
+    if std.os.target() is .MacOs { o.sweep() }
     let pictures = o.tensor(.F32, [BATCH, 3, HIGH, WIDE])?
     Net { ort: move o, dir: dir.clone(), on, most, look, pictures, buffer: Vec.filled(BATCH * PICTURE, 0.0f32) }
 }
@@ -108,10 +113,10 @@ fn Net.solve(mut n: Net, mut t: Thing, look: u64) needs { Sys, Call, std.sys.Fs 
 
 const NO_ROOM: str = "The graphics card has too little free memory to follow dots. Close other programs that use it, such as games, and try again."
 
-/// Out of memory, as Windows numbers it.
-fn full(why: str) -> bool { why.contains("8007000E") || why.contains("887A0024") }
+/// Out of memory, as Windows numbers it, or as WebGPU says it on a Mac.
+fn full(why: str) -> bool { for c in ["8007000E", "887A0024", "ut of memory", "OutOfMemory"] { if why.contains(c) { return true } } ; false }
 /// The graphics driver stopped or restarted.
-fn gone(why: str) -> bool { for c in ["887A0005", "887A0006", "887A0007", "887A0020"] { if why.contains(c) { return true } } ; false }
+fn gone(why: str) -> bool { for c in ["887A0005", "887A0006", "887A0007", "887A0020", "evice lost"] { if why.contains(c) { return true } } ; false }
 
 /// Closes the graphs that take the most memory.
 fn Net.forget(mut n: Net) needs { Sys, Call } {
@@ -124,7 +129,7 @@ priv fn Net.solver(mut n: Net, size: u64) -> u64 needs { Sys, Call, std.sys.Fs }
     // Things with more or fewer dots each need a graph of their own. When the card gets full, only the last one is kept.
     if !n.solvers.is_empty() && n.on is .Card { if n.ort.card()? is .Some(c) { if c.free < 2_500_000_000 { n.forget() } } }
     let ins: Vec<str> = ["l0", "l1", "l2", "l3", "k0", "k1", "k2", "k3", "at", "seen", "sure", "there"]
-    let graph = n.ort.graph(file("${n.dir}/solve.onnx")?, n.on, [("frames", WINDOW), ("dots", size), ("groups", 1), ("points", size)], ins, ["at_", "seen_", "sure_"])?
+    let graph = n.ort.graph(file("${n.dir}/${SOLVE}.onnx")?, n.on, [("frames", WINDOW), ("dots", size), ("groups", 1), ("points", size)], ins, ["at_", "seen_", "sure_"])?
     let room: Vec<Tensor> = []
     for _ in 0..4u64 { room.push(n.ort.tensor(.F16, [size, 128, 49])?) }
     room.push(n.ort.tensor(.F32, [size, WINDOW, 2])?)

@@ -91,8 +91,6 @@ test "only agents that are here are found, and joining keeps a copy" {
 
 test "a part is asked for once" {
     let b = Board {}
-    // What isn't made for this computer is never got.
-    if !track.made() { b.want(.Dots); assert b.ask.is_empty() && b.dots is .Missing; b.want(.Film); b.want(.Film); assert b.ask == [Part.Film] && b.film is .Waiting; return }
     b.want(.Dots); b.want(.Dots); b.want(.Film)
     assert b.ask == [Part.Dots, Part.Film] && b.dots is .Waiting
     b.asked(); b.put(.Dots, .Ready); b.want(.Dots)

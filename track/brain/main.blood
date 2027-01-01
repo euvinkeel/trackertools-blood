@@ -1,4 +1,4 @@
-/// CoTracker3 on ONNX Runtime and DirectML. Speaks to the tracker as worker.py does.
+/// CoTracker3 on ONNX Runtime. Speaks to the tracker as worker.py does.
 namespace brain
 
 /// `tt-brain RUNTIME GRAPHS WEIGHTS [processor|DOTS]`: the folder with ONNX Runtime, the folder with the graphs, and Meta's file. For tests, the last one says to do without a graphics card, or how many dots to solve at once.

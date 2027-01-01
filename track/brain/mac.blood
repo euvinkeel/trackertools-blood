@@ -1,0 +1,39 @@
+/// What the program needs of a Mac. Dots are followed on the graphics chip, through ONNX Runtime's WebGPU, which speaks Metal. Pictures are looked at by Apple's Neural Engine, through CoreML: that is quicker, and leaves the graphics chip alone.
+namespace brain
+
+fn Ort.mac_base(mut o: Ort, dir: str) -> u64 needs { Sys } fails { Wrong } {
+    let lib = Sys.mac_load(o.name("$dir/libonnxruntime.dylib")?, 2i32)
+    if lib == 0 { fail Wrong { why: "This Mac can't load ONNX Runtime. Install CoTracker again." } }
+    Sys.mac_find(lib, c"OrtGetApiBase")
+}
+
+/// A place in `OrtApi`, as those in ort.blood.
+priv const APPEND: u64 = 216
+
+/// Says which part of the Mac a graph runs on.
+fn Ort.mac_part(mut o: Ort, how: u64, on: Backend) needs { Sys, Call } fails { Wrong } {
+    let (name, all): (str, Vec<(str, str)>) = if on is .Pictures { ("CoreML", [("ModelFormat", "MLProgram"), ("MLComputeUnits", "CPUAndNeuralEngine"), ("RequireStaticInputShapes", "1"), ("ModelCacheDirectory", o.made_here())]) } else { ("WebGPU", []) }
+    let keys: Vec<u64> = []
+    let values: Vec<u64> = []
+    for (k, v) in all { keys.push(o.name(k)?); values.push(o.name(v)?) }
+    o.ok(Call.c5(o.f(APPEND), how, o.name(name)?, o.list(keys)?, o.list(values)?, all.len()))?
+}
+
+/// CoreML turns a graph into files of its own, and leaves them where they are. They go here, beside Meta's file, and are thrown away once they are loaded.
+fn Ort.made_here(o: Ort) -> str { "${o.weights}/coreml" }
+fn Ort.sweep(o: Ort) needs { std.sys.Fs } { try { std.sys.Fs.remove_tree(o.made_here())? } catch { std.sys.IoError { .. } => {} } }
+
+/// Nanoseconds, by the clock that stands still while the Mac sleeps.
+fn mac_now() -> u64 needs { Sys } { Sys.mac_ticks(8u32) }
+fn mac_wait(ms: u32) needs { Sys } { let _ = Sys.mac_sleep(ms * 1000) }
+
+/// Everything else goes first.
+fn mac_behind() needs { Sys } { let _ = Sys.mac_priority(0i32, 0u32, 10i32) }
+
+/// Apple's chips share one memory. A quarter of it is taken to be free for this.
+fn mac_card() -> Card needs { Sys } {
+    let all: u64 = 0
+    let long: u64 = 8
+    let _ = Sys.mac_asks(c"hw.memsize", mut all, mut long, 0, 0)
+    Card { name: "Apple", free: all / 4 }
+}
