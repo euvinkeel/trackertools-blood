@@ -1,0 +1,19 @@
+namespace agent
+
+priv fn plain(raw: str) -> str { try { spelled(raw)? } catch { No.No { why } => "No: $why" } }
+priv fn part(raw: str) -> str {
+    let v: std.json.Value = std.json.decode<std.json.Value>(raw) catch { std.json.Bad { .. } => return "bad" }
+    try { let (tool, args) = asked(v, [.Some(7), .None])?; "$tool $args" } catch { No.No { why } => "No: $why" }
+}
+
+test "pins can be written short" {
+    assert plain(r#"{"object":1,"pins":[[3,1.5,2],[4,-1,2,1,90,"guess"],[5,1,2,"guess"],{"frame":6,"x":1,"y":2}]}"#) == r#"{"object":1,"pins":[{"frame":3,"x":1.5,"y":2},{"frame":4,"x":-1,"y":2,"scale":1,"angle":90,"guess":true},{"frame":5,"x":1,"y":2,"guess":true},{"frame":6,"x":1,"y":2}]}"#
+    for bad in ["[1,2]", "[1,2,\"guess\"]", "[1,2,3,\"maybe\"]", "[1,2,\"guess\",3]", "[1,2,3,4,5,6]", "[]"] { assert plain("{\"pins\":[$bad]}").starts_with("No: A pin is") }
+    assert plain("{\"frames\":[1]}") == "{\"frames\":[1]}"
+}
+
+test "a step of a batch can mean what an earlier one made" {
+    assert part(r#"{"tool":"look","frames":[1,2],"object":"$1"}"#) == r#"look {"frames":[1,2],"object":7}"#
+    assert part(r#"{"tool":"change","object":4,"name":"$1"}"#) == r#"change {"object":4,"name":"$1"}"#
+    for bad in [r#"{"tool":"pin","object":"$2"}"#, r#"{"tool":"pin","object":"$3"}"#, r#"{"tool":"batch","steps":[]}"#, r#"{"object":1}"#, "[]"] { assert part(bad).starts_with("No: ") }
+}

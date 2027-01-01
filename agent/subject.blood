@@ -88,6 +88,7 @@ fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails {
         d.now.next += 10
         let new = d.now.next
         d.do(.Subject { subject: core.Subject { id: 0, name, about: a.about.clone() ?? "", taken: if a.take == .Some(false) { "" } else { d.me.name.clone() } }, notes })?
+        d.made = .Some(new)
         if a.take != .Some(false) { d.me.on = .Some(new) }
         let said = "Added subject ${titled(d.now.subjects[d.topic(new)?])}."
         if a.take != .Some(false) { said.push(" It is yours, and what you add from now on goes into it."); said.push(d.advice()) }

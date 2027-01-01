@@ -108,8 +108,8 @@ fn Desk.sign(d: Desk, busy: bool, doing: str) needs { std.sys.Fs, std.sys.Clock 
     store.sign(d.shop.dir, store.Guest { id: d.me.id.clone(), name: d.me.name.clone(), at: std.sys.Clock.wall().ns, busy, doing: if doing.is_empty() { d.me.did.clone() } else { doing.clone() }, object: d.me.object, frame: d.me.frame })
 }
 
-/// Does what a call asks, and lets the others see it.
-pub fn Desk.call(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+/// Does one thing, and lets the others see it.
+fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     if d.path.is_empty() { return d.answer(call, board, mark, reel, tools) }
     // After a long silence the others take it to be gone, and its name may be someone else's now.
     if !(std.sys.Fs.exists("${d.shop.dir}/with/${d.me.id}.json") ?? true) { d.arrive() }

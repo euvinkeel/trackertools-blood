@@ -81,6 +81,7 @@ priv fn Desk.add(mut d: Desk, move o: core.Object, inside: Option<u64>, of: Opti
     d.now.next += 10
     o.by = d.me.name.clone()
     let id = d.now.next
+    d.made = .Some(id)
     d.do(if into == 0 { .Add { object: move o } } else { .Into { object: move o, of: into } })?
     let where = if d.now.subject(into) is .Some(i) { ", in subject ${titled(d.now.subjects[i])}" } else { "" }
     (d.now.objects[d.find(id)?].clone(), where)

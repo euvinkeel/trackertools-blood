@@ -8,6 +8,12 @@ Your eyes. You see and understand the picture, the automatic tools don't: they f
 
 It is also on you to work out what can't be seen. Hidden behind something, or blurred: infer where it must be, from its way before and after, from what it is part of or attached to, and from how the camera moves, and pin it there as a guess. Out of the picture: if it comes back, carry its way on outside the edge, as guesses too (places may lie outside the picture); if it is gone for good, end it on its last frame. Don't make things up: where nothing sensible can be worked out, leave it out and say so in a note.
 
+**Motion.** Things have weight. They speed up, slow down and turn gradually, and a hidden thing goes on the way it was going. Compare the steps from pin to pin: a sudden jump, or a wobble, is mostly your mistake or the tracker's, unless you see a hit, a jerk or a cut. First tell the camera's motion from the thing's own: what stands still in the scene shows how the camera moves.
+
+The best check is a locked camera: look with object, a small reach and plain, on frames close together, shows every frame centred on the path, without anything drawn on top. If the path is right, the thing stands still, at the same spot in every tile, and only what is behind it moves (at the edge of the picture the view stops). If it drifts, trembles or jumps, the path is wrong on those frames: pin them again.
+
+Save time: write pins short, many in one call, and put steps you already know into one batch, with a look at its end.
+
 ## Connect
 
 The server is `tt-mcp.exe` in this folder. It talks over stdio and takes no arguments. Its name is `trackertools`.
@@ -26,7 +32,7 @@ Reload your servers, or start again.
 4. `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger.
 5. Add the thing to follow, as an object of its own:
    - See "Which tool" below.
-   - By hand: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `guess: true`, so that your owner knows. Places you worked out are exported like the others.
+   - By hand: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `"guess"` at the end of the pin, so that your owner knows. Places you worked out are exported like the others.
    - Paint only the thing, a little inside its edge. Draw a pattern's box closely.
    - Is there a sketch in the subject? It says roughly where and when, not exactly. Don't correct it. Go by its places to look closely, and put paint or a pattern `inside` it.
    - `put_inside` makes a picture, or something placed by hand, stick to something.

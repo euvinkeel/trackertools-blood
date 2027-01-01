@@ -24,6 +24,8 @@ pub struct Desk {
     pub last: u64 = 0
     /// The subject the agent took without having read it: the answer tells it all.
     pub tell: Option<u64> = .None
+    /// What the last call made: an object or a subject.
+    pub made: Option<u64> = .None
 }
 
 priv const EDITS: [str; 11] = ["add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]

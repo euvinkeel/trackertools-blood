@@ -1,0 +1,100 @@
+/// Several calls in one, and pins written short: what an agent writes is what takes its time.
+namespace agent
+
+/// Most programs give up on a call after a minute. What is left after this long isn't begun.
+priv const ENOUGH: u64 = 40_000_000_000
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Batch { steps: Vec<std.json.Value> }
+
+/// Does what a call asks. A batch is its steps one after another, up to the first that fails.
+pub fn Desk.call(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let one = call.clone()
+    if call.name != "batch" {
+        one.arguments_raw = try { spelled(call.arguments_raw)? } catch { No.No { why } => return mcp.Tool.Result.error(why) }
+        return d.one(one, board, mark, reel, tools)
+    }
+    let b = try { read<Batch>(call)? } catch { No.No { why } => return mcp.Tool.Result.error(why) }
+    let end = std.sys.Clock.now() + ENOUGH
+    let all = mcp.Tool.Result { content: [] }
+    let made: Vec<Option<u64>> = []
+    let n = b.steps.len()
+    for i in 0..n {
+        let bad = ""
+        if std.sys.Clock.now() > end { bad = "There was no time left for it." } else {
+            try {
+                let (name, raw) = asked(b.steps[i], made)?
+                one.name = name
+                one.arguments_raw = spelled(raw)?
+                d.made = .None
+                let r = d.one(one, board, mark, reel, tools)
+                made.push(d.made)
+                if r.is_error() { all.status = .Error }
+                all.content.push(.Text("Step ${i + 1}, ${one.name}:"))
+                all.content.append_move(r.content)
+            } catch { No.No { why } => { bad = why } }
+        }
+        if !bad.is_empty() { all.status = .Error; all.content.push(.Text("Step ${i + 1}: $bad")) }
+        if all.is_error() {
+            all.content.push(.Text("Stopped at step ${i + 1} of $n. ${if i == 0 { "Nothing was done" } else { "The steps before it are done" }}; give this one${if i + 1 < n { " and those after it" } else { "" }} again."))
+            break
+        }
+    }
+    all
+}
+
+/// A step's tool and its arguments. `"$2"` as object, inside or subject is what the second step made.
+fn asked(s: std.json.Value, made: [Option<u64>]) -> (str, str) fails { No } {
+    let .Object { keys, values } = s else { fail No.No { why: "A step is an object with tool and that tool's arguments." } }
+    let tool = ""
+    let args: Vec<str> = []
+    for i in 0..keys.len() {
+        let said = if values[i] is .Str { value } { value.clone() } else { "" }
+        if keys[i] == "tool" { tool = said; continue }
+        let what = std.json.encode(values[i])
+        if said.starts_with("$$") && (keys[i] == "object" || keys[i] == "inside" || keys[i] == "subject") {
+            let id: Option<u64> = .None
+            for k in 0..made.len { if said == "$$${k + 1}" { id = made[k] } }
+            let .Some(it) = id else { fail No.No { why: "$said isn't a step before this one that made something." } }
+            what = "$it"
+        }
+        args.push("${std.json.encode(keys[i])}:$what")
+    }
+    if tool.is_empty() { fail No.No { why: "Name the tool of this step." } }
+    if tool == "batch" || tool == "open_video" || tool == "setup" { fail No.No { why: "$tool can't be a step. Call it by itself." } }
+    (tool, "{${joined(args, ",")}}")
+}
+
+/// Pins as an agent writes them, `[frame, x, y, scale, angle, "guess"]`, spelled out.
+fn spelled(raw: str) -> str fails { No } {
+    if !raw.contains("\"pins\"") { return raw.clone() }
+    let v = std.json.decode<std.json.Value>(raw) catch { std.json.Bad { .. } => return raw.clone() }
+    let .Object { keys, values } = v else { return raw.clone() }
+    let out: Vec<str> = []
+    for i in 0..keys.len() {
+        let what = std.json.encode(values[i])
+        if keys[i] == "pins" && values[i] is .List { items } {
+            let pins: Vec<str> = []
+            for k in 0..items.len() { pins.push(if items[k] is .List { items: row } { spot(row)? } else { std.json.encode(items[k]) }) }
+            what = "[${joined(pins, ",")}]"
+        }
+        out.push("${std.json.encode(keys[i])}:$what")
+    }
+    "{${joined(out, ",")}}"
+}
+
+priv fn spot(row: buf<std.json.Value>) -> str fails { No } {
+    let names: [str; 5] = ["frame", "x", "y", "scale", "angle"]
+    let s: Vec<str> = []
+    let guess = false
+    let ok = true
+    for i in 0..row.len() {
+        match row[i] {
+            .Number { value } if i < 5 => s.push("\"${names[i]}\":${value.text}")
+            .Str { value } if value == "guess" && i == row.len() - 1 => { guess = true }
+            _ => { ok = false }
+        }
+    }
+    if !ok || s.len() < 3 { fail No.No { why: "A pin is [frame, x, y] or [frame, x, y, scale, angle], with \"guess\" at the end if it can't be seen there." } }
+    if guess { s.push("\"guess\":true") }
+    "{${joined(s, ",")}}"
+}
