@@ -9,8 +9,9 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
     v.row("panel", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
         edge(mut v, "edge", .Fixed { pt: EDGE.to_f32() }, .Fill, .Panel)
         // A list of its own for each thing shown, so a new one starts at the top.
-        v.scroll(if a.on is .Some(id) { "of $id" } else { "all" }, ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill, gap: 5.0 }) { mut v =>
+        v.scroll(if a.on is .Some(id) { "of $id" } else if a.sub.open is .Some(id) { "subject $id" } else { "all" }, ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill, gap: 5.0 }) { mut v =>
             if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) }
+            else if a.subject_open() is .Some(k) { if in_hand(a, mut v, long) { rule(mut v, "r1", long) }; subject_panel(a, mut v, k, long) }
             else {
                 if in_hand(a, mut v, long) { rule(mut v, "r1", long) }
                 // Inside a sketch, its own settings are at hand without selecting it.
@@ -21,7 +22,6 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
                     drive_settings(a, mut v, long)
                     rule(mut v, "r1", long)
                 }
-                if notes_panel(a, mut v, long) { rule(mut v, "r8", long) }
                 video_settings(a, mut v, long)
             }
         }
@@ -66,6 +66,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     // Jev's own settings say what it follows.
     if !(kind is .Jev { .. }) && a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
     if a.within != .Some(id) { action(mut v, "into", "Go inside", "Tab", long, .Into) } else { action(mut v, "leave", "Go out", "Shift+Tab", long, .Up) }
+    annotate_this(a, mut v, id, long)
     rule(mut v, "r1", long)
 
     group(mut v, "is", match kind { .Point => "Point", .Media { .. } => "Media", .Sketch { .. } => "Sketch", .Paint { .. } => "Paint", .Pattern { .. } => "Pattern", .Jev { .. } => "Jev" })

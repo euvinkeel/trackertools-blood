@@ -17,6 +17,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             dots(a, mut v, room)
             frame_look(a, mut v, room)
             crumbs(a, mut v)
+            annotating(a, mut v)
             reach_note(a, mut v, room)
         } else {
             v.stack("hello", ui.Box { pad: at_pad(24.0, 20.0), ..all }) { mut v =>

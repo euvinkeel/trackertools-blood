@@ -65,7 +65,7 @@ pub fn App.holds_any(a: App, id: u64) -> bool {
 
 /// Rows are as high as the tracks.
 fn App.list_top(a: App) -> f64 { LIST + a.rows().each + 2.0 }
-fn App.list_fits(a: App) -> u64 { std.num.max(std.f64.floor((a.room() - a.list_top()) / a.rows().each), 1.0).to_u64() }
+fn App.list_fits(a: App) -> u64 { std.num.max(std.f64.floor((a.list_tall() - a.list_top() + 0.5) / a.rows().each), 1.0).to_u64() }
 
 /// The first of `n` rows to draw. The list scrolls by whole rows.
 fn App.list_first(a: App, n: u64) -> u64 {
@@ -107,7 +107,7 @@ fn App.list_in(a: App, deep: u64) -> f64 { LEFT + deep.to_f64() * a.list_step() 
 
 /// The object under the mouse, and what of its row.
 fn App.list_hit(a: App, x: f64, y: f64) -> Option<(u64, Part)> {
-    if x < 0.0 || x > (a.left_() - EDGE) || y < a.list_top() || y > a.room() { return .None }
+    if x < 0.0 || x > (a.left_() - EDGE) || y < a.list_top() || y >= a.list_tall() { return .None }
     let open = a.open_rows()
     let r = a.list_first(open.len()) + std.f64.floor((y - a.list_top()) / a.rows().each).to_u64()
     if r >= open.len() { return .None }
@@ -130,10 +130,11 @@ pub fn App.list_on(mut a: App, move what: Listed) {
         }
         .Up => {
             let .Row { id, up, .. } = a.grab else { return }
+            let of = a.sub_aim()
             a.grab = .Nothing
             let to = a.list.aim
             a.list.aim = .None
-            if up { a.list.slow = false; if to is .Some(t) { if t.gap is .Some(_) { a.put_between(id, t.up, t.next) } else { a.on(.PutIn { id, on: t.up }) } } }
+            if up { a.list.slow = false; if of is .Some(s) { a.put_in_subject(s, id, true) } else if to is .Some(t) { if t.gap is .Some(_) { a.put_between(id, t.up, t.next) } else { a.on(.PutIn { id, on: t.up }) } } }
         }
         .Gone => { a.list.mouse = .None }
         .Roll { by } => {
@@ -151,6 +152,7 @@ pub fn App.list_on(mut a: App, move what: Listed) {
 fn App.list_down(mut a: App, x: f64, y: f64, clicks: u32) {
     // A click anywhere else keeps the name that was being typed.
     a.list_on(.Named)
+    a.subject_on(.Named)
     a.note = ""
     a.list.mouse = .Some((x, y))
     a.list.clicks += 1
@@ -158,7 +160,7 @@ fn App.list_down(mut a: App, x: f64, y: f64, clicks: u32) {
     let before = a.list.clicked
     a.list.clicked = .None
     if y < a.list_top() { a.enter(.None); a.on = .None; return }
-    let .Some(h) = a.list_hit(x, y) else { a.on = .None; return }
+    let .Some(h) = a.list_hit(x, y) else { a.on = .None; a.subject_on(.Shut); return }
     let id = h.0
     match h.1 {
         .Fold => a.on(.Fold { id })
@@ -197,6 +199,7 @@ pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
         a.list.typing = .Some(move q)
     }
     a.note_cmds(mut c)
+    a.subject_cmds(mut c)
 }
 
 /// Every refresh: what was selected somewhere else comes into view, and a row held near the top or bottom scrolls the list.
@@ -207,7 +210,7 @@ pub fn App.list_along(mut a: App, dt: f64) {
     }
     if a.list.typing is .Some(t) && a.h_.now.index(t.id) is .None { a.list.typing = .None }
     if a.grab is .Row { id, x, up: true, .. } && a.list.mouse is .Some(m) {
-        let by = if m.1 < a.list_top() + 14.0 { -240.0 * dt } else if m.1 > a.room() - 14.0 { 240.0 * dt } else { 0.0 }
+        let by = if m.1 < a.list_top() + 14.0 { -240.0 * dt } else if m.1 > a.list_tall() - 14.0 && a.sub_hit(m.0, m.1 - a.list_tall()) is .None { 240.0 * dt } else { 0.0 }
         if by != 0.0 { a.list_on(.Roll { by }); a.list.aim = a.aiming(id, m.0 - x, m.0, m.1) }
     }
 }
@@ -231,8 +234,10 @@ fn App.aiming(a: App, id: u64, dx: f64, x: f64, y: f64) -> Option<Aim> {
     let up = p.objects[me].up()
     if x < -40.0 || x > a.left_() + 20.0 || y < -20.0 || y > a.room() + 20.0 { return .None }
     if y < a.list_top() { return if up is .None { .None } else { .Some(Aim {}) } }
+    // Over the subjects it goes into one, and beside them to the end.
+    if a.sub_hit(x, y - a.list_tall()) is .Some(_) { return .None }
     let open = a.open_rows()
-    let at = (y - a.list_top()) / a.rows().each + a.list_first(open.len()).to_f64()
+    let at = if y >= a.list_tall() { open.len().to_f64() } else { (y - a.list_top()) / a.rows().each + a.list_first(open.len()).to_f64() }
     let r = std.f64.floor(at).to_u64()
     let part = at - r.to_f64()
     if r < open.len() && part > 0.25 && part < 0.75 {
@@ -280,16 +285,16 @@ priv fn tree(a: App, mut v: ui.View<Msg>) {
     if wide <= 0.0 { return }
     let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true })
     v.row("tree", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
-        v.stack("list", ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill }) { mut v => list(a, mut v, wide - EDGE) }
+        v.stack("list", ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill }) { mut v => list(a, mut v, wide - EDGE); subjects(a, mut v, wide - EDGE); held_row(a, mut v, wide - EDGE) }
         v.on_input { move e =>
             let x = e.x.to_f64()
             let y = e.y.to_f64()
             match e.kind {
-                .Down { button: .Left, clicks } => if a.on_name(x, y) { .Pass } else { .Send(.List { what: .Down { x, y, clicks } }) }
+                .Down { button: .Left, clicks } => if a.on_name(x, y) || a.on_calling(x, y - a.list_tall()) { .Pass } else if y >= a.list_tall() { .Send(.Subject { what: .Down { x, y: y - a.list_tall(), clicks } }) } else { .Send(.List { what: .Down { x, y, clicks } }) }
                 .Move => .Send(.List { what: .Move { x, y } })
                 .Up { .. } | .Cancel => .Send(.List { what: .Up })
                 .Leave => .Send(.List { what: .Gone })
-                .Wheel { dy, .. } => .Send(.List { what: .Roll { by: dy.to_f64() } })
+                .Wheel { dy, .. } => if y >= a.list_tall() { .Send(.Subject { what: .Roll { by: dy.to_f64() } }) } else { .Send(.List { what: .Roll { by: dy.to_f64() } }) }
                 _ => .Pass
             }
         }
@@ -363,18 +368,22 @@ priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
             c.line(pt(x + 6.0, y), pt(wide - RIM, y), st)
         }
     }
-    // The name goes along with the mouse.
+    if open.len() > a.list_fits() {
+        let tall = a.list_tall() - top - 4.0
+        let long = std.num.max(tall * a.list_fits().to_f64() / open.len().to_f64(), 20.0)
+        let y = top + (tall - long) * first.to_f64() / (open.len() - a.list_fits()).to_f64()
+        v.stack("scrolled", ui.Box { pad: at_pad(wide - 4.0, y), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(grey(70u8)), radius: 1.5 }), w: .Fixed { pt: 3.0 }, h: .Fixed { pt: long.to_f32() } }) }
+    }
+}
+
+/// The dragged row's name goes along with the mouse.
+priv fn held_row(a: App, mut v: ui.View<Msg>, wide: f64) {
+    let held: Option<u64> = if a.grab is .Row { id, up: true, .. } { .Some(id) } else { .None }
     if held is .Some(id) && a.list.mouse is .Some(m) && a.h_.now.index(id) is .Some(i) {
         v.stack("held", ui.Box { pad: at_pad(std.num.clamp(m.0 + 12.0, 0.0, wide - 40.0), std.num.clamp(m.1 + 10.0, 0.0, std.num.max(a.room() - 22.0, 0.0))), w: .Hug, h: .Hug }) { mut v =>
             let st = v.style(ui.Style { bg: .Some(grey(48u8)), radius: 4.0, pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0, specified: true } })
             v.row("chip", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v => v.text("name", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: small() })) }
         }
-    }
-    if open.len() > a.list_fits() {
-        let tall = a.room() - top - 4.0
-        let long = std.num.max(tall * a.list_fits().to_f64() / open.len().to_f64(), 20.0)
-        let y = top + (tall - long) * first.to_f64() / (open.len() - a.list_fits()).to_f64()
-        v.stack("scrolled", ui.Box { pad: at_pad(wide - 4.0, y), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(grey(70u8)), radius: 1.5 }), w: .Fixed { pt: 3.0 }, h: .Fixed { pt: long.to_f32() } }) }
     }
 }
 

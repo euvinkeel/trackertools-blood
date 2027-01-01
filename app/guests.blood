@@ -134,7 +134,10 @@ priv fn App.keep_deed(mut a: App, move d: Deed) {
 priv fn App.whose(a: App, was: core.Project, now: core.Project, id: u64) -> str {
     let by = if now.index(id) is .Some(i) { now.objects[i].by.clone() } else if was.index(id) is .Some(i) { was.objects[i].by.clone() } else { "" }
     if !by.is_empty() && was.index(id) is .None { return by }
-    if id == 0 { for n in now.notes { if !n.taken.is_empty() && (if was.note(n.id) is .Some(i) { was.notes[i] != n } else { false }) { return n.taken.clone() } } }
+    if id == 0 {
+        for s in now.subjects { if !s.taken.is_empty() && (if was.subject(s.id) is .Some(i) { was.subjects[i] != s } else { true }) { return s.taken.clone() } }
+        for n in now.notes { if !n.by.is_empty() && was.note(n.id) is .None { return n.by.clone() } }
+    }
     let best = NOBODY.clone()
     let most: i64 = 0
     for g in a.around.all {
@@ -168,6 +171,7 @@ fn App.card_before(mut a: App, msg: Msg) {
         .Press { .. } | .Hold { .. } | .Dive { .. } | .Use { .. } | .Home | .Grip { .. } | .About { .. } => { a.around.card = false }
         .List { what } => if what is .Down { .. } { a.around.card = false }
         .Track { what } => if what is .Down { .. } { a.around.card = false }
+        .Subject { what } => if what is .Down { .. } { a.around.card = false }
         _ => {}
     }
 }
@@ -185,6 +189,8 @@ fn App.look_around(mut a: App, dir: str) needs { std.sys.Fs } {
     a.around.all = store.guests(dir, a.wall)
     let names = [g.name.clone() for g in a.around.all]
     for o in a.h_.now.objects { if !o.by.is_empty() && !names.contains(o.by) { names.push(o.by.clone()) } }
+    for s in a.h_.now.subjects { if !s.taken.is_empty() && !names.contains(s.taken) { names.push(s.taken.clone()) } }
+    for n in a.h_.now.notes { if !n.by.is_empty() && !names.contains(n.by) { names.push(n.by.clone()) } }
     for n in names { a.meet(n) }
 }
 

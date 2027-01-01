@@ -57,8 +57,8 @@ pub enum Msg {
     Jev { what: Query }
     /// Something on the setup screen.
     Kit { what: Fitting }
-    /// The AI agents, notes for them, the video's projects, and whether the pin here is a guess.
-    Guest { what: Guesting }, Note { what: Noted }, Project { what: Titled }, Guess
+    /// The AI agents, notes for them, the subjects, the video's projects, and whether the pin here is a guess.
+    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Project { what: Titled }, Guess
 }
 
 /// Work only the window's loop can do.
@@ -195,6 +195,7 @@ pub struct App {
     pub extra: str = ""
     pub around: Around = Around {}
     pub noting: Noting = Noting {}
+    pub sub: Annotating = Annotating {}
     pub binder: Binder = Binder {}
     /// The setup screen is up, over everything else. What it knows.
     pub setup: bool = false
@@ -251,6 +252,7 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.tracks = Tracks {}
     a.around = Around {}
     a.noting = Noting {}
+    a.sub = Annotating {}
     a.note = ""
 }
 
@@ -347,7 +349,11 @@ pub fn App.is_sharp(a: App) -> bool { a.sharp && a.player.shown == .Some(a.playe
 
 priv fn App.frame_at(a: App, x: f64) -> u64 { std.num.max(a.lens.frame(std.num.clamp(x, 0.0, a.lanes())), 0.0).to_u64() }
 
-pub fn App.do(mut a: App, c: core.Command) -> bool { a.h_.do(c, a.frames.len()) }
+/// Does `c` as one step. What is made while a subject is open joins it.
+pub fn App.do(mut a: App, c: core.Command) -> bool {
+    if c is .Add { object } && a.subject_open() is .Some(k) { return a.h_.do(.Into { object: object.clone(), of: a.h_.now.subjects[k].id }, a.frames.len()) }
+    a.h_.do(c, a.frames.len())
+}
 
 /// `Point 3`: the first number no object of that name has.
 pub fn App.named(a: App, what: str) -> str {
@@ -404,7 +410,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     let ready = a.frames.len() > 0
     a.note_before(msg)
     a.card_before(msg)
-    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Reveal => {}, _ => a.note = "" }
+    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Subject { what: .Roll { .. } } | .Reveal => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
     if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
     if a.stuck(msg) { a.note = "It is locked."; return }
@@ -476,6 +482,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Halt => a.halt()
         .Guest { what } => a.guest_on(what)
         .Note { what } => a.note_on(move what)
+        .Subject { what } => a.subject_on(move what)
         .Project { what } => a.project_on(move what)
         .Guess => a.guess()
         .Install => a.asks.push(.Get { film: false, dots: true })
@@ -493,12 +500,13 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Escape => {
             if a.dial_back() { return }
             // One thing at a time: the tool, then what is selected, then one level up.
-            if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else { a.leave() } }
+            if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else if a.within is .Some(_) { a.leave() } else { a.subject_on(.Shut) } }
             // A drag given up leaves everything as it was.
             else { a.h_.cancel(); a.own_pace(); a.live = Live {}; a.paint.stroke = .None; a.grab = .Nothing; a.landing = .Nowhere; a.player.release(); a.work() }
         }
     }
     a.note_after()
+    a.subject_after()
     // What was just folded, or taken away from there, has no row from now on.
     if !a.folded.is_empty() || a.tracks.shut > 0 { a.fit() }
     a.hold_view()

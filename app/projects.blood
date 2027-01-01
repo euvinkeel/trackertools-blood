@@ -46,10 +46,10 @@ pub fn App.window_title(a: App) -> str {
     "${a.called()}${if more { " · ${a.titled()}" } else { "" }} - trackertools"
 }
 
-/// `3 objects, 1 note`, or `Empty`.
-pub fn held_in(things: u64, notes: u64) -> str {
+/// `3 objects, 1 subject`, or `Empty`.
+pub fn held_in(things: u64, subjects: u64) -> str {
     let out = ""
-    for k in [(things, "object"), (notes, "note")] { if k.0 > 0 { if !out.is_empty() { out.push(", ") }; out.push(if k.0 == 1 { "1 ${k.1}" } else { "${k.0} ${k.1}s" }) } }
+    for k in [(things, "object"), (subjects, "subject")] { if k.0 > 0 { if !out.is_empty() { out.push(", ") }; out.push(if k.0 == 1 { "1 ${k.1}" } else { "${k.0} ${k.1}s" }) } }
     if out.is_empty() { "Empty" } else { out }
 }
 
@@ -117,7 +117,7 @@ priv fn does(mut v: ui.View<Msg>, key: str, name: str, hint: str, long: f64, mov
 priv fn open_row(a: App, mut v: ui.View<Msg>, long: f64) {
     v.row("open", ui.Box { style: v.style(ui.Style { bg: .Some(grey(40u8)), radius: 5.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: EACH.to_f32() }, align: .Center, gap: if a.doc.file.is_empty() { 8.0 } else { 16.0 } }) { mut v =>
         v.canvas_static("dot", ui.Size { w: 8.0, h: 8.0 }) { mut c => dot(mut c, 4.0, 4.0, 7.0, ui.Color.from_rgb(0x4FA3FF, 1.0)) }
-        let held = held_in(a.h_.now.objects.len(), a.h_.now.notes.len())
+        let held = held_in(a.h_.now.objects.len(), a.h_.now.subjects.len())
         if !a.doc.file.is_empty() {
             v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                 v.text("name", shorter(mut v, store.name_of(a.doc.file), long - 40.0), words(mut v, BRIGHT))
@@ -140,7 +140,7 @@ priv fn other_row(a: App, mut v: ui.View<Msg>, s: store.Sister, long: f64) {
     v.row_ix(s.n, ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 33.0, top: 0.0, right: 9.0, bottom: 0.0, specified: true }, ..bare() }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: EACH.to_f32() }, align: .Center }) { mut v =>
         v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             v.text("name", shorter(mut v, s.name, long - 40.0), words(mut v, BRIGHT))
-            v.text("held", "${held_in(s.things, s.notes)}, ${ago(a.wall - s.at)}", words(mut v, FAINT))
+            v.text("held", "${held_in(s.things, s.subjects)}, ${ago(a.wall - s.at)}", words(mut v, FAINT))
         }
     }
     v.on_click(.Project { what: .Open { n: s.n } })

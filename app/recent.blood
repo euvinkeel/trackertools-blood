@@ -85,7 +85,7 @@ priv fn card(a: App, mut v: ui.View<Msg>, i: u64) {
                 if !more.is_empty() { v.text("project", more, words(mut v, SOFT)) }
             }
             let when = ago(a.wall - of.at)
-            v.text("when", if !of.there { "The video isn't there any more" } else if of.gone { "The file is gone, your work is here" } else { "${held_in(of.things, of.notes)}, $when" }, words(mut v, FAINT))
+            v.text("when", if !of.there { "The video isn't there any more" } else if of.gone { "The file is gone, your work is here" } else { "${held_in(of.things, of.subjects)}, $when" }, words(mut v, FAINT))
         }
     }
     v.on_click(.GoOn { i })

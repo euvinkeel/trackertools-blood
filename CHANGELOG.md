@@ -3,6 +3,15 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.17, 2026-12-31
+
+- Subjects: give what you track a name, in the list under the tree. Its annotation holds your notes, sketches, trackers and pictures of it together.
+- N draws a note about the open subject. What you make while a subject is open joins it.
+- Copy prompt: paste it into a chat, and the agent reads the whole annotation, with pictures, and tracks the subject.
+- Agents get advice for each tool. They are told to trust their own eyes, to question the trackers, and to work out where something hidden must be.
+- A pin on a tracker puts right only its own frame. Before, it moved the whole path.
+- Places you or an agent worked out by hand are exported too.
+
 ## 0.16, 2026-12-31
 
 - Show in folder: a button next to "Saved ...", and in the sidebar and the project's menu. It opens the folder with the file selected.

@@ -589,7 +589,7 @@ priv fn look_tile(a: App, mut v: ui.View<Msg>, k: u64, e: core.Example, more: bo
     v.text_box("when", a.time_of(e.frame), .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(grey(if here { BRIGHT } else { FAINT })), font: ui.Font.sized(10.5, 0u8), text_align: .Some(.Center) }))
 }
 
-priv fn App.time_of(a: App, f: u64) -> str { core.stamp(a.frames.time(f) - a.frames.time(0), a.frames.step()) }
+fn App.time_of(a: App, f: u64) -> str { core.stamp(a.frames.time(f) - a.frames.time(0), a.frames.step()) }
 
 /// One end of the frames to ask about, and a button that puts it at the playhead.
 priv fn moment(a: App, mut v: ui.View<Msg>, key: str, name: str, f: u64, long: f64, move set: Query) {

@@ -1,0 +1,163 @@
+namespace app
+
+/// Where the middle of `b` is in the window.
+fn Desked.spot(d: Desked, b: Bit) -> (f64, f64) {
+    for r in d.s.a.sub_rows() { if r.0 == b { return (80.0, TOP + d.s.a.list_tall() + r.1 + r.2 / 2.0) } }
+    (-1.0, -1.0)
+}
+fn Desked.clicks(mut d: Desked, at: (f64, f64)) { d.drags(at.0, at.1, at.0, at.1) }
+/// With the list on the left.
+priv fn sided(move a: App) -> App { a.settings.tree = true; a.fit(); a }
+priv fn point(name: str) -> core.Object { core.Object { id: 0, name: name.clone(), first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 500.0, y: 350.0 } }], kind: .Point } }
+
+test "the plus makes a subject with the name typed there, as one undo" {
+    let d = desked(sided(opened()))
+    let (x, y) = (d.s.a.left_() - EDGE - RIM - 12.0, TOP + d.s.a.list_tall() + 17.0)
+    d.clicks((x, y))
+    d.types("The plane, p")
+    d.key(.Enter)
+    assert d.s.a.h_.now.subjects == [core.Subject { id: 1, name: "The plane, p" }] && d.s.a.sub.open == .Some(1) && d.s.a.sub.typing is .None
+    d.key(.Space)
+    assert d.s.a.player.motion is .Play { .. }
+    d.key(.Space)
+    d.ctrl(122u32)
+    assert d.s.a.h_.now.subjects.is_empty() && d.s.a.sub.open is .None
+    // Without a name, or with Escape, there is none.
+    d.clicks((x, y))
+    d.key(.Enter)
+    d.clicks((x, y))
+    d.types("no")
+    d.key(.Escape)
+    assert d.s.a.h_.now.subjects.is_empty() && d.s.a.sub.typing is .None
+}
+
+test "what is made while a subject is open joins it, and nothing does after it is closed" {
+    let d = desked(sided(noted()))
+    d.clicks(d.spot(.Subject { id: 1 }))
+    assert d.s.a.sub.open == .Some(1)
+    d.key(.Char { ch: 100u32 })
+    d.pulls(1500.0, 800.0, 1500.0, 800.0)
+    let id = d.s.a.on ?? 0
+    assert id == 6 && d.s.a.h_.now.subjects[0].uses == [6] && d.s.a.sub.open == .Some(1)
+    // The object and that it is in there are one step.
+    d.ctrl(122u32)
+    assert d.s.a.h_.now.objects.is_empty() && d.s.a.h_.now.subjects[0].uses.is_empty()
+    d.ctrl(121u32)
+    // The place under everything in the sidebar is empty.
+    d.clicks((80.0, TOP + d.s.a.room() - 3.0))
+    assert d.s.a.sub.open is .None && d.s.a.on is .None
+    d.key(.Char { ch: 100u32 })
+    d.pulls(200.0, 800.0, 200.0, 800.0)
+    assert d.s.a.h_.now.objects.len() == 2 && d.s.a.h_.now.subjects[0].uses == [6]
+}
+
+test "its rows go to the object, the note and the other subject, and the button at its end copies" {
+    let a = noted()
+    let id = a.add(point("Ball"))
+    let _ = a.do(.Use { of: 1, id, on: true })
+    let _ = a.do(.Use { of: 1, id: 2, on: true })
+    a.on = .None
+    let d = desked(sided(move a))
+    d.clicks(d.spot(.Subject { id: 1 }))
+    d.clicks(d.spot(.Thing { id }))
+    assert d.s.a.on == .Some(id) && d.s.a.sub.open == .Some(1)
+    d.clicks(d.spot(.Note { id: 4 }))
+    assert d.s.a.player.aim == 60 && d.s.a.noting.on == .Some(4) && d.s.a.on is .None
+    let at = d.spot(.Subject { id: 1 })
+    d.clicks((d.s.a.left_() - EDGE - RIM - 8.0, at.1))
+    assert d.s.a.asks.contains(Ask.Tell) && std.text.contains(d.s.a.noting.text, "call subject with subject: 1 ")
+    d.clicks(d.spot(.Thing { id: 2 }))
+    assert d.s.a.sub.open == .Some(2)
+}
+
+test "a row of the tree can be dropped on a subject, and a finished one starts again" {
+    let a = noted()
+    let id = a.add(point("Ball"))
+    let d = desked(sided(move a))
+    let to = d.spot(.Subject { id: 2 })
+    d.drags(80.0, TOP + d.s.a.list_top() + 10.0, to.0, to.1)
+    assert d.s.a.h_.now.subjects[1].uses == [id] && !d.s.a.h_.now.subjects[1].done && d.s.a.h_.now.subjects[1].taken.is_empty() && d.s.a.h_.now.objects[0].up() is .None
+    d.ctrl(122u32)
+    assert d.s.a.h_.now.subjects[1].uses.is_empty() && d.s.a.h_.now.subjects[1].done
+}
+
+test "what joins by itself leaves a finished subject finished, and more to know starts it again" {
+    let a = noted()
+    a.on(.Subject { what: .Open { id: 2 } })
+    let _ = a.add(point("Ball"))
+    assert a.h_.now.subjects[1].done && a.h_.now.subjects[1].uses.len() == 1
+    a.on(.Subject { what: .About { id: 2, text: "the left one" } })
+    assert !a.h_.now.subjects[1].done && a.h_.now.subjects[1].about == "the left one" && a.h_.now.subjects[1].said == "Tracked it."
+}
+
+test "an object becomes a subject with itself in it" {
+    let a = noted()
+    let id = a.add(point("Ball"))
+    a.on(.Subject { what: .From { id } })
+    assert a.h_.now.subjects[2] == (core.Subject { id: id + 1, name: "Ball", uses: [id] }) && a.sub.open == .Some(id + 1) && a.on is .None
+}
+
+test "the open subject closes when someone takes it away, and another project starts without one" {
+    let a = noted()
+    a.on(.Subject { what: .Open { id: 1 } })
+    a.take_in(a.h_.now.after(.Unsubject { id: 1 }, 100) ?? a.h_.now.clone())
+    a.on(.Move { x: 1.0, y: 1.0, mods: ui.Mods {} })
+    assert a.sub.open is .None && a.h_.now.notes.len() == 1
+    a.on(.Subject { what: .Open { id: 2 } })
+    a.start(core.Project {})
+    assert a.sub.open is .None
+}
+
+test "the tree and the subjects share the sidebar, however many there are and however small it is" {
+    let sizes: [(f64, f64); 3] = [(1280.0, 800.0), (900.0, 600.0), (640.0, 440.0)]
+    let many: [(u64, u64); 6] = [(0, 0), (1, 1), (3, 8), (30, 1), (30, 30), (0, 30)]
+    for size in sizes {
+        for q in many {
+            let a = sided(opened())
+            a.vw = size.0
+            a.vh = size.1
+            for n in 0..q.0 { let _ = a.add(point("P$n")) }
+            for n in 0..q.1 { a.subject_new(core.Subject { id: 0, name: "S$n" }, []) }
+            a.fit()
+            if size.0 < 700.0 { a.settings.panel = false }
+            assert a.left_() > 0.0
+            let tall = a.list_tall()
+            assert tall <= a.room() && a.list_fits() >= 1 && a.list_top() + a.list_fits().to_f64() * a.rows().each <= tall + 1.0
+            let rows = a.sub_rows()
+            for r in rows { assert r.1 + r.2 <= a.room() - tall + 1.0 }
+            // The one just made is open and in view.
+            if q.1 > 0 && a.room() - tall > 80.0 {
+                let there = false
+                for r in rows { if r.0 is .Subject { id } && a.sub.open == .Some(id) { there = true } }
+                assert there
+            }
+        }
+    }
+}
+
+test "the prompt says what, where, and what there is to read" {
+    let a = opened()
+    a.h_.now.video = "C:/v/clip.mp4"
+    a.subject_new(core.Subject { id: 0, name: "End of the binoculars" }, [])
+    assert a.prompt(0) == "Track \"End of the binoculars\" for me with the trackertools MCP tools. Open \"C:/v/clip.mp4\" with open_video, then call subject with subject: 1 to read my annotation. Take it and track it as its own object. You are on this for your eyes and your judgement: look closely at enlarged frames, question what the automatic trackers say, and where they are wrong, put it right by hand. Where it is hidden or out of the picture, work out where it must be when that makes sense, and mark those places as guesses. Check it with look, and mark it done with one sentence for me. I am working in the same project, so leave my other things alone."
+    let _ = a.add(point("Sketch 1"))
+    let _ = a.add(point("Sketch 2"))
+    for f in [3u64, 40] { let _ = a.do(.Ask { note: core.Note { id: 0, of: 1, frame: f, x: 0.0, y: 0.0, w: 9.0, h: 9.0, text: "here" } }) }
+    a.h_.now.name = "Cut"
+    a.h_.now.in_ = .Some(10)
+    let said = a.prompt(0)
+    assert said.contains("(project \"Cut\") with open_video, then call subject with subject: 1 to read my annotation: 2 notes, Sketch 1 and Sketch 2. Take it") && said.contains(" Only frames 10 to 99 matter to me. I am")
+    a.doc.file = "C:/v/Clip.trackertools"
+    assert a.prompt(0).contains("Open \"C:/v/Clip.trackertools\" with open_video")
+}
+
+test "a subject that is taken and a note that is left say who did it" {
+    let a = noted()
+    a.wall = 86_400_000_000_000
+    a.around.all = [store.Guest { id: "1", name: "Claude", at: a.wall }, store.Guest { id: "2", name: "Codex", at: a.wall - 5_000_000_000 }]
+    a.take_in(a.h_.now.after(.Resubject { subject: core.Subject { id: 1, name: "Cat", taken: "Codex" } }, 100) ?? a.h_.now.clone())
+    assert a.around.deeds.len() == 1 && a.around.deeds[0].who == "Codex"
+    a.take_in(a.h_.now.after(.Ask { note: core.Note { id: 0, of: 1, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "this one?", by: "Codex" } }, 100) ?? a.h_.now.clone())
+    assert a.h_.now.notes.len() == 4 && a.around.deeds[a.around.deeds.len() - 1].who == "Codex"
+    assert held_in(2, 1) == "2 objects, 1 subject" && held_in(0, 0) == "Empty"
+}
