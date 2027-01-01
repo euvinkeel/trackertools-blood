@@ -1,0 +1,44 @@
+/// Where Jev is, and the key to it. The key is never on a command line, in a message or in the project.
+namespace jev
+
+/// Made before the thread starts, because a thread can't read the environment. It holds the key: never print it, and never derive Show for it.
+pub struct Home { pub root: str, pub env_key: Option<str>, pub url: str, sys: str = "" }
+
+priv const URL: str = "https://api.typesafe.ai/v1/systemone"
+
+/// `root` is the app's data folder. `TYPESAFE_API_KEY` goes before the key kept there. `TT_JEV_URL` puts another server in Jev's place, for tests.
+pub fn home(root: str) -> Home needs { std.sys.Env } {
+    let env_key: Option<str> = match std.sys.Env.var("TYPESAFE_API_KEY") { .Some(k) => if fits(k.trim()) { .Some(k.trim()) } else { .None }, .None => .None }
+    let url = std.sys.Env.var("TT_JEV_URL") ?? ""
+    Home { root: root.clone(), env_key: move env_key, url: if url.is_empty() { URL } else { url }, sys: std.sys.Env.var("SystemRoot") ?? "" }
+}
+
+/// Windows' own, not another one that comes first on PATH.
+fn Home.curl(h: Home) -> str { "${if h.sys.is_empty() { "C:/Windows" } else { h.sys }}/System32/curl.exe" }
+
+priv fn place(root: str) -> str { "$root/typesafe-key" }
+
+/// A key has only these characters, so it can't break out of the header it is sent in.
+fn fits(key: str) -> bool {
+    if key.is_empty() || key.len() > 400 { return false }
+    for i in 0..key.len() { let c = key.byte(i); if !(c >= 48u8 && c <= 57u8 || c >= 65u8 && c <= 90u8 || c >= 97u8 && c <= 122u8 || c == 45u8 || c == 95u8 || c == 46u8 || c == 58u8) { return false } }
+    true
+}
+
+/// Read again each time, so one that is saved while the app runs is found.
+fn Home.key(h: Home) -> Option<str> needs { std.sys.Fs } {
+    if h.env_key is .Some(k) { return .Some(k.clone()) }
+    let k = try { std.sys.Fs.read_text(place(h.root))?.trim() } catch { _ => "" }
+    if fits(k) { .Some(k) } else { .None }
+}
+
+pub fn Home.has_key(h: Home) -> bool needs { std.sys.Fs } { h.key() is .Some(_) }
+
+/// Keeps `key` in the app's data folder. False if that isn't a key, or it can't be written.
+pub fn save_key(root: str, key: str) -> bool needs { std.sys.Fs } {
+    if !fits(key.trim()) { return false }
+    try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic(place(root), std.bytes.of_str(key.trim()))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// The key must not travel in the open: only https, or this computer itself.
+fn Home.safe(h: Home) -> bool { h.url.starts_with("https://") || h.url.starts_with("http://127.0.0.1:") }

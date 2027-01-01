@@ -8,5 +8,6 @@ Package {
         Dep { name: "core", source: .Workspace }
         Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "jev", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
     ]
 }

@@ -1,0 +1,64 @@
+namespace core
+
+fn says(frame: u64, x: f64, sure: f64, view: InView) -> Said { Said { frame, x, y: 100.0, w: 20.0, h: 10.0, sure, view } }
+fn shown(frame: u64, x: f64) -> Example { Example { frame, x, y: 100.0, w: 20.0, h: 10.0 } }
+fn at(p: Path, f: u64) -> (f64, bool) { if p.at(f) is .Some(s) { (s.at.x, s.sure) } else { (-1.0, false) } }
+
+test "between two boxes it goes evenly, and is sure" {
+    let p = boxed(7, [shown(10, 0.0)], [says(20, 100.0, 0.9, .Whole)], Path { id: 0 }, 0.5, 0, 30)
+    assert p.id == 7 && p.first == 0 && p.seen.len() == 31
+    assert at(p, 10) == (10.0, true) && at(p, 15) == (60.0, true) && at(p, 20) == (110.0, true)
+    let .Some(s) = p.at(15) else { assert false; return }
+    assert s.at.y == 105.0 && s.l == 10.0 && s.r == 10.0 && s.t == 5.0 && s.b == 5.0
+    // It stays put outside.
+    assert at(p, 0) == (10.0, false) && at(p, 30) == (110.0, false)
+}
+
+test "where Jev didn't see it, the way isn't sure" {
+    let said = [says(5, 50.0, 0.9, .Whole), says(10, 999.0, 0.9, .Hidden), says(15, 999.0, 0.2, .Partly), says(20, 200.0, 0.9, .Partly)]
+    let p = boxed(1, [shown(0, 0.0)], said, Path { id: 0 }, 0.5, 0, 20)
+    assert at(p, 3).1 && at(p, 5).1 && at(p, 20).1
+    for f in 6..20u64 { assert !at(p, f).1 }
+    assert at(p, 10) == (110.0, false)
+    // The least that counts can be changed afterwards.
+    assert at(boxed(1, [], said, Path { id: 0 }, 0.1, 0, 20), 15) == (1009.0, true)
+}
+
+test "a guess leads the way but is never sure" {
+    let guess = Said { guess: true, ..says(10, 300.0, 0.0, .Hidden) }
+    let p = boxed(1, [shown(0, 0.0), shown(20, 100.0)], [says(10, 5.0, 0.9, .Hidden), guess], Path { id: 0 }, 0.5, 0, 20)
+    assert at(p, 10) == (310.0, false) && at(p, 5) == (160.0, false) && at(p, 15) == (210.0, false) && at(p, 20).1
+}
+
+test "frames nobody asked about aren't sure over a long way" {
+    assert !at(boxed(1, [shown(0, 0.0), shown(500, 100.0)], [says(5, 0.0, 1.0, .Whole)], Path { id: 0 }, 0.5, 0, 500), 200).1
+    // Unless that is how far apart the owner wanted them.
+    assert at(boxed(1, [shown(0, 0.0)], [says(60, 0.0, 1.0, .Whole), says(120, 0.0, 1.0, .Whole)], Path { id: 0 }, 0.5, 0, 120), 90).1
+}
+
+test "what is shown by hand beats Jev, and nothing known is no path" {
+    assert at(boxed(1, [shown(5, 0.0)], [says(5, 700.0, 1.0, .Whole)], Path { id: 0 }, 0.5, 0, 9), 5) == (10.0, true)
+    let p = boxed(1, [], [says(5, 700.0, 1.0, .Hidden)], Path { id: 0 }, 0.5, 0, 9)
+    assert p.at(5) is .None && p.stays.is_empty()
+    assert boxed(1, [], [], Path { id: 0 }, 0.5, 9, 0).seen.is_empty()
+}
+
+test "the frames to ask about leave out those shown" {
+    assert Asking { from: 0, to: 12, every: 5 }.frames([shown(5, 0.0)]) == [0, 10]
+    assert Asking { from: 3, to: 5, every: 0 }.frames([]) == [3, 4, 5]
+    assert Asking { from: 9, to: 5, every: 1 }.frames([]).is_empty()
+}
+
+test "between two boxes it moves the way the sketch does" {
+    let seen: Vec<Option<Seen>> = []
+    for f in 0..11u64 { seen.push(.Some(Seen { at: Pose { x: f.to_f64(), y: if f == 5 { 40.0 } else { 0.0 } }, l: 1.0, t: 1.0, r: 1.0, b: 1.0, sure: true })) }
+    let sketch = Path.of(3, 0, move seen)
+    let p = boxed(1, [shown(0, 0.0)], [says(10, 100.0, 1.0, .Whole)], sketch, 0.5, 0, 20)
+    let .Some(s) = p.at(5) else { assert false; return }
+    assert s.at.x == 60.0 && s.at.y == 145.0 && s.sure
+    assert at(p, 0) == (10.0, true) && at(p, 10) == (110.0, true)
+    // Where the sketch isn't known on both ends, it goes evenly.
+    let p = boxed(1, [shown(0, 0.0)], [says(20, 100.0, 1.0, .Whole)], sketch, 0.5, 0, 20)
+    let .Some(s) = p.at(5) else { assert false; return }
+    assert s.at.y == 105.0
+}

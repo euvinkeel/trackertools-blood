@@ -30,6 +30,7 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
 /// What the tool in hand will make. False if it has no settings.
 priv fn in_hand(a: App, mut v: ui.View<Msg>, long: f64) -> bool {
     if a.tool is .Sketch { group(mut v, "new", "New sketch"); feel(a, mut v, long); rule(mut v, "r5", long); drive_settings(a, mut v, long); return true }
+    if a.tool is .Jev { group(mut v, "new", "New Jev"); jev_new(a, mut v, long); return true }
     if a.tool is .Paint { group(mut v, "new", "New paint"); brush_size(a, mut v, long); dot_count(a, mut v, long); if a.painted() is .None { rule(mut v, "r6", long); engine(a, mut v, long) }; return true }
     false
 }
@@ -59,7 +60,8 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
             v.on_key(.Enter, ui.Mods {}, .Named)
         }
     }
-    if a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
+    // Jev's own settings say what it follows.
+    if !(kind is .Jev { .. }) && a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
     if a.within != .Some(id) { action(mut v, "into", "Go inside", "Tab", long, .Into) } else { action(mut v, "leave", "Go out", "Shift+Tab", long, .Up) }
     rule(mut v, "r1", long)
 
@@ -67,6 +69,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     // These stay in place on every frame, so nothing jumps while scrubbing. Only the button's light changes.
     let f = a.seen()
     if kind is .Sketch { .. } { feel(a, mut v, long) }
+    if kind is .Jev { .. } { jev_settings(a, mut v, i, long); rule(mut v, "r12", long) }
     if a.painted() is .Some(p) {
         if a.tool is .Paint { brush_size(a, mut v, long) }
         dot_count(a, mut v, long)
@@ -87,7 +90,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     counted(mut v, "pins", "Pins", if pins == 0 { "none" } else { "$pins" }, grey(if pins == 0 { FAINT } else { BRIGHT }), "Remove", here && (a.h_.now.objects[i].tracked() || pins > 1), long, .Unpin)
     if kind is .Sketch { .. } { rule(mut v, "r5", long); drive_settings(a, mut v, long) }
     // The tool in hand may be another one than made this.
-    if (a.tool is .Sketch && !(kind is .Sketch { .. })) || (a.tool is .Paint && !(kind is .Paint { .. })) { rule(mut v, "r2", long); let _ = in_hand(a, mut v, long) }
+    if (a.tool is .Sketch && !(kind is .Sketch { .. })) || (a.tool is .Paint && !(kind is .Paint { .. })) || (a.tool is .Jev && !(kind is .Jev { .. })) { rule(mut v, "r2", long); let _ = in_hand(a, mut v, long) }
     rule(mut v, "r3", long)
 
     group(mut v, "motion", "Motion")

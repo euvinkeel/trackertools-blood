@@ -1,0 +1,253 @@
+namespace app
+
+/// A box from one place of the picture to another, with Jev in hand.
+priv fn show(mut a: App, l: f64, t: f64, r: f64, b: f64, mods: ui.Mods) {
+    a.on(.Press { x: l, y: t, button: .Left, clicks: 1, mods })
+    a.on(.Move { x: r, y: b, mods: ui.Mods {} })
+    a.on(.Let)
+}
+priv fn see(f: u64, sure: f64, view: core.InView) -> core.Said { core.Said { frame: f, x: 100.0, y: 100.0, w: 40.0, h: 30.0, sure, view } }
+priv fn asking(a: App) -> core.Asking { if a.jevved() is .Some(p) { p.2 } else { core.Asking {} } }
+priv fn click(mut a: App, move q: Query) { a.on(.Jev { what: move q }) }
+
+/// One look on frame 20, and a key.
+priv fn shown() -> App {
+    let a = opened()
+    a.jev.key = true
+    a.on(.Use { tool: .Jev })
+    a.player.shown = .Some(20)
+    show(mut a, 300.0, 200.0, 330.0, 240.0, ui.Mods {})
+    a
+}
+
+test "a box makes a Jev object, more boxes are more looks, five at most, one a frame, and Shift starts another" {
+    let a = shown()
+    let assert .Some(p) = a.jevved()
+    assert a.h_.now.objects[0].name == "Jev 1" && p.1.len() == 1 && p.1[0].frame == 20 && a.paths.at(1, 20) is .Some(_)
+    for f in [60u64, 10, 40, 30] { a.player.shown = .Some(f); show(mut a, 400.0, 200.0, 440.0, 240.0, ui.Mods {}) }
+    let assert .Some(q) = a.jevved()
+    assert [e.frame for e in q.1] == [10u64, 20, 30, 40, 60]
+    // The sixth is refused, but one on a frame that has a look takes its place.
+    a.player.shown = .Some(70)
+    show(mut a, 400.0, 200.0, 440.0, 240.0, ui.Mods {})
+    assert a.jevved() == .Some(q.clone()) && a.note.contains("at most")
+    a.player.shown = .Some(60)
+    show(mut a, 100.0, 200.0, 140.0, 240.0, ui.Mods {})
+    let assert .Some(r) = a.jevved()
+    assert r.1.len() == 5 && r.1[4] != q.1[4]
+    show(mut a, 400.0, 200.0, 440.0, 240.0, ui.Mods { shift: true })
+    assert a.h_.now.objects.len() == 2 && a.h_.now.objects[1].name == "Jev 2"
+    a.on(.Undo)
+    assert a.h_.now.objects.len() == 1
+}
+
+test "it follows the selected sketch, or the one under the box, and is asked about the sketch's frames, or In to Out" {
+    let s = drawn()
+    let (first, last) = (s.a.h_.now.objects[0].first, s.a.h_.now.objects[0].last)
+    s.a.on(.Use { tool: .Jev })
+    show(mut s.a, 100.0, 300.0, 130.0, 330.0, ui.Mods {})
+    assert s.a.h_.now.objects[1].guide == .Some(1) && asking(s.a).from == first && asking(s.a).to == last
+    // Any other can be chosen, or none.
+    click(mut s.a, .Follow { id: .None })
+    assert s.a.h_.now.objects[1].guide is .None && s.a.jevved() is .Some(_)
+    // Far from it nothing is followed. On it, it is found by itself.
+    s.a.on = .None
+    let assert .Some(at) = s.a.h_.now.place(s.a.paths, 1, s.a.seen())
+    let (x, y) = s.a.outside(at.at.x, at.at.y)
+    show(mut s.a, x - 9.0, y - 9.0, x + 9.0, y + 9.0, ui.Mods {})
+    assert s.a.h_.now.objects.len() == 3
+    let assert .Some(p) = s.a.jevved()
+    assert s.a.h_.now.objects[s.a.h_.now.index(p.0) ?? 0].guide == .Some(1)
+    s.a.on(.Escape)
+    s.a.on(.Escape)
+    let _ = s.a.do(.In { at: .Some(5) })
+    let _ = s.a.do(.Out { at: .Some(50) })
+    s.a.on(.Use { tool: .Jev })
+    show(mut s.a, 10.0, 10.0, 40.0, 40.0, ui.Mods {})
+    assert asking(s.a).from == 5 && asking(s.a).to == 50
+}
+
+test "Start and End go to the playhead and push each other, the bar covers them, and every step is one undo" {
+    let a = shown()
+    a.player.scrub(a.frames, 30)
+    click(mut a, .Start)
+    assert asking(a).from == 30
+    a.player.scrub(a.frames, 12)
+    click(mut a, .End)
+    assert asking(a).from == 12 && asking(a).to == 12
+    a.on(.Undo)
+    assert asking(a).from == 30 && asking(a).to == 99
+    click(mut a, .Every { n: 3 })
+    click(mut a, .Often { text: "12" })
+    click(mut a, .Often { text: "" })
+    click(mut a, .Often { text: "x" })
+    assert asking(a).every == 12
+    click(mut a, .Whole)
+    assert asking(a).from == 0 && asking(a).to == 99
+}
+
+test "nothing is asked but by the button, about what isn't answered yet, one question at a time" {
+    let a = shown()
+    let board = std.sync.Mutex.new(jev.Board {})
+    a.jev_trade(board)
+    click(mut a, .Every { n: 10 })
+    assert board.with { mut b => b.job is .None } && a.jev.answers[0].sum == Sum { frames: 9, left: 9 }
+    a.hear(1, see(30, 0.9, .Whole))
+    a.jev_paths()
+    click(mut a, .Find)
+    click(mut a, .Again)
+    a.jev_trade(board)
+    let asked = board.with { mut b => if b.job is .Some(j) { [f for f in j.frames] } else { [] } }
+    assert asked == [0u64, 10, 40, 50, 60, 70, 80, 90] && a.jev.busy
+    // Stop takes back what wasn't begun.
+    click(mut a, .Stop)
+    a.jev_trade(board)
+    assert board.with { mut b => b.job is .None && b.stop_job } && !a.jev.busy
+    // Without a key nothing goes out.
+    a.jev.key = false
+    click(mut a, .Find)
+    assert a.jev.next is .None && !a.jev.busy
+    let _ = std.sync.Mutex.into_inner(move board)
+}
+
+test "answers make the path, the confidence only decides again, and undo leaves them" {
+    let a = shown()
+    click(mut a, .Every { n: 10 })
+    let board = std.sync.Mutex.new(jev.Board {})
+    board.with { mut b => b.said = [(1, see(40, 0.9, .Whole)), (1, see(30, 0.1, .Whole)), (1, see(50, 0.5, .Partly)), (1, see(60, 0.9, .Hidden)), (1, see(70, 0.8, .Whole))]; b.failed = [(1, 80)] }
+    a.jev_trade(board)
+    let sum = a.jev.answers[0].sum
+    assert sum.gaps == 2 && sum.left == 4 && sum.words() == "3 found, 1 hidden, 1 unsure"
+    assert [s.frame for s in a.jev.answers[0].all] == [30u64, 40, 50, 60, 70]
+    let assert .Some(at) = a.paths.at(1, 40)
+    assert at.sure && std.f64.abs(at.at.x - 120.0) < 0.001
+    a.on(.Dial { what: .Sure, to: 0.6 })
+    a.on(.Dial { what: .Sure, to: 0.7 })
+    a.on(.Dialled)
+    assert a.jev.answers[0].sum.found == 2 && a.jev.next is .None && asking(a).sure == 0.7
+    a.on(.Undo)
+    a.jev_paths()
+    assert asking(a).sure == core.Asking {}.sure && a.jev.answers[0].sum == sum
+    // The second pass is about the hidden ones between those that are known.
+    a.jev.key = true
+    click(mut a, .Guess)
+    let assert .Some(j) = a.jev.next
+    assert j.guess && [f for f in j.frames] == [30u64, 60] && j.known.len() == 5
+    a.hear(1, core.Said { guess: true, ..see(60, 0.2, .Hidden) })
+    a.jev_paths()
+    assert a.jev.answers[0].sum.guessed == 1 && a.jev.answers[0].sum.gaps == 1 && a.guessed(1, 60) && !a.guessed(1, 40)
+    let _ = std.sync.Mutex.into_inner(move board)
+}
+
+test "a locked object isn't asked about or changed" {
+    let a = shown()
+    a.on(.Lock { id: 1 })
+    let was = a.h_.now.clone()
+    for i in 0..6u64 { click(mut a, match i { 0 => .Find, 1 => .Again, 2 => .Start, 3 => .Whole, 4 => .Every { n: 2 }, _ => .Drop { i: 0 } }) }
+    a.on(.Dial { what: .Sure, to: 0.9 })
+    assert a.h_.now == was && a.jev.next is .None && a.note == "It is locked."
+}
+
+test "answers are kept beside the project and are there again, also in another folder" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let dir = temp.path().replace("\\", "/")
+        let a = shown()
+        a.hear(1, see(30, 0.9, .Whole))
+        a.hear(1, see(25, 0.4, .Hidden))
+        let board = std.sync.Mutex.new(jev.Board { said: [(1, see(35, 0.7, .Partly))] })
+        a.jev_end(board, dir)
+        let _ = std.sync.Mutex.into_inner(move board)
+        let b = opened()
+        b.h_.now = a.h_.now.clone()
+        b.jev_start(true, dir, false)
+        assert b.jev.answers[0].all == a.jev.answers[0].all && b.jev.answers[0].all.len() == 3 && b.jev.key && !b.jev.answers[0].owed
+        // Nothing or nonsense there is no answers.
+        std.sys.Fs.write_atomic("$dir/jev-1.json", "[{")?
+        b.jev_start(false, dir, false)
+        assert b.jev.answers.is_empty()
+    }
+}
+
+test "the key is only stars to the window, and what is typed goes where it should" {
+    let f = ui.TextField {}
+    let _ = f.apply_change(ui.FieldChange { operation: .Type, selection: f.selection, text: "tsk_secret" })
+    assert f.value == "tsk_secret"
+    let s = starred(f)
+    assert s.value == "**********" && s.rev == f.rev && s.selection == f.selection
+    let a = shown()
+    a.jev.key = false
+    a.jev.typed = move f
+    a.jev.state = .NoKey
+    assert !a.state("").contains("secret") && !a.h_.now.text().contains("secret")
+}
+
+test "the price is in words anyone can read" {
+    // Never less than what it may cost.
+    for n in [1u64, 7, 60, 300, 3000, 60_000] {
+        let cents = jev.cost(jev.about(n, 3)) * 100.0
+        let words = price(n, 3)
+        if words.starts_with("under") { assert cents < 0.1; continue }
+        let said = if words.contains("$$") { std.num.parse_f64(words.split("$$")[1])? * 100.0 } else { std.num.parse_f64(words.split(" ")[2])? }
+        assert said >= cents && said < cents * 1.1 + 0.1
+    }
+    assert price(1, 1) == "under 0.1 cents"
+}
+
+test "between two answers it moves the way its sketch does, also when that is drawn again" {
+    let a = shown()
+    a.h_.now.objects[0].guide = .Some(9)
+    for s in [see(40, 0.9, .Whole), see(50, 0.9, .Whole)] { a.hear(1, s) }
+    for high in [10.0f64, 30.0] {
+        let way: Vec<Option<core.Seen>> = []
+        for f in 0..100u64 { way.push(.Some(core.Seen { at: core.Pose { x: 0.0, y: if f == 45 { high } else { 0.0 } } })) }
+        a.paths.put(core.Path.of(9, 0, move way))
+        a.jev_paths()
+        let assert .Some(at) = a.paths.at(1, 45)
+        assert std.f64.abs(at.at.y - 115.0 - high) < 0.001
+    }
+}
+
+test "a new one doesn't get the answers of one that was undone" {
+    let a = shown()
+    a.hear(1, see(30, 0.9, .Whole))
+    a.on(.Undo)
+    assert a.h_.now.objects.is_empty()
+    show(mut a, 300.0, 200.0, 330.0, 240.0, ui.Mods {})
+    let assert .Some(p) = a.jevved()
+    assert a.said_at(p.0, 30) is .None
+}
+
+test "a look is cut out of the picture around it" {
+    // 8 x 4, each pixel its own number.
+    let px: Vec<u8> = []
+    for y in 0..4u8 { for x in 0..8u8 { for _ in 0..4u64 { px.push(y * 10u8 + x) } } }
+    let (w, h, out) = inside_of(px, 8, 4, core.Example { frame: 0, x: 4.0, y: 2.0, w: 6.0, h: 4.0 }, 0.5)
+    assert w == 3 && h == 2 && out[0] == 12u8 && out[out.len() - 1] == 24u8
+    // At the very edge and with no size there is still something.
+    let (w1, h1, o1) = inside_of(px, 8, 4, core.Example { frame: 0, x: 16.0, y: 8.0, w: 0.0, h: 0.0 }, 0.5)
+    assert w1 == 1 && h1 == 1 && o1[0] == 37u8
+}
+
+test "its settings draw in every state, wide and narrow" {
+    for wide in [200.0f64, 480.0] {
+        let s = Bare { a: shown() }
+        s.a.settings.panel = true
+        s.a.settings.right = wide
+        s.a.vh = 1400.0
+        for n in 0..6u64 {
+            match n {
+                1 => { s.a.jev.open = true }
+                2 => { s.a.hear(1, see(30, 0.9, .Whole)); s.a.hear(1, see(40, 0.1, .Hidden)); s.a.hear(1, see(45, 0.8, .Whole)); s.a.jev_paths() }
+                3 => { s.a.jev.busy = true; s.a.jev.of = 1; s.a.jev.total = 9; s.a.jev.done = 3 }
+                4 => { s.a.jev.busy = false; s.a.jev.state = .Broken { why: "No answer from TypeSafe." } }
+                5 => { s.a.jev.key = false }
+                _ => {}
+            }
+            let w = ui.Scene.open<Msg>(8192, s.a.vw.to_f32(), 1400.0)
+            let sh = ui.FakeShell {}
+            let _ = w.step(s, mut sh, ui.OutlineText {})
+        }
+    }
+}

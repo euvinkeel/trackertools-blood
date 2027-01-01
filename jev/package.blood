@@ -1,0 +1,13 @@
+/// Asks Jev, a model behind TypeSafe's API, where something is on chosen frames of the video.
+Package {
+    name: "jev"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Process, .Env]
+    test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "core", source: .Workspace }
+        Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "image", source: .Blood }
+    ]
+}

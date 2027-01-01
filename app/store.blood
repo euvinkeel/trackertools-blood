@@ -66,8 +66,8 @@ pub struct Doc {
     /// The folder before the last Save as. A trace finished since then may only be there.
     from: str = ""
 }
-/// The project's file, and how often traces and found places changed.
-@derive(Copy, Eq) priv struct Tide { mark: store.Mark = store.Mark {}, version: u64 = 0, finds: u64 = 0 }
+/// The project's file, and how often traces, found places and Jev's answers changed.
+@derive(Copy, Eq) priv struct Tide { mark: store.Mark = store.Mark {}, version: u64 = 0, finds: u64 = 0, said: u64 = 0 }
 
 priv const CALM: u64 = 4_000_000_000
 /// While something is tracked there is no calm for a long time. Then it is written this often.
@@ -113,14 +113,14 @@ fn App.send(mut a: App, mut s: store.Store, post: std.sync.Mutex<Post>, board: s
     if move said is .Some(q) { a.told_of(move q, mut s, board, now) }
     a.doc.busy = busy
     if busy || a.doc.file.is_empty() && a.doc.to.is_empty() { return }
-    let (at, told) = board.with { mut b => (Tide { mark: s.mark, version: b.version, finds: b.finds }, b.told) }
+    let (at, told) = board.with { mut b => (Tide { mark: s.mark, version: b.version, finds: b.finds, said: a.jev.kept }, b.told) }
     if at != a.doc.seen { a.doc.seen = at; a.doc.since = now }
     let asked = a.doc.asked || !a.doc.to.is_empty()
     if at == a.doc.sent { a.doc.behind = 0 } else if a.doc.behind == 0 { a.doc.behind = now }
     let due = told && !s.held && a.doc.behind > 0 && (now - a.doc.since > a.doc.wait || now - a.doc.behind > LONG)
     // First the folder, then the file.
     if asked && a.idle() { a.save(mut s, true); at.mark = s.mark; a.doc.seen = at }
-    if !(asked || due) || !a.idle() || a.owed.len() > 0 || a.h_.now != s.was { return }
+    if !(asked || due) || !a.idle() || a.owed.len() > 0 || a.jev.behind || a.h_.now != s.was { return }
     // One that was only looked at may not be written yet, or say where the video was before.
     if !a.doc.to.is_empty() { if !s.put(a.h_.now) { return }; at.mark = s.mark; a.doc.seen = at }
     let order = Order { dir: s.dir.clone(), from: a.doc.from.clone(), file: a.doc.file.clone(), video: a.h_.now.video.clone(), keys: keys_of(board), must: a.doc.asked, to: std.mem.replace(mut a.doc.to, "") }

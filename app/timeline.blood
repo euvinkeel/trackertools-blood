@@ -333,7 +333,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
     v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
         v.stack("area", ui.Box { style: clip, w: .Fixed { pt: area.w }, h: .Fixed { pt: area.h } }) { mut v =>
             if a.h_.now.objects.is_empty() {
-                v.row("empty", ui.Box { pad: at_pad(10.0, 0.0), w: .Hug, h: .Fixed { pt: rows.each.to_f32() }, align: .Center }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
+                v.row("empty", ui.Box { pad: at_pad(10.0, 0.0), w: .Hug, h: .Fixed { pt: rows.each.to_f32() }, align: .Center }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, G for Jev, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
             }
             for row in from..end {
                 let i = rows.all[row]
@@ -370,6 +370,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                     v.stack_at("ring", id, ui.Box { pad: at_pad(l, y + 2.0), w: .Hug, h: .Hug }) { mut v => v.rect("ring", ui.Box { style: v.style(ui.Style { radius: 4.0, border_w: 1.5, border: .Some(grey(245u8)) }), w: .Fixed { pt: (r - l).to_f32() }, h: .Fixed { pt: (rows.each - 5.0).to_f32() } }) }
                 }
             }
+            asked(a, mut v, rows, from, end)
             pins(a, mut v, rows, from, end)
             if a.pulling() is .Some(_) { v.canvas("hill", area) { mut c, _ => hill(a, mut c, rows) } }
             // Both ends of the bar under the mouse can be dragged; the one it is on is bright.

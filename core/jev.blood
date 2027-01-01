@@ -7,15 +7,15 @@ namespace core
     pub from: u64 = 0
     pub to: u64 = 0
     pub every: u64 = 5
-    /// A box Jev is less sure of than this, from 0 to 1, doesn't count.
-    pub sure: f64 = 0.3
+    /// A box counts if Jev is at least this sure, from 0 to 1, that the thing can be seen.
+    pub sure: f64 = 0.5
     /// How much bigger than the sketch's box the picture is that Jev gets.
     pub room: f64 = 1.5
 }
 
 @derive(Copy, Eq, Show, std.Json) pub enum InView { Whole, Partly, Hidden }
 
-/// What Jev said about one frame: a box in pixels of the video, how sure it is of it, and how much of the thing is to be seen. `guess`: asked where it must be, though it can't be seen.
+/// What Jev said about one frame: a box in pixels of the video, how sure it is that the thing can be seen, and how much of it. `guess`: asked where it must be, though it can't be seen.
 @derive(Copy, Eq, Show, std.Json) pub struct Said { pub frame: u64, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub sure: f64, pub view: InView, pub guess: bool = false }
 
 /// Does this box count?
@@ -40,8 +40,8 @@ pub fn Asking.frames(a: Asking, looks: [Example]) -> Vec<u64> {
 /// Frames between two places that are always near enough to trust the way between them. If Jev was asked about fewer frames, twice their distance is.
 priv const NEAR: u64 = 30
 
-/// The path through the boxes shown by hand and the answers that count, evenly from one to the next, from frame `first` to `last`. It isn't sure where Jev didn't see the thing, or was never asked; there it goes through the guesses. Before the first place and after the last it stays put.
-pub fn boxed(id: u64, looks: [Example], said: [Said], sure: f64, first: u64, last: u64) -> Path {
+/// The path through the boxes shown by hand and the answers that count, from frame `first` to `last`. From one to the next it moves the way `along` does, which is the sketch's path, and evenly where there is none. It isn't sure where Jev didn't see the thing, or was never asked; there it goes through the guesses. Before the first place and after the last it stays put.
+pub fn boxed(id: u64, looks: [Example], said: [Said], along: Path, sure: f64, first: u64, last: u64) -> Path {
     if last < first { return Path { id } }
     // What is known of each frame. The last answer about a frame wins, and what was shown by hand beats it.
     let says: std.Map<u64, Said> = std.Map.new<u64, Said>()
@@ -70,10 +70,23 @@ pub fn boxed(id: u64, looks: [Example], said: [Said], sure: f64, first: u64, las
         let a = all[i]
         seen[f - first] = .Some(if a.frame == f || f < a.frame || i + 1 == all.len() { a.seen(a, 0.0, a.frame == f && a.sure) } else {
             let b = all[i + 1]
-            a.seen(b, (f - a.frame).to_f64() / (b.frame - a.frame).to_f64(), a.sure && b.sure && b.clear && b.frame - a.frame <= near)
+            let u = (f - a.frame).to_f64() / (b.frame - a.frame).to_f64()
+            let s = a.seen(b, u, a.sure && b.sure && b.clear && b.frame - a.frame <= near)
+            let (dx, dy) = aside(along, a.frame, b.frame, f, u)
+            s.at.x += dx
+            s.at.y += dy
+            s
         })
     }
     Path.of(id, first, move seen)
+}
+
+/// How far off the even way from frame `a` to frame `b` the path is on frame `f`, which is `u` of the way.
+priv fn aside(p: Path, a: u64, b: u64, f: u64, u: f64) -> (f64, f64) {
+    let .Some(s) = p.at(a) else { return (0.0, 0.0) }
+    let .Some(e) = p.at(b) else { return (0.0, 0.0) }
+    let .Some(m) = p.at(f) else { return (0.0, 0.0) }
+    (m.at.x - s.at.x - (e.at.x - s.at.x) * u, m.at.y - s.at.y - (e.at.y - s.at.y) * u)
 }
 
 /// `u` of the way from `a` to `b`.

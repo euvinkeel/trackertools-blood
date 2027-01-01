@@ -45,7 +45,7 @@ pub fn main() -> u8 {
 
 /// One open video, from opening it until another is opened or the window closes.
 fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store) -> Option<Going>
-    needs { ui.WindowHost, win.Os, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    needs { ui.WindowHost, win.Os, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let path = way.video.clone()
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
     let desk = std.sync.Mutex.new(Desk { stop: path.is_empty() })
@@ -53,6 +53,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     let sheet = std.sync.Mutex.new(track.Sheet { stop: path.is_empty() })
     let wake = std.sync.Channel.new<u8>(16)
     let films = std.sync.Mutex.new(video.Films { stop: path.is_empty() })
+    let seer = std.sync.Mutex.new(jev.Board { stop: path.is_empty() })
+    let rack = std.sync.Mutex.new(Rack { stop: path.is_empty() })
     let call = std.sync.Channel.new<u8>(4)
     let post = std.sync.Mutex.new(Post {})
     // Opened again only to change the proxy: everything else stays as it is.
@@ -81,6 +83,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         a.stroke = std.num.max(stroke, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
         a.start(move project)
     }
+    let phone = jev.home(root)
+    a.jev_start(phone.has_key(), shop.dir, again)
     board.with { mut b => b.dir = "${shop.dir}/traces" }
     a.w = 0
     a.h = 0
@@ -111,6 +115,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         let f2 = fork { video.unpack(films, call) }
         let f3 = fork { video.unpack(films, call) }
         let f4 = fork { write_files(post, root) }
+        let f5 = fork { jev.run(seer, reel, tools, phone) }
+        let f6 = fork { tend(rack, reel) }
         let s = Stage { keep }
         let cards: Vec<Card> = []
         let turned: Vec<u8> = []
@@ -118,9 +124,10 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         while true {
             let busy = s.turn(mut r, mut a, mut check, reel, desk, board, sheet, wake)
             let late = show_films(mut r, mut a, films, call, mut cards, mut turned)
+            a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { 60 } else { 500 })
+            r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { 60 } else { 500 })
             if !puppet.turn(a, mut r, lines) { break }
             let open = r.next(mut a, { a, mut sh => sh.window_with(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.called()} - trackertools" }, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 640.0, h: 440.0 }) } }) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => a.on(move m); a.list_cmds(mut c) })
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(a.pointer()) }
@@ -132,6 +139,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
                     .Install => board.with { mut b => b.install = true }
                     .Retry => board.with { mut b => b.state = .Resting }
+                    .Key => a.keep_key(root, seer)
                     .Copy => {
                         if a.motion(path) is .Some(m) {
                             let ok = false
@@ -172,6 +180,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         board.with { mut b => b.stop = true }
         sheet.with { mut q => q.stop = true }
         films.with { mut q => q.stop = true }
+        seer.with { mut b => b.stop = true }
+        rack.with { mut q => q.stop = true }
         std.sync.Channel.close(wake)
         std.sync.Channel.close(call)
         for c in cards { empty_slot(mut r, c.slot) }
@@ -191,13 +201,16 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             a.save(mut shop, true)
         }
         t1.join_ok(); t2.join_ok(); t3.join_ok(); t4.join_ok(); t5.join_ok(); t6.join_ok(); t7.join_ok(); t8.join_ok(); t9.join_ok(); t10.join_ok(); t11.join_ok()
-        f1.join_ok(); f2.join_ok(); f3.join_ok()
+        f1.join_ok(); f2.join_ok(); f3.join_ok(); f5.join_ok(); f6.join_ok()
+        a.jev_end(seer, shop.dir)
     }
     if !a.again { a.seal(shop, board, !puppet.on) }
     let _ = std.sync.Mutex.into_inner(move post)
     std.sync.Channel.release(move wake)
     std.sync.Channel.release(move call)
     let _ = std.sync.Mutex.into_inner(move films)
+    let _ = std.sync.Mutex.into_inner(move seer)
+    let _ = std.sync.Mutex.into_inner(move rack)
     let _ = std.sync.Mutex.into_inner(move reel)
     let _ = std.sync.Mutex.into_inner(move desk)
     let _ = std.sync.Mutex.into_inner(move board)

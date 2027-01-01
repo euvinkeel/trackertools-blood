@@ -47,6 +47,29 @@ test "a project saved as a file is all there on another computer, and the video'
     }
 }
 
+test "what Jev said about the project's objects travels in the file, and more of it isn't replaced by less" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let t = temp.path().replace("\\", "/")
+        let (s, p) = begun("$t/a", "$t/clip.mp4")?
+        let q = made(p, [.Add { object: core.Object { id: 0, name: "j", last: 9, kind: .Jev { looks: [core.Example { frame: 1, x: 0.0, y: 0.0, w: 9.0, h: 9.0 }], ask: core.Asking {} } } }])
+        let id = q.objects[q.objects.len() - 1].id
+        assert s.write(q)
+        std.sys.Fs.write_atomic("${s.dir}/jev-$id.json", "[1]")?
+        std.sys.Fs.write_atomic("${s.dir}/jev-99.json", "[of something deleted]")?
+        let file = "$t/Cut.trackertools"
+        let assert .Some(_) = Store.save_as("$t/a", s.dir, file, "$t/clip.mp4", .None, 2)
+        let (o, _, _) = Store.open_file("$t/b", file, "$t/clip.mp4", 3, "")
+        assert reads("${o.dir}/jev-$id.json") == "[1]" && !(std.sys.Fs.exists("${o.dir}/jev-99.json") ?? true)
+        std.sys.Fs.write_atomic("${o.dir}/jev-$id.json", "[1,2,3]")?
+        // The file was written again elsewhere, so it is taken in once more.
+        assert s.write(made(q, [.Rename { id: 1, name: "b" }])) && Store.save_as("$t/a", s.dir, file, "$t/clip.mp4", .None, 4) is .Some(_)
+        let (o2, r, _) = Store.open_file("$t/b", file, "$t/clip.mp4", 5, "")
+        assert r.objects[0].name == "b" && reads("${o2.dir}/jev-$id.json") == "[1,2,3]"
+    }
+}
+
 test "work the file doesn't have yet is still there the next time, and a file changed elsewhere wins but nothing is lost" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.new()?

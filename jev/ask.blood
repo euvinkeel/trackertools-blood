@@ -1,0 +1,267 @@
+/// The thread that asks Jev.
+namespace jev
+
+/// Requests on their way at once.
+priv const TEAM: u64 = 4
+/// In a picture this many times as long as the thing, Jev finds roughly where it is, but often misses by its own size. So it looks twice: the second time closely, round its first answer.
+priv const FAR: f64 = 8.0
+/// How long the picture of the second look is, in sizes of the thing.
+priv const CLOSE: f64 = 6.0
+/// Pixels along the longer side of a close picture, and of a wide one.
+priv const NEARBY: u64 = 560
+priv const WIDE: u64 = 1120
+/// So likely hidden after the first look, it isn't worth a second.
+priv const ENOUGH: f64 = 0.6
+/// So likely hidden, it is called hidden. Below that Jev is unsure, and how sure must be enough is the owner's to say.
+priv const HIDDEN: f64 = 0.7
+
+/// Works until the board says stop. A job is taken off the board when it begins, so to call back one that hasn't, take it off.
+pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    sweep(h.root, std.sys.Clock.wall().ns)
+    let looked: u64 = 0
+    let serial = std.sync.Atomic.new<u64>(0)
+    while !(board.with { mut b => b.stop }) {
+        if move (board.with { mut b => if b.job is .Some(_) { b.stop_job = false }; std.mem.replace(mut b.job, .None) }) is .Some(job) {
+            let key = h.key() ?? ""
+            if key.is_empty() { board.with { mut b => b.state = .NoKey; b.version += 1 }; continue }
+            if !h.safe() { board.with { mut b => b.state = .Broken { why: "Jev's address must begin with https." }; b.version += 1 }; continue }
+            work(board, reel, tools, h, key, job, serial)
+            looked = 0
+            continue
+        }
+        // A key may be saved, or lost, while nothing is asked.
+        if std.sys.Clock.now() - looked > 1_000_000_000 {
+            looked = std.sys.Clock.now()
+            let has = h.has_key()
+            board.with { mut b => let now: State = if !has { .NoKey } else if b.state is .NoKey { .Resting } else { b.state.clone() }; if now != b.state { b.state = move now; b.version += 1 } }
+        }
+        video.nap(30)
+    }
+    let _ = std.sync.Atomic.into_inner(move serial)
+}
+
+/// One frame to ask about. `pic` shows `on`, which is `first` with room for a closer look round anything in it. For a guess: the pictures of when it was last and next seen.
+struct Shot { frame: u64, first: Area, on: Area, pic: Pic, before: Option<u64>, after: Option<u64> }
+
+/// The size of the thing, as the owner drew it.
+fn Job.size(j: Job) -> f64 { let n = 4.0; for e in j.looks { n = std.num.max(n, std.num.max(e.w, e.h)) }; n }
+
+/// Where the sketch is on frame `f`, or on the nearest frame it is on. Without one: round the nearest thing known.
+fn Job.whereabouts(j: Job, f: u64) -> Option<core.Seen> {
+    let best: Option<core.Seen> = .None
+    let least = std.u64.MAX
+    for i in 0..std.num.min(j.frames.len(), j.near.len()) { if j.near[i] is .Some(s) && core.gap(j.frames[i], f) < least { best = .Some(s); least = core.gap(j.frames[i], f) } }
+    if best is .Some(_) { return best }
+    for e in j.known_boxes() { if core.gap(e.frame, f) < least { let r = j.size() * 5.0; best = .Some(core.Seen { at: core.Pose { x: e.x + e.w / 2.0, y: e.y + e.h / 2.0 }, l: r, t: r, r, b: r }); least = core.gap(e.frame, f) } }
+    best
+}
+
+/// Where the thing is known to be: shown by hand, or seen by Jev. In order.
+fn Job.known_boxes(j: Job) -> Vec<core.Example> {
+    let out = j.looks.clone()
+    for s in j.known { if !s.guess && s.counts(j.ask.sure) && !out.any({ e => e.frame == s.frame }) { out.push(core.Example { frame: s.frame, x: s.x, y: s.y, w: s.w, h: s.h }) } }
+    out.sort_by { a, b => a.frame.cmp(b.frame) }
+    out
+}
+
+/// The frames to ask about, in order, each once. A guess leaves out those that are known.
+fn Job.asked(j: Job) -> Vec<u64> {
+    let known: Vec<u64> = if j.guess { [e.frame for e in j.known_boxes()] } else { [] }
+    let all = j.frames.clone()
+    all.sort_u64()
+    let out: Vec<u64> = []
+    for f in all { if (out.is_empty() || out[out.len() - 1] != f) && !known.contains(f) { out.push(f) } }
+    out
+}
+
+/// The places in `known` of the last one before frame `f` and the first one after it.
+fn beside(known: [core.Example], f: u64) -> (Option<u64>, Option<u64>) {
+    let a: Option<u64> = .None
+    for i in 0..known.len { if known[i].frame < f { a = .Some(i) } else if known[i].frame > f { return (a, .Some(i)) } }
+    (a, .None)
+}
+
+/// How a job is getting on. `why`: what went wrong first. `over`: nothing more can come of it.
+priv struct Tally { got: Vec<u64> = [], why: Option<str> = .None, over: bool = false }
+
+priv fn halted(board: std.sync.Mutex<Board>) -> bool { board.with { mut b => b.stop || b.stop_job } }
+
+priv fn work(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home, key: str, j: Job, serial: std.sync.Atomic<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let frames = j.asked()
+    let id = j.id
+    board.with { mut b =>
+        b.state = .Asking
+        b.done = 0
+        b.total = frames.len()
+        b.failed.retain { x => x.0 != id || !frames.contains(x.1) }
+        b.version += 1
+    }
+    let tally = std.sync.Mutex.new(Tally {})
+    let (w, high, hd) = reel.with { mut r => (r.info.width / 2 * 2, r.info.height / 2 * 2, r.info.hd) }
+    let film = Film { w, h: high, hd }
+    let marked = if frames.is_empty() || w < 2 || high < 2 { [] } else { examples(board, reel, tools, j, frames, film) }
+    if !marked.is_empty() {
+        let line = std.sync.Channel.new<Shot>(TEAM)
+        scope {
+            let feed = fork { shoot(board, reel, tools, j, frames, film, tally, line) }
+            std.tasks.par_for(Vec.filled<u8>(TEAM, 0u8)) { _ => ask(board, h, key, j, marked, tally, line, serial) }
+            feed.join_ok()
+        }
+        std.sync.Channel.release(move line)
+    }
+    let t = std.sync.Mutex.into_inner(move tally)
+    board.with { mut b =>
+        // Stopped is not failed.
+        let left = !b.stop && !b.stop_job && t.got.len() < frames.len()
+        if left { for f in frames { if !t.got.contains(f) { b.failed.push((id, f)) } } }
+        b.state = if left && (t.over || t.got.is_empty()) { .Broken { why: t.why ?? "The video's frames can't be read." } } else { .Resting }
+        b.stop_job = false
+        b.version += 1
+    }
+}
+
+/// The video's frames, as FFmpeg gives them.
+@derive(Copy) priv struct Film { w: u64, h: u64, hd: bool }
+priv fn Film.all(m: Film) -> Area { Area { x: 0, y: 0, w: m.w, h: m.h } }
+
+/// What goes along with every question, by its frame: the looks, or for guesses, the frames beside those that are asked about. The thing is marked in each. Empty if one can't be read.
+priv fn examples(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, j: Job, frames: [u64], film: Film) -> Vec<(u64, Vec<u8>)> needs { std.sys.Process, std.tasks.Tasks } {
+    let shown: Vec<core.Example> = []
+    if j.guess {
+        let known = j.known_boxes()
+        let used = Vec.filled<bool>(known.len(), false)
+        for f in frames { let (a, z) = beside(known, f); if a is .Some(i) { used[i] = true }; if z is .Some(i) { used[i] = true } }
+        for i in 0..known.len() { if used[i] { shown.push(known[i]) } }
+    } else { for i in 0..std.num.min(j.looks.len(), 5) { shown.push(j.looks[i]) } }
+    let size = j.size()
+    let out: Vec<(u64, Vec<u8>)> = []
+    read(board, reel, tools, [e.frame for e in shown], film) { f, px =>
+        for e in shown {
+            if e.frame != f { continue }
+            let side = std.num.max(e.w, e.h) * 3.0
+            let on = round_point(e.x + e.w / 2.0, e.y + e.h / 2.0, e.w + side, e.h + side, film.all())
+            let long: u64 = 280
+            if j.guess { if j.whereabouts(f) is .Some(s) { on = searched(s, j.ask.room, size, film.all()) }; long = j.detail(on) }
+            let (a, b) = fitted(on.w, on.h, long)
+            let pic = cut(px, film.w, film.h, on, film.hd).scaled(a, b)
+            pic.outlined(on, e)
+            out.push((f, pic.jpeg()))
+        }
+        true
+    }
+    if out.len() == shown.len() { out } else { [] }
+}
+
+/// Is the thing small in this picture?
+priv fn Job.far(j: Job, on: Area) -> bool { on.long().to_f64() > j.size() * FAR }
+priv fn Job.detail(j: Job, on: Area) -> u64 { if j.far(on) { WIDE } else { NEARBY } }
+
+/// Cuts out what has to be asked about, one after the other.
+priv fn shoot(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, j: Job, frames: [u64], film: Film, tally: std.sync.Mutex<Tally>, line: std.sync.Channel<Shot>) needs { std.sys.Process, std.tasks.Tasks } {
+    let known = j.known_boxes()
+    let all = film.all()
+    read(board, reel, tools, frames, film) { f, px =>
+        if (tally.with { mut t => t.over }) { return false }
+        let .Some(s) = j.whereabouts(f) else { return true }
+        let first = searched(s, j.ask.room, j.size(), all)
+        let on = if !j.guess && j.far(first) { first.grown((j.size() * CLOSE / 2.0).to_u64() + 1, all) } else { first }
+        let (a, z) = beside(known, f)
+        let before: Option<u64> = if a is .Some(i) { .Some(known[i].frame) } else { .None }
+        let after: Option<u64> = if z is .Some(i) { .Some(known[i].frame) } else { .None }
+        line.send(Shot { frame: f, first, on, pic: cut(px, film.w, film.h, on, film.hd), before, after }) is .Ok(_)
+    }
+    line.close()
+}
+
+/// Hands on each of `frames`, which are in order, until it is told to stop or `each` says so.
+priv fn read(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, frames: [u64], film: Film, each: |u64, [u8]| -> bool) needs { std.sys.Process, std.tasks.Tasks } {
+    let i: u64 = 0
+    while i < frames.len {
+        // Frames far apart are looked up. Those close together are read in one go.
+        let z = i
+        while z + 1 < frames.len && core.gap(frames[z], frames[z + 1]) < 120 && frames[z + 1] >= frames[z] { z += 1 }
+        let line = std.sync.Channel.new<track.Raw>(2)
+        let on = true
+        scope {
+            let feed = fork { track.source(reel, tools, frames[i], frames[z], film.w, film.h, line) }
+            let k = i
+            while true {
+                let s = line.recv() catch { std.sync.ChannelClosed { .. } => break }
+                if !on { continue }
+                if k <= z && s.frame == frames[k] { on = each(s.frame, s.px); k += 1 }
+                if halted(board) { on = false }
+                if !on { line.close() }
+            }
+            feed.join_ok()
+        }
+        std.sync.Channel.release(move line)
+        if !on { return }
+        i = z + 1
+    }
+}
+
+/// One of the team: asks about one frame after the other until there are no more.
+priv fn ask(board: std.sync.Mutex<Board>, h: Home, key: str, j: Job, marked: [(u64, Vec<u8>)], tally: std.sync.Mutex<Tally>, line: std.sync.Channel<Shot>, serial: std.sync.Atomic<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    while true {
+        let s = line.recv() catch { std.sync.ChannelClosed { .. } => return }
+        if halted(board) || (tally.with { mut t => t.over }) { continue }
+        let (reply, on) = if j.guess { guess(board, h, key, serial, j, s, marked) } else { look(board, h, key, serial, j, s, marked) }
+        match reply {
+            .Said { a } => { tally.with { mut t => t.got.push(s.frame) }; board.with { mut b => b.said.push((j.id, a.said(s.frame, on, j.guess))); b.done += 1; b.version += 1 } }
+            .Failed { why } => tally.with { mut t => if t.why is .None { t.why = .Some(why.clone()) } }
+            .Refused { why } => tally.with { mut t => t.why = .Some(why.clone()); t.over = true }
+            .Stopped => {}
+        }
+    }
+}
+
+priv fn post(board: std.sync.Mutex<Board>, h: Home, key: str, serial: std.sync.Atomic<u64>, request: str, parts: [Part]) -> Reply needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let r = send(h, key, "${h.root}/jev/${std.sys.Process.pid()}-${serial.fetch_add(1, .Relaxed)}", request, parts) { board.with { mut b => b.stop } }
+    if r is .Said { a } { board.with { mut b => b.tokens += a.tokens; b.version += 1 } }
+    r
+}
+
+/// The parts of a question about what `on` shows.
+priv fn Shot.parts(s: Shot, marked: [(u64, Vec<u8>)], on: Area, long: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for i in 0..marked.len { out.push(Part { name: "look$i", jpeg: marked[i].1.clone() }) }
+    let (a, b) = fitted(on.w, on.h, long)
+    out.push(Part { name: "frame", jpeg: s.pic.part(s.on, on).scaled(a, b).jpeg() })
+    out
+}
+
+/// Asks where it is, and how much of it is to be seen; twice if it is small in the picture. Returns what the last picture showed as well.
+priv fn look(board: std.sync.Mutex<Board>, h: Home, key: str, serial: std.sync.Atomic<u64>, j: Job, s: Shot, marked: [(u64, Vec<u8>)]) -> (Reply, Area) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let request = question(marked.len)
+    let first = post(board, h, key, serial, request, s.parts(marked, s.first, j.detail(s.first)))
+    let .Said { a } = first else { return (first, s.first) }
+    if !j.far(s.first) || a.hidden > ENOUGH { return (first, s.first) }
+    let at = a.said(s.frame, s.first, false)
+    let side = j.size() * CLOSE
+    let close = round_point(at.x + at.w / 2.0, at.y + at.h / 2.0, side, side, s.on)
+    let second = post(board, h, key, serial, request, s.parts(marked, close, NEARBY))
+    // The second look places it better. Whether it is there at all, both know.
+    if second is .Said { a: z } { (.Said { a: Answer { hidden: (a.hidden + z.hidden) / 2.0, ..z } }, close) } else { (second, close) }
+}
+
+/// Asks where it must be, between where it was last seen and where it is seen next.
+priv fn guess(board: std.sync.Mutex<Board>, h: Home, key: str, serial: std.sync.Atomic<u64>, j: Job, s: Shot, marked: [(u64, Vec<u8>)]) -> (Reply, Area) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let parts: Vec<Part> = []
+    let away: [Option<u64>; 2] = [.None, .None]
+    let sides: [Option<u64>; 2] = [s.before, s.after]
+    for i in 0..2u64 { if sides[i] is .Some(f) { for m in marked { if m.0 == f { away[i] = .Some(core.gap(f, s.frame)); parts.push(Part { name: if i == 0 { "before" } else { "after" }, jpeg: m.1.clone() }); break } } } }
+    let (a, b) = fitted(s.first.w, s.first.h, j.detail(s.first))
+    parts.push(Part { name: "frame", jpeg: s.pic.scaled(a, b).jpeg() })
+    (post(board, h, key, serial, riddle(away[0], away[1]), parts), s.first)
+}
+
+/// In pixels of the video. How sure it is, is how likely the thing can be seen: Jev's own sureness of a box is as high for a wrong one. That of a guess is only about the box.
+fn Answer.said(a: Answer, f: u64, on: Area, guess: bool) -> core.Said {
+    let x = on.x.to_f64() + a.l * on.w.to_f64()
+    let y = on.y.to_f64() + a.t * on.h.to_f64()
+    core.Said {
+        frame: f, x, y, w: (a.r - a.l) * on.w.to_f64(), h: (a.b - a.t) * on.h.to_f64(), guess
+        sure: if guess { a.sure } else { 1.0 - a.hidden }
+        view: if guess || a.hidden > HIDDEN { .Hidden } else if a.partly { .Partly } else { .Whole }
+    }
+}

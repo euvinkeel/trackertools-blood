@@ -1,0 +1,139 @@
+namespace jev
+
+priv const SCREEN: Area = Area { x: 0, y: 0, w: 1920, h: 1080 }
+priv fn seen(x: f64, y: f64, half: f64) -> core.Seen { core.Seen { at: core.Pose { x, y }, l: half, t: half, r: half, b: half } }
+priv fn look_at(frame: u64) -> core.Example { core.Example { frame, x: 100.0, y: 100.0, w: 10.0, h: 20.0 } }
+priv fn said(frame: u64, sure: f64, view: core.InView, guess: bool) -> core.Said { core.Said { frame, x: 5.0, y: 6.0, w: 10.0, h: 10.0, sure, view, guess } }
+priv fn job(guess: bool) -> Job {
+    Job { id: 3, looks: [look_at(10)], ask: core.Asking { sure: 0.5 }, frames: [30, 20, 20, 40, 50], near: [.Some(seen(300.0, 300.0, 50.0)), .None, .None, .Some(seen(400.0, 300.0, 50.0)), .None], known: [said(20, 0.9, .Whole, false), said(30, 0.9, .Hidden, false), said(40, 0.4, .Whole, false), said(50, 0.1, .Hidden, true)], guess }
+}
+
+test "a crop stays inside the picture and is never a strip" {
+    assert searched(seen(500.0, 500.0, 50.0), 1.5, 10.0, SCREEN) == (Area { x: 425, y: 425, w: 150, h: 150 })
+    let edge = searched(seen(5.0, 1079.0, 50.0), 2.0, 10.0, SCREEN)
+    assert edge == (Area { x: 0, y: 880, w: 200, h: 200 })
+    // Smaller than the thing: the thing decides.
+    assert searched(seen(500.0, 500.0, 5.0), 1.0, 40.0, SCREEN).w == 120
+    let flat = searched(core.Seen { at: core.Pose { x: 900.0, y: 500.0 }, l: 200.0, t: 5.0, r: 200.0, b: 5.0 }, 1.0, 5.0, SCREEN)
+    assert flat.w == 400 && flat.h == 200
+    let whole = searched(seen(500.0, 500.0, 3000.0), 8.0, 10.0, SCREEN)
+    assert whole == SCREEN
+    // A box that isn't even round its point.
+    assert searched(core.Seen { at: core.Pose { x: 500.0, y: 500.0 }, l: 0.0, t: 50.0, r: 100.0, b: 50.0 }, 1.0, 10.0, SCREEN).x == 500
+    assert Area { x: 10, y: 10, w: 20, h: 20 }.grown(15, SCREEN) == (Area { x: 0, y: 0, w: 45, h: 45 })
+}
+
+test "a picture has sides Jev takes" {
+    assert fitted(75, 75, 560) == (560, 560) && fitted(400, 200, 1120) == (1120, 560)
+    for s in [(10u64, 10u64), (1920u64, 1080u64), (3840u64, 1920u64), (30u64, 60u64)] { for long in [280u64, 560u64, 1120u64] {
+        let (a, b) = fitted(s.0, s.1, long)
+        assert a >= 280 && b >= 280 && a <= 1568 && b <= 1568 && a * b >= 78_400
+    } }
+}
+
+test "colours and places come out as they went in" {
+    // A 16 x 8 frame: grey, with a white column at x 6 and 7. The colour planes are neutral.
+    let px: Vec<u8> = []
+    for _ in 0..8u64 { for x in 0..16u64 { px.push(if x == 6 || x == 7 { 235u8 } else { 126u8 }) } }
+    for _ in 0..64u64 { px.push(128u8) }
+    let on = Area { x: 4, y: 2, w: 8, h: 4 }
+    let p = cut(px, 16, 8, on, true)
+    assert p.w == 8 && p.h == 4 && p.rgb[0] == 128u8 && p.rgb[2 * 3] == 255u8 && p.rgb[2 * 3 + 2] == 255u8 && p.rgb[4 * 3] == 128u8
+    let q = p.part(on, Area { x: 6, y: 3, w: 2, h: 2 })
+    assert q.rgb.len() == 12 && q.rgb[0] == 255u8 && q.rgb[11] == 255u8
+    // Four times as big: the column is where it was, and an even stretch stays even.
+    let big = p.scaled(32, 16)
+    assert big.rgb.len() == 32 * 16 * 3 && big.rgb[10 * 3] > 240u8 && big.rgb[28 * 3] == 128u8
+    big.outlined(on, core.Example { frame: 0, x: 6.0, y: 3.0, w: 2.0, h: 2.0 })
+    let at: fn(Pic, u64, u64) -> (u8, u8, u8) = { p, x, y => let i = (y * p.w + x) * 3; (p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]) }
+    assert at(big, 7, 8) == (255u8, 0u8, 255u8) && at(big, 16, 8) == (255u8, 0u8, 255u8) && at(big, 10, 8).1 > 200u8 && at(big, 28, 8) == (128u8, 128u8, 128u8)
+    // Red, in BT.709.
+    let red: Vec<u8> = []
+    for _ in 0..16u64 { red.push(63u8) }
+    for _ in 0..4u64 { red.push(102u8) }
+    for _ in 0..4u64 { red.push(240u8) }
+    let r = cut(red, 4, 4, Area { x: 0, y: 0, w: 4, h: 4 }, true)
+    assert r.rgb[0] > 250u8 && r.rgb[1] < 5u8 && r.rgb[2] < 5u8
+    let j = big.jpeg()
+    assert j.len() > 100 && j[0] == 255u8 && j[1] == 216u8
+}
+
+test "a question names every picture once in its state and once among its assets" {
+    let v = std.json.Value.parse(question(3))?
+    assert v.get("model")?.as_str() == .Some("jev-1.16.0")
+    let state = v.get("state")?
+    assert state.get("examples")?.len() == 3 && state.get("examples")?.at(2)?.as_str() == .Some("img-look2") && state.get("frame")?.as_str() == .Some("img-frame")
+    let assets = v.get("assets")?
+    assert assets.len() == 4 && assets.get("img-look0")?.get("part")?.as_str() == .Some("look0")
+    assert v.get("questions")?.get("where")?.get("type")?.as_str() == .Some("box")
+    assert v.get("questions")?.get("view")?.get("criteria")?.len() == 3
+    for text in [riddle(.Some(3), .Some(9)), riddle(.None, .Some(9)), riddle(.Some(3), .None)] { assert std.json.Value.parse(text)?.get("questions")?.len() == 1 }
+    let both = std.json.Value.parse(riddle(.Some(3), .Some(9)))?
+    assert both.get("state")?.get("after")?.get("frames_later")?.as_u64() == .Some(9) && both.get("assets")?.len() == 3
+}
+
+priv fn body(view: str, hidden: str, right: str) -> str { "{\"model\":\"jev-1.16.0\",\"answers\":{\"where\":{\"type\":\"box\",\"box\":{\"top\":0.25,\"bottom\":0.75,\"left\":0.5,\"right\":$right},\"confidence\":null},\"view\":{\"type\":\"choice\",\"choice\":\"$view\",\"probabilities\":{\"visible\":0.1,\"partly_hidden\":0.3,\"not_in_view\":$hidden}}},\"usage\":{\"input_tokens\":1234,\"output_tokens\":5}}" }
+
+test "an answer is read, and its box lands in the video" {
+    let .Some(a) = answered(body("partly_hidden", "0.2", "0.75")) else { assert false; return }
+    assert a.tokens == 1234 && a.partly && a.hidden == 0.2 && a.sure == 0.0
+    let s = a.said(7, Area { x: 100, y: 200, w: 40, h: 80 }, false)
+    assert s.frame == 7 && s.x == 120.0 && s.y == 220.0 && s.w == 10.0 && s.h == 40.0 && s.sure == 0.8 && s.view is .Partly && s.counts(0.5)
+    // Unsure isn't hidden: a lower bar takes it.
+    let unsure = Answer { hidden: 0.6, ..a }.said(7, SCREEN, false)
+    assert !(unsure.view is .Hidden) && !unsure.counts(0.5) && unsure.counts(0.3)
+    let gone = Answer { hidden: 0.8, ..a }.said(7, SCREEN, false)
+    assert gone.view is .Hidden && !gone.counts(0.0)
+    assert a.said(7, SCREEN, true).guess
+    assert answered(body("visible", "0.0", "0.4")) is .None && answered("{}") is .None && answered("<html>") is .None && answered("") is .None
+}
+
+test "a guess is only for frames that don't count, and leans on those beside them" {
+    assert job(false).asked() == [20, 30, 40, 50]
+    let j = job(true)
+    assert j.asked() == [30, 40, 50]
+    let known = j.known_boxes()
+    assert known.len() == 2 && known[0].frame == 10 && known[1].frame == 20
+    assert beside(known, 15) == (.Some(0), .Some(1)) && beside(known, 30) == (.Some(1), .None) && beside(known, 5) == (.None, .Some(0)) && beside(known, 10) == (.None, .Some(1))
+}
+
+test "where the sketch isn't, the nearest place it is counts" {
+    let j = job(false)
+    let x: fn(Job, u64) -> f64 = { j, f => if j.whereabouts(f) is .Some(s) { s.at.x } else { -1.0 } }
+    assert x(j, 30) == 300.0 && x(j, 20) == 300.0 && x(j, 50) == 400.0
+    let bare = Job { near: [], ..job(false) }
+    assert x(bare, 10) == 105.0 && x(bare, 20) == 10.0 && bare.size() == 20.0
+}
+
+test "waiting: as long as the server says, or longer each time" {
+    assert pause("7", 0) == 7 && pause("", 0) == 1 && pause("", 3) == 8 && pause("%header{retry-after}", 1) == 2 && pause("99999", 0) == 60 && pause("0", 0) == 1
+}
+
+test "a key can't smuggle anything in, and only goes where it is safe" {
+    for bad in ["", " ", "a b", "a\nX: y", "a\"b", "ä"] { assert !fits(bad) }
+    assert fits("sk_live-12.3:Az")
+    let at: fn(str) -> bool = { url => Home { root: "", env_key: .None, url: url.clone() }.safe() }
+    assert at("https://api.typesafe.ai/v1/systemone") && at("http://127.0.0.1:9000/x") && !at("http://api.typesafe.ai") && !at("http://127.0.0.1.evil.com") && !at("")
+}
+
+test "a key is kept in the app's folder and found again" {
+    provide { std.sys.MemFs } {
+        let h = Home { root: "/data", env_key: .None, url: "" }
+        assert !h.has_key() && !save_key("/data", "no key") && !h.has_key()
+        assert save_key("/data", " abc-123\n") && h.has_key() && h.key() == .Some("abc-123")
+        assert Home { root: "/other", env_key: .Some("k"), url: "" }.key() == .Some("k")
+    }
+}
+
+test "what it costs" { assert cost(1_000_000) == 0.042 && about(100, 3) == 498_000 && about(0, 5) == 0 }
+
+test "what a killed app left behind goes, but not what is under way" {
+    provide { std.sys.MemFs } {
+        try { std.sys.Fs.make_dir_all("/data/jev/9-1")?; std.sys.Fs.write("/data/jev/9-1/head", std.bytes.of_str("secret"))? } catch { std.sys.IoError { .. } => { assert false } }
+        let made: i64 = try { std.sys.Fs.stat("/data/jev/9-1")?.modified.ns } catch { std.sys.IoError { .. } => 0 }
+        sweep("/data", made + 1_000_000_000)
+        assert std.sys.Fs.exists("/data/jev/9-1/head") catch { std.sys.IoError { .. } => false }
+        sweep("/data", made + 700_000_000_000)
+        assert !(std.sys.Fs.exists("/data/jev/9-1/head") catch { std.sys.IoError { .. } => true })
+    }
+}

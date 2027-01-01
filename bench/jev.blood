@@ -1,0 +1,51 @@
+/// Asks the real Jev about a clip, without a window, and prints what it said: `bench CLIP CACHE jev PROJECT SKETCH FROM TO EVERY ROOM LOOK...`. PROJECT is a folder with a project and its takes (a copy: it isn't written to), SKETCH the sketch's number in it, and a LOOK is `frame,x,y,w,h`. The key comes from TYPESAFE_API_KEY. This costs money, and says how much.
+///
+/// It then asks for a guess about every frame that doesn't count.
+namespace bench
+
+fn ask_jev(clip: str, root: str, tools: video.Tools, args: [str]) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    let looks: Vec<core.Example> = []
+    for i in 9..args.len {
+        let v = [std.num.parse_f64(s) ?? 0.0 for s in args[i].split(",")]
+        if v.len() == 5 { looks.push(core.Example { frame: v[0].to_u64(), x: v[1], y: v[2], w: v[3], h: v[4] }) }
+    }
+    let ask = core.Asking { from: std.num.parse_u64(args[5]) ?? 0, to: std.num.parse_u64(args[6]) ?? 0, every: std.num.parse_u64(args[7]) ?? 1, room: std.num.parse_f64(args[8]) ?? 1.5 }
+    let h = jev.home(root)
+    let reel = std.sync.Mutex.new(video.Reel { path: clip.clone(), dir: "" })
+    let board = std.sync.Mutex.new(jev.Board {})
+    scope {
+        let t1 = fork { video.build(reel, tools, root, .P720) { _ => .None } }
+        let t2 = fork { jev.run(board, reel, tools, h) }
+        while (reel.with { mut r => r.frames.len() == 0 && r.trouble is .None }) { video.nap(5) }
+        let fps = reel.with { mut r => r.frames.rate() }
+        let path = sketch_of(args[3], std.num.parse_u64(args[4]) ?? 0, fps)
+        let frames = ask.frames(looks)
+        let near = [path.at(f) for f in frames]
+        let known: Vec<core.Said> = []
+        for guess in [false, true] {
+            let began = std.sys.Clock.now()
+            let was = board.with { mut b => b.job = .Some(jev.Job { id: 1, looks: looks.clone(), ask, frames: frames.clone(), near: near.clone(), known: known.clone(), guess }); b.state = .Asking; b.tokens }
+            while (board.with { mut b => b.job is .Some(_) || b.state is .Asking }) { video.nap(5) }
+            let (said, failed, state, tokens) = board.with { mut b => (std.mem.replace(mut b.said, []), b.failed.len(), b.state.clone(), b.tokens - was) }
+            let ns = std.sys.Clock.now() - began
+            std.sys.Stdio.eprintln("${if guess { "guesses: " } else { "" }}${said.len()} answers, $failed failed, ${ms(ns)}, $tokens tokens, about ${jev.about(frames.len(), looks.len())} expected, ${jev.cost(tokens)} dollars, $state")
+            for s in said { known.push(s.1) }
+        }
+        try { std.sys.Stdio.write_out("${std.json.encode(known)}\n")? } catch { std.sys.IoError { .. } => {} }
+        reel.with { mut r => r.stop = true }
+        board.with { mut b => b.stop = true }
+        t1.join_ok(); t2.join_ok()
+    }
+    let _ = std.sync.Mutex.into_inner(move reel)
+    let _ = std.sync.Mutex.into_inner(move board)
+}
+
+fn sketch_of(dir: str, id: u64, fps: f64) -> core.Path needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$dir/project.json") catch { _ => "" }
+    if core.Project.read(text) is .Some(p) && p.index(id) is .Some(i) && p.objects[i].kind is .Sketch { strokes, feel } {
+        let takes: Vec<core.Take> = []
+        for s in strokes { if core.Take.parse(std.sys.Fs.read_text("$dir/take-$s.json") catch { _ => "" }) is .Some(t) { takes.push(t.clone()) } }
+        return core.pulled(id, takes, p.objects[i].nudges, feel, fps)
+    }
+    core.Path { id }
+}

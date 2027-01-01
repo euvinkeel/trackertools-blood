@@ -39,7 +39,8 @@ test "a file from a newer version says so, whatever is in it" {
 }
 
 test "a file can't put anything outside its folder" {
-    for bad in ["../project.json", "traces/../../x.bin", "take-1/../x.json", "take-.json", "traces/0123456789abcdeg.bin", "traces/0123456789abcdef.exe", "C:/x"] { assert !known(bad) }
+    for bad in ["../project.json", "traces/../../x.bin", "take-1/../x.json", "take-.json", "traces/0123456789abcdeg.bin", "traces/0123456789abcdef.exe", "C:/x", "jev-.json", "jev-1/../x.json"] { assert !known(bad) }
+    assert known("jev-12.json") && known("take-7.json")
     let (b, _) = pack("a", 1, [("project.json", bytes("{}")), ("../x.json", bytes("{}"))])
     let assert .Whole { at, .. } = unpack(b.view_of())
     assert at.len() == 1

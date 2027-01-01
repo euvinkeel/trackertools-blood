@@ -1,0 +1,135 @@
+/// One request to Jev, and its answer.
+namespace jev
+
+/// Pinned: another version may box differently.
+priv const MODEL: str = "jev-1.16.0"
+
+/// A picture of a request, by the name of its part.
+struct Part { name: str, jpeg: Vec<u8> }
+
+/// What Jev answered. The box is in parts of the picture's width and height. `hidden`: how likely the thing can't be seen, from 0 to 1. `partly`: more likely partly than wholly there.
+@derive(Copy, Eq, Show) struct Answer { l: f64, t: f64, r: f64, b: f64, sure: f64, hidden: f64, partly: bool, tokens: u64 }
+
+/// `Refused`: every other question would be too.
+@derive(Eq, Show) enum Reply { Said { a: Answer }, Failed { why: str }, Refused { why: str }, Stopped }
+
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+priv fn assets(names: [str]) -> str {
+    let all: Vec<str> = []
+    for n in names { all.push("\"img-$n\":{\"type\":\"image\",\"part\":\"$n\"}") }
+    listed(all)
+}
+
+priv fn listed(all: [str]) -> str { let out = ""; for s in all { if !out.is_empty() { out.push(",") }; out.push(s) }; out }
+
+priv fn whole(state: str, names: [str], questions: str) -> str { "{\"model\":\"$MODEL\",\"state\":{$state},\"assets\":{${assets(names)}},\"questions\":{$questions}}" }
+
+/// Where is it, and how much of it is to be seen? The parts are `look0` and so on, and `frame`.
+///
+/// Tried on a bunny ten pixels high in a dark game. A box drawn round the thing in each look did most: without it, Jev took other things for it. A box always comes back, and Jev may be quite sure of a wrong one, so how likely the thing is to be hidden is what tells. Calling something else "not in view" too catches the look-alikes.
+fn question(looks: u64) -> str {
+    let names = ["look$i" for i in 0..looks]
+    let refs = ["\"img-$n\"" for n in names]
+    let thing = "The thing inside the magenta outline in `examples`"
+    names.push("frame")
+    whole("\"examples\":[${listed(refs)}],\"frame\":\"img-frame\"", names, "\"where\":{\"type\":\"box\",\"instructions\":${quoted("$thing, in `frame`.")}},\"view\":{\"type\":\"choice\",\"instructions\":${quoted("$thing: how much of it can be seen in `frame`?")},\"criteria\":{\"visible\":\"All or nearly all of it can be seen.\",\"partly_hidden\":\"Part of it is hidden behind something, or cut off by the edge of the picture.\",\"not_in_view\":\"It cannot be seen, or there is only something else: a thing of another colour, shape or size.\"}}")
+}
+
+/// Where must it be, though it is hidden? `before` and `after`: how many frames away it was last seen, and is seen next. The parts have those names, and `frame`.
+fn riddle(before: Option<u64>, after: Option<u64>) -> str {
+    let names: Vec<str> = []
+    let state = ""
+    if before is .Some(n) { names.push("before"); state.push("\"before\":{\"picture\":\"img-before\",\"frames_earlier\":$n},") }
+    if after is .Some(n) { names.push("after"); state.push("\"after\":{\"picture\":\"img-after\",\"frames_later\":$n},") }
+    let how = if names.len() == 2 { "`before` and `after` show a moving thing inside a magenta outline, shortly before and after `frame` in the same video." } else { "`${names[0]}` shows a moving thing inside a magenta outline, shortly ${names[0]} `frame` in the same video." }
+    names.push("frame")
+    whole("${state}\"frame\":\"img-frame\"", names, "\"where\":{\"type\":\"box\",\"instructions\":${quoted("$how In `frame` it is hidden. Where in `frame` must it be?")}}")
+}
+
+/// Reads what came back with status 200. None if there is no box in it.
+fn answered(body: str) -> Option<Answer> {
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return .None }
+    let tokens = number(v, ["usage", "input_tokens"]) ?? 0.0
+    let .Some(l) = number(v, ["answers", "where", "box", "left"]) else { return .None }
+    let .Some(t) = number(v, ["answers", "where", "box", "top"]) else { return .None }
+    let .Some(r) = number(v, ["answers", "where", "box", "right"]) else { return .None }
+    let .Some(b) = number(v, ["answers", "where", "box", "bottom"]) else { return .None }
+    if !(l >= -0.001 && t >= -0.001 && r <= 1.001 && b <= 1.001 && r > l && b > t) { return .None }
+    let odds = ["answers", "view", "probabilities"]
+    let of: fn(std.json.Value, [str], str) -> f64 = { v, odds, name => let p = odds.to_vec(); p.push(name.clone()); number(v, p) ?? 0.0 }
+    .Some(Answer { l, t, r, b, sure: number(v, ["answers", "where", "confidence"]) ?? 0.0, hidden: of(v, odds, "not_in_view"), partly: of(v, odds, "partly_hidden") > of(v, odds, "visible"), tokens: std.num.max(tokens, 0.0).to_u64() })
+}
+
+fn number(v: std.json.Value, path: [str]) -> Option<f64> {
+    let at = v.clone()
+    for k in path { let next = at.get(k) catch { std.NotFound { .. } => return .None }; at = move next }
+    at.as_f64()
+}
+
+/// Seconds to wait before trying again: what the server asked for, or longer each time.
+fn pause(asked: str, time: u64) -> u64 { std.num.clamp(std.num.parse_u64(asked.trim()) ?? (1u64 << std.num.min(time, 5)), 1, 60) }
+
+/// Sends it, and tries again while Jev is busy. `dir` is a folder of its own, gone afterwards.
+fn send(h: Home, key: str, dir: str, request: str, parts: [Part], stop: || -> bool) -> Reply needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let why = "Jev doesn't answer."
+    for time in 0..6u64 {
+        let (code, wait, body) = (once(h, key, dir, request, parts) { stop() }) ?? (999, "", "")
+        if code == 999 { return .Stopped }
+        match code {
+            200 => { return if answered(body) is .Some(a) { .Said { a } } else { .Failed { why: "Jev's answer can't be read." } } }
+            401 => return .Refused { why: "TypeSafe doesn't take this key." }
+            403 => return .Refused { why: "TypeSafe doesn't take this key." }
+            402 => return .Refused { why: "The TypeSafe account has no money left." }
+            0 => { why = "TypeSafe can't be reached." }
+            429 => { why = "TypeSafe is busy." }
+            _ => { if code < 500 { return .Failed { why: "TypeSafe refused the question ($code)." } }; why = "TypeSafe has trouble ($code)." }
+        }
+        if time == 5 { break }
+        let until = std.sys.Clock.now() + pause(wait, time) * 1_000_000_000
+        while std.sys.Clock.now() < until { if stop() { return .Stopped }; video.nap(50) }
+    }
+    .Failed { why }
+}
+
+/// One try: the status, how long the server says to wait, and the answer. Status 0: nothing came back. None: told to stop.
+priv fn once(h: Home, key: str, dir: str, request: str, parts: [Part], stop: || -> bool) -> Option<(u64, str, str)> needs { std.sys.Fs, std.sys.Process } {
+    defer tidy(dir)
+    // Not the owner's own settings for curl: they could write what is sent to a file. All names are inside the folder, so nothing on the command line says who this is.
+    let args: Vec<str> = [h.curl(), "-q", "--silent", "--max-time", "90", "--proto", if h.url.starts_with("https:") { "=https" } else { "=http" }, "--header", "@head", "--form", "request=<ask.json;type=application/json"]
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write("$dir/head", std.bytes.of_str("Authorization: Bearer $key\nTypeSafe-Danger-Zone-Images: true\n"))?
+        std.sys.Fs.write("$dir/ask.json", std.bytes.of_str(request))?
+        for p in parts { std.sys.Fs.write("$dir/${p.name}.jpg", p.jpeg.clone())?; args.push("--form"); args.push("${p.name}=@${p.name}.jpg;type=image/jpeg") }
+    } catch { std.sys.IoError { .. } => return .Some((0, "", "")) }
+    for a in ["--write-out", "\n%{http_code} %header{retry-after}", h.url.clone()] { args.push(a.clone()) }
+    let cmd = std.sys.argv_command(args)
+    cmd.cwd = dir.clone()
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .Some((0, "", "")) }
+    defer std.sys.IoChild.abort(move child)
+    let into = std.bytes.Bytes.new()
+    while true { match video.pull(mut child, mut into) { .Data => {}, .Wait => { if stop() { return .None } }, .End => break } }
+    let text = std.text.from_utf8_lossy(into.view_of())
+    // The last line is curl's own.
+    let at: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == 10u8 { at = i + 1 } }
+    let last = text[at..text.len()].clone()
+    let end = last.split(" ")
+    .Some((std.num.parse_u64(end[0]) ?? 0, if end.len() > 1 { end[1].clone() } else { "" }, text[0..at].clone()))
+}
+
+/// Requests of an app that was killed meanwhile are still there, with the key in them. None takes ten minutes.
+fn sweep(root: str, now: i64) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list("$root/jev") catch { std.sys.IoError { .. } => return } {
+        let dir = "$root/jev/${e.name}"
+        let made: i64 = try { std.sys.Fs.stat(dir)?.modified.ns } catch { std.sys.IoError { .. } => continue }
+        if now - made > 600_000_000_000 { tidy(dir) }
+    }
+}
+
+priv fn tidy(dir: str) needs { std.sys.Fs } {
+    // The key first.
+    try { std.sys.Fs.remove("$dir/head")? } catch { std.sys.IoError { .. } => {} }
+    try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { .. } => {} }
+}

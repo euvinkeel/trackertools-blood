@@ -140,7 +140,9 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
                         let soft = if s.sure { 1.0f32 } else { 0.4 }
                         if s.r + s.l > 0.0 && (on || o.tracked()) {
                             let q = if o.tracked() { corners(core.Seen { at: core.Pose { x: s.at.x, y: s.at.y }, ..s }) } else { corners(s) }
-                            let line = ui.canvas.StrokeStyle { width: if on { 1.75 } else { 1.0 }, ink: ink.with_alpha((if on { 1.0f32 } else { 0.7 }) * soft), dash_period: if s.sure { 0.0 } else { 8.0 }, dash_duty: if s.sure { 1.0 } else { 0.5 }, caps: if s.sure { 0u32 } else { ui.CAP_DASH } }
+                            // Found is a line, hidden is dashed, and where Jev guessed it to be is dotted.
+                            let (dash, part): (f32, f32) = if a.guessed(o.id, f) { (5.0, 0.35) } else if s.sure { (0.0, 1.0) } else { (8.0, 0.5) }
+                            let line = ui.canvas.StrokeStyle { width: if on { 1.75 } else { 1.0 }, ink: ink.with_alpha((if on { 1.0f32 } else { 0.7 }) * soft), dash_period: dash, dash_duty: part, caps: if dash == 0.0 { 0u32 } else { ui.CAP_DASH } }
                             for i in 0..4u64 {
                                 let p = a.outside(q[i].0, q[i].1)
                                 let r = a.outside(q[(i + 1) % 4].0, q[(i + 1) % 4].1)

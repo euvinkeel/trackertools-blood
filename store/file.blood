@@ -91,8 +91,8 @@ priv fn put_in(dir: str, file: str, b: [u8], line: str, head: Head, at: [Place],
         for p in at {
             if p.name == PROJECT { continue }
             let to = "$dir/${p.name}"
-            // The longer of two traces with the same key goes further. Takes never change.
-            if long(to) < p.to - p.from || !p.name.starts_with(TRACES) { std.sys.Fs.write_durable(to, b[p.from..p.to], .Ordered)? }
+            // The longer of two traces with the same key goes further, and the longer of two of Jev's holds more that was paid for. Takes never change.
+            if long(to) < p.to - p.from || !p.name.starts_with(TRACES) && !p.name.starts_with(SAID) { std.sys.Fs.write_durable(to, b[p.from..p.to], .Ordered)? }
         }
         for p in at { if p.name == PROJECT { std.sys.Fs.write_durable("$dir/$PROJECT", b[p.from..p.to], .Ordered)? } }
     } catch { std.sys.IoError { .. } => return .None }
@@ -109,6 +109,7 @@ priv fn gather(dir: str, from: str, video: str, keys: Option<Vec<str>>) -> Optio
     for o in p.objects { if o.kind is .Sketch { strokes, .. } { for n in strokes { if !takes.contains(n) { takes.push(n) } } } }
     takes.sort()
     for n in takes { let name = "take-$n.json"; if bytes_of("$dir/$name") is .Some(t) { parts.push((name, t)) } }
+    for o in p.objects { if o.kind is .Jev { .. } { let name = "$SAID${o.id}.json"; if bytes_of("$dir/$name") is .Some(t) { parts.push((name, t)) } } }
     if !from.is_empty() && from != dir && keys is .Some(all) {
         for k in all { for end in [".bin", ".hits"] {
             let name = "traces/$k$end"

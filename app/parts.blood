@@ -95,7 +95,7 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, wide: f64, mov
 }
 
 /// Everything that is set with a slider.
-@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach }
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Sure }
 
 /// A slider `wide` points long. `at`: from 0 to 1. A press beside the knob moves it there, a press on it only takes hold of it, and a double click puts the default back.
 pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
@@ -182,6 +182,7 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         .Fastest => (a.settings.pacing.fastest, 0.25, 2.0, true)
         .Keen => (a.settings.pacing.keen, 0.5, 2.0, true)
         .Reach => (a.settings.reach, 0.0, REACH, false)
+        .Sure => (if a.jevved() is .Some(p) { p.2.sure } else { core.Asking {}.sure }, 0.0, 1.0, false)
     }
 }
 
@@ -211,6 +212,7 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .Fastest => { let to = std.f64.round(at * 20.0) / 20.0; a.settings.pacing.fastest = to; a.settings.pacing.slowest = std.num.min(a.settings.pacing.slowest, to); return }
         .Keen => { a.settings.pacing.keen = std.f64.round(at * 20.0) / 20.0; return }
         .Reach => { a.settings.reach = std.f64.round(at * 20.0) / 20.0; return }
+        .Sure => { a.sure_at(std.f64.round(at * 100.0) / 100.0); return }
     }
     a.settings.feel = f
     let .Some(s) = a.tuned() else { return }

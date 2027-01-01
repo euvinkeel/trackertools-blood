@@ -1,7 +1,7 @@
 /// What the app knows, and what every message does to it. No window, file or clock.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Tool { Select, Sketch, Paint, Pattern, Point }
+@derive(Copy, Eq, Show) pub enum Tool { Select, Sketch, Paint, Pattern, Jev, Point }
 
 pub enum Msg {
     /// The start screen, or back from it; and going on with one of what is on it.
@@ -49,10 +49,12 @@ pub enum Msg {
     Into, Dive { x: f64, y: f64 }, Up, Within { id: Option<u64> }
     /// The selected object's motion, to the clipboard for Blender or to a file.
     Copy, Save
+    /// Something in Jev's settings.
+    Jev { what: Query }
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Install, Retry, Copy, Save }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Install, Retry, Copy, Save, Key }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -175,6 +177,7 @@ pub struct App {
     pub stroke: u64 = 1
     pub made: Vec<Made> = []
     pub paint: Painting = Painting {}
+    pub jev: Oracle = Oracle {}
 }
 
 /// An object's image on the graphics card. `w`, `h`: its size there against the image's own, larger when it is turned.
@@ -240,10 +243,11 @@ priv fn App.stuck(a: App, msg: Msg) -> bool {
     if !a.h_.now.objects[i].locked { return false }
     let dial: Option<Dial> = match msg {
         .Delete | .Unpin | .Rub | .Free => return true
+        .Jev { what } => return a.jevved() is .Some(_) && what.changes()
         .Dial { what, .. } => .Some(what), .Grip { what, .. } => .Some(what), .Undial { what } => .Some(what)
         _ => .None
     }
-    match dial { .Some(.Delay) | .Some(.Steady) | .Some(.Jiggle) | .Some(.Pad) => a.tuned() is .Some(_), .Some(.Dots) => a.painted() is .Some(_), _ => false }
+    match dial { .Some(.Delay) | .Some(.Steady) | .Some(.Jiggle) | .Some(.Pad) => a.tuned() is .Some(_), .Some(.Dots) => a.painted() is .Some(_), .Some(.Sure) => a.jevved() is .Some(_), _ => false }
 }
 
 /// The one place that says which object is on which row. Tracks get thinner as there are more of them, then scroll.
@@ -433,6 +437,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Named => {}
         .Unpin => if a.on is .Some(id) { let _ = a.do(.DropPin { id, frame: a.seen() }) }
         .Rub => a.rub()
+        .Jev { what } => a.jev_on(move what)
         .Along { back, on } => a.track_it(back, on)
         .Halt => a.halt()
         .Install => a.asks.push(.Install)
@@ -514,7 +519,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
         }
         .Sketch => a.follow_start(x, y, mods)
         .Paint => a.brush_start(px, py, mods)
-        .Pattern => { if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }; a.paint.fresh = mods.shift; a.grab = .Box { x: px, y: py } }
+        .Pattern | .Jev => { if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }; a.paint.fresh = mods.shift; a.grab = .Box { x: px, y: py } }
         _ => {
             if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
             if a.on is .Some(id) && a.tug_at(id, x, y) is .Some(f) { a.tug_start(id, f, px, py, x, y); return }

@@ -1,0 +1,693 @@
+/// Jev in the window: up to five looks at a thing, which frames to ask about, and what came back.
+///
+/// Every question costs money, so nothing is asked by itself: only by the buttons here. Answers are kept beside the project, and undo doesn't touch them.
+namespace app
+
+/// The most looks Jev gets.
+pub const FEW: u64 = 5
+/// The slots their pictures have on the graphics card.
+priv const FEW_AT: u32 = 61u32
+
+/// What a button or a field of Jev's settings does.
+pub enum Query {
+    /// Shows or hides the sketches to choose from; and the choice. None: Jev looks round the nearest place it is known to be.
+    Sketches, Follow { id: Option<u64> }
+    /// Takes the tool in hand for another look; goes to a look's frame; takes look `i` away.
+    More, Look { frame: u64 }, Drop { i: u64 }
+    /// The frames to ask about: from here, up to here, or all of the sketch; and every so many, chosen or typed.
+    Start, End, Whole, Every { n: u64 }, Often { text: str }
+    /// Asks about what isn't answered yet, about everything once more, or about the hidden frames; and stops.
+    Find, Again, Guess, Stop
+    /// The key is typed, kept, or another one is wanted.
+    Typed { change: ui.FieldChange }, Key, Another
+}
+
+/// What Jev said about object `id`, by frame.
+pub struct Answers {
+    pub id: u64
+    pub all: Vec<core.Said> = []
+    /// Grows with every answer. `owed`: not on the disk yet.
+    version: u64 = 0
+    owed: bool = false
+    /// What its path was last made from.
+    of: Option<Made_> = .None
+    pub sum: Sum = Sum {}
+}
+@derive(Eq) struct Made_ { looks: Vec<core.Example>, ask: core.Asking, first: u64, last: u64, version: u64, along: u64 }
+
+/// How an object stands: the frames chosen and those of them not answered yet, and what the answers say. `gaps`: hidden and unsure ones between others that are known.
+@derive(Copy, Eq, Show) pub struct Sum { pub frames: u64 = 0, pub left: u64 = 0, pub found: u64 = 0, pub hidden: u64 = 0, pub unsure: u64 = 0, pub guessed: u64 = 0, pub gaps: u64 = 0 }
+
+/// The picture of a look. `w` is 0 if it can't be had.
+pub struct Cut { look: core.Example, w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
+
+/// Jev, as the window knows it.
+pub struct Oracle {
+    pub answers: Vec<Answers> = []
+    pub key: bool = false
+    typed: ui.TextField = ui.TextField {}
+    pub state: jev.State = .Resting
+    /// Something is asked about `of`: `done` frames of `total`.
+    pub busy: bool = false
+    pub of: u64 = 0
+    pub done: u64 = 0
+    pub total: u64 = 0
+    /// What the board is to be told.
+    pub next: Option<jev.Job> = .None
+    pub halt: bool = false
+    /// Object and frame of those not answered in the last run.
+    failed: Vec<(u64, u64)> = []
+    /// The sketches to choose from are shown. The number of frames as it is being typed.
+    open: bool = false
+    often: Option<str> = .None
+    /// The looks' pictures, those being cut out, and what each slot shows.
+    cuts: Vec<Cut> = []
+    cutting: Vec<core.Example> = []
+    up: Vec<core.Example> = []
+    /// The folder the answers were last written to, and when.
+    dir: str = ""
+    wrote: u64 = 0
+    /// How often a file of answers was written, and whether some still have to be.
+    pub kept: u64 = 0
+    pub behind: bool = false
+}
+
+/// The selected object, if Jev is to find it: its number, looks, and how to ask.
+pub fn App.jevved(a: App) -> Option<(u64, Vec<core.Example>, core.Asking)> {
+    let .Some(id) = a.on else { return .None }
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    match a.h_.now.objects[i].kind { .Jev { looks, ask } => .Some((id, looks.clone(), ask)), _ => .None }
+}
+
+fn Oracle.at(o: Oracle, id: u64) -> Option<u64> { for i in 0..o.answers.len() { if o.answers[i].id == id { return .Some(i) } }; .None }
+
+/// What Jev said about `id` on frame `f`.
+pub fn App.said_at(a: App, id: u64, f: u64) -> Option<core.Said> {
+    let .Some(k) = a.jev.at(id) else { return .None }
+    let i = place_of(a.jev.answers[k].all, f)
+    if i < a.jev.answers[k].all.len() && a.jev.answers[k].all[i].frame == f { .Some(a.jev.answers[k].all[i]) } else { .None }
+}
+
+fn App.guessed(a: App, id: u64, f: u64) -> bool { if a.said_at(id, f) is .Some(s) { s.guess } else { false } }
+
+/// Where frame `f` is among answers sorted by frame, or would be.
+priv fn place_of(all: [core.Said], f: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = all.len()
+    while lo < hi { let mid = (lo + hi) / 2; if all[mid].frame < f { lo = mid + 1 } else { hi = mid } }
+    lo
+}
+
+/// Takes an answer in. A newer one about the same frame takes the old one's place.
+pub fn App.hear(mut a: App, id: u64, s: core.Said) {
+    let k = a.jev.at(id) ?? a.jev.answers.len()
+    if k == a.jev.answers.len() { a.jev.answers.push(Answers { id }) }
+    let i = place_of(a.jev.answers[k].all, s.frame)
+    if i < a.jev.answers[k].all.len() && a.jev.answers[k].all[i].frame == s.frame { a.jev.answers[k].all[i] = s } else { a.jev.answers[k].all.insert(i, s) catch { std.NotFound { .. } => {} } }
+    a.jev.answers[k].version += 1
+    a.jev.answers[k].owed = true
+}
+
+/// The sketch a new object follows: what the owner is inside of, else the selected sketch, else the one nearest to the look, if it touches it.
+fn App.leader(a: App, e: core.Example) -> Option<u64> {
+    if a.within is .Some(_) { return a.within }
+    if a.sketch() is .Some(s) { return .Some(s.0) }
+    let best: Option<u64> = .None
+    let least = std.f64.MAX
+    for o in a.h_.now.objects {
+        if !(o.kind is .Sketch { .. }) || o.hidden { continue }
+        let .Some(s) = a.h_.now.place(a.paths, o.id, e.frame) else { continue }
+        if s.at.x - s.l > e.x + e.w || s.at.x + s.r < e.x || s.at.y - s.t > e.y + e.h || s.at.y + s.b < e.y { continue }
+        let (dx, dy) = (s.at.x - e.x - e.w / 2.0, s.at.y - e.y - e.h / 2.0)
+        if dx * dx + dy * dy < least { least = dx * dx + dy * dy; best = .Some(o.id) }
+    }
+    best
+}
+
+/// A box was drawn: another look for the selected object, or, with Shift or nothing selected, a new object.
+fn App.jev_box(mut a: App, e: core.Example) {
+    if !a.paint.fresh && a.jevved() is .Some(p) && a.loose(p.0) {
+        let looks: Vec<core.Example> = []
+        for q in p.1 { if q.frame != e.frame { looks.push(q) } }
+        if looks.len() >= FEW { a.note = "Jev takes $FEW looks at most. Remove one first."; return }
+        looks.push(e)
+        looks.sort_by { (x: core.Example, y: core.Example) -> Ordering => x.frame.cmp(y.frame) }
+        a.jev_again(p.0, looks, p.2, .Some(e.frame))
+        return
+    }
+    let guide = a.leader(e)
+    let (first, last) = a.reach(e.frame)
+    let (from, to) = (first, last)
+    if a.h_.now.in_ is .None && a.h_.now.out is .None && guide is .Some(g) && a.h_.now.index(g) is .Some(i) { from = a.h_.now.objects[i].first; to = a.h_.now.objects[i].last }
+    let ask = core.Asking { from, to }
+    let _ = a.add(core.Object { id: 0, name: a.named("Jev"), guide, first: std.num.min(first, from), last: std.num.max(last, to), kind: .Jev { looks: [e], ask } })
+    a.jev.open = false
+    // One that was undone may have had the same number. Its answers are about something else.
+    if a.on is .Some(id) && a.jev.at(id) is .Some(k) && !a.jev.answers[k].all.is_empty() {
+        if a.jev.busy && a.jev.of == id { a.jev.halt = true }
+        a.jev.answers[k].all = []
+        a.jev.answers[k].version += 1
+        a.jev.answers[k].owed = true
+    }
+    a.jev_paths()
+}
+
+/// Changes what object `id` is asked by. Its bar covers all of it. A correction by hand on frame `off` gives way.
+fn App.jev_again(mut a: App, id: u64, looks: Vec<core.Example>, ask: core.Asking, off: Option<u64>) {
+    let .Some(i) = a.h_.now.index(id) else { return }
+    let (first, last) = (std.num.min(a.h_.now.objects[i].first, ask.from), std.num.max(a.h_.now.objects[i].last, ask.to))
+    for e in looks { first = std.num.min(first, e.frame); last = std.num.max(last, e.frame) }
+    let pins: Vec<core.Pin> = []
+    for p in a.h_.now.objects[i].pins { if off != .Some(p.frame) { pins.push(p) } }
+    let _ = a.do(.Remake { id, kind: .Jev { looks: looks.clone(), ask }, first, last, pins: move pins })
+    a.jev_paths()
+}
+
+/// The confidence slider is at `sure`. This asks nothing again.
+fn App.sure_at(mut a: App, sure: f64) {
+    let .Some(p) = a.jevved() else { return }
+    let .Some(i) = a.h_.now.index(p.0) else { return }
+    a.h_.hold()
+    a.h_.redo_held(.Remake { id: p.0, kind: .Jev { looks: p.1.clone(), ask: core.Asking { sure, ..p.2 } }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() }, a.frames.len())
+    a.jev_paths()
+}
+
+/// Would this change the object?
+pub fn Query.changes(q: Query) -> bool { match q { .Follow { .. } => true, .Drop { .. } => true, .Start => true, .End => true, .Whole => true, .Every { .. } => true, .Often { .. } => true, .Find => true, .Again => true, .Guess => true, _ => false } }
+
+pub fn App.jev_on(mut a: App, move what: Query) {
+    if !(what is .Often { .. }) { a.jev.often = .None }
+    match what {
+        .Typed { change } => { let _ = a.jev.typed.apply_change(change); return }
+        .Key => { if !a.jev.typed.value.is_empty() { a.asks.push(.Key) }; return }
+        .Another => { a.jev.key = false; return }
+        .Stop => { a.jev.halt = true; a.jev.next = .None; return }
+        _ => {}
+    }
+    let .Some(p) = a.jevved() else { return }
+    let ask = p.2
+    match what {
+        .Sketches => { a.jev.open = !a.jev.open }
+        .Follow { id } => { a.jev.open = false; let _ = a.do(.Guide { id: p.0, by: id }) }
+        .More => { a.tool = .Jev }
+        .Look { frame } => { a.player.scrub(a.frames, frame); a.player.release() }
+        .Drop { i } => if p.1.len() > 1 && i < p.1.len() { a.jev_again(p.0, [p.1[k] for k in 0..p.1.len() if k != i], ask, .None) }
+        // The other end is pushed along.
+        .Start => { ask.from = a.player.head(); ask.to = std.num.max(ask.to, ask.from); a.jev_again(p.0, p.1, ask, .None) }
+        .End => { ask.to = a.player.head(); ask.from = std.num.min(ask.from, ask.to); a.jev_again(p.0, p.1, ask, .None) }
+        .Whole => if a.whole_of(p.0) is .Some(w) { ask.from = w.0; ask.to = w.1; a.jev_again(p.0, p.1, ask, .None) }
+        .Every { n } => { ask.every = n; a.jev_again(p.0, p.1, ask, .None) }
+        .Often { text } => {
+            a.jev.often = .Some(text.clone())
+            let n = text.trim().parse_u64() ?? 0
+            if n > 0 && n < 100_000 && n != ask.every { ask.every = n; a.jev_again(p.0, p.1, ask, .None) }
+        }
+        .Find => a.jev_ask(p.0, a.unasked(p.0, p.1, ask), false)
+        .Again => a.jev_ask(p.0, ask.frames(p.1), false)
+        .Guess => a.jev_ask(p.0, a.unseen(p.0, p.1, ask.sure), true)
+        _ => {}
+    }
+}
+
+/// All of the frames there are to ask about: the sketch's, or the bar's if it follows none.
+fn App.whole_of(a: App, id: u64) -> Option<(u64, u64)> {
+    let .Some(i) = a.h_.now.index(id) else { return .None }
+    let k = if a.h_.now.objects[i].guide is .Some(g) { a.h_.now.index(g) ?? i } else { i }
+    .Some((a.h_.now.objects[k].first, a.h_.now.objects[k].last))
+}
+
+/// The chosen frames without an answer.
+fn App.unasked(a: App, id: u64, looks: [core.Example], ask: core.Asking) -> Vec<u64> { [f for f in ask.frames(looks) if a.said_at(id, f) is .None] }
+
+/// The frames whose answer doesn't count, with others that are known before and after them.
+fn App.unseen(a: App, id: u64, looks: [core.Example], sure: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let .Some(k) = a.jev.at(id) else { return out }
+    let lo = std.u64.MAX
+    let hi: u64 = 0
+    for e in looks { lo = std.num.min(lo, e.frame); hi = std.num.max(hi, e.frame) }
+    for s in a.jev.answers[k].all { if s.counts(sure) { lo = std.num.min(lo, s.frame); hi = std.num.max(hi, s.frame) } }
+    for s in a.jev.answers[k].all { if !s.counts(sure) && s.frame > lo && s.frame < hi && !on_look(looks, s.frame) { out.push(s.frame) } }
+    out
+}
+priv fn on_look(looks: [core.Example], f: u64) -> bool { for e in looks { if e.frame == f { return true } }; false }
+
+/// Puts a question together, for the board to take on the next refresh. One at a time.
+fn App.jev_ask(mut a: App, id: u64, frames: Vec<u64>, guess: bool) {
+    if a.jev.busy || !a.jev.key || frames.is_empty() { return }
+    let .Some(i) = a.h_.now.index(id) else { return }
+    let .Jev { looks, ask } = a.h_.now.objects[i].kind.clone() else { return }
+    let guide = a.h_.now.objects[i].guide
+    let near = [if guide is .Some(g) { a.h_.now.path(a.paths, g, f) } else { Option<core.Seen>.None } for f in frames]
+    let known: Vec<core.Said> = if a.jev.at(id) is .Some(k) { a.jev.answers[k].all.clone() } else { [] }
+    a.jev.failed.retain { q => q.0 != id }
+    a.jev.of = id
+    a.jev.busy = true
+    a.jev.halt = false
+    a.jev.done = 0
+    a.jev.total = frames.len()
+    a.jev.next = .Some(jev.Job { id, looks, ask, frames: frames.clone(), near, known, guess })
+}
+
+/// Works out every path that has something new: another answer, look or confidence, or its sketch was drawn again. Pins on the sketch are left out: they hardly bend the way from one answer to the next.
+pub fn App.jev_paths(mut a: App) {
+    let none = core.Path { id: 0 }
+    for i in 0..a.h_.now.objects.len() {
+        let .Jev { looks, ask } = a.h_.now.objects[i].kind else { continue }
+        let id = a.h_.now.objects[i].id
+        let k = a.jev.at(id) ?? a.jev.answers.len()
+        if k == a.jev.answers.len() { a.jev.answers.push(Answers { id }) }
+        let up: Option<u64> = if a.h_.now.objects[i].guide is .Some(g) { a.paths.index(g) } else { .None }
+        let of = Made_ { looks: looks.clone(), ask, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, version: a.jev.answers[k].version, along: if up is .Some(m) { a.paths.all[m].turn } else { 0 } }
+        if a.jev.answers[k].of is .Some(was) && was == of { continue }
+        let path = match up {
+            .Some(m) => core.boxed(id, of.looks, a.jev.answers[k].all, a.paths.all[m], ask.sure, of.first, of.last)
+            .None => core.boxed(id, of.looks, a.jev.answers[k].all, none, ask.sure, of.first, of.last)
+        }
+        a.jev.answers[k].sum = a.summed(id, of.looks, ask, a.jev.answers[k].all)
+        a.jev.answers[k].of = .Some(move of)
+        a.paths.put(move path)
+    }
+}
+
+priv fn App.summed(a: App, id: u64, looks: [core.Example], ask: core.Asking, all: [core.Said]) -> Sum {
+    let s = Sum { frames: ask.frames(looks).len(), left: a.unasked(id, looks, ask).len(), gaps: a.unseen(id, looks, ask.sure).len() }
+    for q in all { if on_look(looks, q.frame) { continue }; if q.guess { s.guessed += 1 } else if q.counts(ask.sure) { s.found += 1 } else if q.view is .Hidden { s.hidden += 1 } else { s.unsure += 1 } }
+    s
+}
+
+/// Tells the board what is wanted, and takes what Jev said.
+pub fn App.jev_trade(mut a: App, board: std.sync.Mutex<jev.Board>) {
+    let came: Vec<(u64, core.Said)> = []
+    let next = std.mem.replace(mut a.jev.next, .None)
+    board.with { mut b =>
+        if a.jev.halt { a.jev.halt = false; b.stop_job = true; b.job = .None }
+        if move next is .Some(j) { b.stop_job = false; b.done = 0; b.total = j.frames.len(); b.state = .Resting; b.job = .Some(move j) }
+        std.mem.swap(mut b.said, mut came)
+        for q in std.mem.replace(mut b.failed, []) { if !a.jev.failed.contains(q) { a.jev.failed.push(q) } }
+        if a.jev.state != b.state { a.jev.state = b.state.clone() }
+        a.jev.busy = b.job is .Some(_) || b.state is .Asking
+        a.jev.done = b.done
+        a.jev.total = b.total
+        if b.state is .NoKey { a.jev.key = false }
+    }
+    for q in came { a.hear(q.0, q.1) }
+    a.jev_paths()
+}
+
+/// What the window and the thread that keeps answers and cuts out looks tell each other.
+pub struct Rack {
+    /// Looks to cut out of the video, and those that were.
+    cut: Vec<core.Example> = [], done: Vec<Cut> = []
+    /// Answers to write, with the folder and the object they are for. A file that couldn't be written.
+    keep: Vec<(str, u64, Vec<core.Said>)> = [], stuck: Option<str> = .None
+    /// How many there were to write, and how many of those are done.
+    asked: u64 = 0, kept: u64 = 0
+    pub stop: bool = false
+}
+
+priv fn file_of(dir: str, id: u64) -> str { "$dir/jev-$id.json" }
+
+priv fn write_said(dir: str, id: u64, all: Vec<core.Said>) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_durable(file_of(dir, id), std.json.encode(all), .Ordered)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Writes answers and cuts out looks until it is told to stop. What there is to write is written first.
+fn tend(rack: std.sync.Mutex<Rack>, reel: std.sync.Mutex<video.Reel>) needs { std.sys.Fs, std.tasks.Tasks } {
+    while true {
+        let (keep, cut, stop) = rack.with { mut q => (std.mem.replace(mut q.keep, []), std.mem.replace(mut q.cut, []), q.stop) }
+        for k in keep { let ok = write_said(k.0, k.1, k.2); rack.with { mut q => q.kept += 1; if !ok { q.stuck = .Some(k.0.clone()) } } }
+        if stop { return }
+        if keep.is_empty() && cut.is_empty() { video.nap(20); continue }
+        for e in cut {
+            // One whose frame isn't built yet waits.
+            match cut_out(reel, e) { .Some(c) => rack.with { mut q => q.done.push(move c) }, .None => rack.with { mut q => q.cut.push(e) } }
+        }
+        video.nap(20)
+    }
+}
+
+/// The inside of a look, from the proxy, small. None while its frame isn't there yet.
+priv fn cut_out(reel: std.sync.Mutex<video.Reel>, e: core.Example) -> Option<Cut> needs { std.sys.Fs } {
+    let (spot, file, wide, wait) = reel.with { mut r => (if r.is_built(e.frame) { r.spots[e.frame] } else { core.Spot {} }, "${r.dir}/frames.bin", r.info.width.to_f64(), r.spots.is_empty() || r.is_hole(e.frame)) }
+    if spot.len == 0 { return if wait { .None } else { .Some(Cut { look: e }) } }
+    let fd: std.os.Fd = std.sys.Fs.open(file, .Read) catch { std.sys.IoError { .. } => return .Some(Cut { look: e }) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let px: Vec<u8> = []
+    let size = try { image.decode_jpeg_into(std.sys.Fs.read_exact_at(fd, spot.at, spot.len)?, image.Caps.default(), image.JpegOptions {}, mut px)? } catch { _ => return .Some(Cut { look: e }) }
+    let (w, h, small) = inside_of(px, size.0.to_u64(), size.1.to_u64(), e, size.0.to_f64() / std.num.max(wide, 1.0))
+    .Some(Cut { look: e, w, h, px: move small })
+}
+
+/// The part of a picture inside a look, at most 176 x 132. `k`: the picture's pixels for one of the video's.
+fn inside_of(px: [u8], w: u64, h: u64, e: core.Example, k: f64) -> (u64, u64, Vec<u8>) {
+    let l = std.num.min((e.x * k).to_u64(), w - 1)
+    let t = std.num.min((e.y * k).to_u64(), h - 1)
+    let cw = std.num.clamp(std.f64.round(e.w * k).to_u64(), 1, w - l)
+    let ch = std.num.clamp(std.f64.round(e.h * k).to_u64(), 1, h - t)
+    // Each new pixel is the middle of as many as it stands for.
+    let by = std.num.max(std.num.max((cw + 175) / 176, (ch + 131) / 132), 1)
+    let (ow, oh) = (std.num.max(cw / by, 1), std.num.max(ch / by, 1))
+    let out: Vec<u8> = Vec.with_capacity<u8>(ow * oh * 4)
+    for y in 0..oh { for x in 0..ow { for c in 0..4u64 {
+        let sum: u64 = 0
+        let n: u64 = 0
+        for v in y * by..std.num.min((y + 1) * by, ch) { for u in x * by..std.num.min((x + 1) * by, cw) { sum += px[((t + v) * w + l + u) * 4 + c].to_u64(); n += 1 } }
+        out.push((sum / std.num.max(n, 1)).to_u8())
+    } } }
+    (ow, oh, move out)
+}
+
+/// Every refresh: questions and answers, what has to be written, and the pictures of the selected object's looks. `dir`: the project's folder.
+fn App.jev_along(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, board: std.sync.Mutex<jev.Board>, rack: std.sync.Mutex<Rack>, dir: str, now: u64) needs { ui.WindowHost } {
+    a.jev_trade(board)
+    // After Save as the project has another folder, which needs them all.
+    if a.jev.dir != dir { if !a.jev.dir.is_empty() { for k in 0..a.jev.answers.len() { a.jev.answers[k].owed = !a.jev.answers[k].all.is_empty() } }; a.jev.dir = dir.clone() }
+    let keep: Vec<(str, u64, Vec<core.Said>)> = []
+    if now - a.jev.wrote > 1_000_000_000 && !dir.is_empty() {
+        for k in 0..a.jev.answers.len() { if a.jev.answers[k].owed { a.jev.answers[k].owed = false; a.jev.wrote = now; keep.push((dir.clone(), a.jev.answers[k].id, a.jev.answers[k].all.clone())) } }
+    }
+    let looks: Vec<core.Example> = if a.jevved() is .Some(p) { p.1.clone() } else { [] }
+    let cut: Vec<core.Example> = []
+    for e in looks { if a.cut_of(e) is .None && !a.jev.cutting.contains(e) { cut.push(e); a.jev.cutting.push(e) } }
+    rack.with { mut q =>
+        for k in std.mem.replace(mut keep, []) { q.asked += 1; q.keep.push(k.clone()) }
+        a.jev.kept = q.kept
+        a.jev.behind = q.asked > q.kept
+        for e in cut { q.cut.push(e) }
+        for c in move std.mem.replace(mut q.done, []) { let look = c.look; a.jev.cutting.retain { e => e != look }; a.jev.cuts.push(move c) }
+        if std.mem.replace(mut q.stuck, .None) is .Some(where) { a.trouble = .Some("Can't keep Jev's answers in $where.") }
+    }
+    for k in a.jev.answers { if k.owed { a.jev.behind = true } }
+    if a.jev.cuts.len() > 60 { a.jev.cuts.retain { c => looks.contains(c.look) } }
+    while a.jev.up.len() < FEW { a.jev.up.push(NO_LOOK) }
+    for i in 0..std.num.min(looks.len(), FEW) {
+        if a.jev.up[i] == looks[i] { continue }
+        let .Some(c) = a.cut_of(looks[i]) else { continue }
+        if a.jev.cuts[c].w == 0 { continue }
+        let _ = r.with_window(ui.app.MAIN) { mut w => if w.upload_external(ui.ExternalSlot { raw: FEW_AT + i.to_u32() }, a.jev.cuts[c].px, a.jev.cuts[c].w, a.jev.cuts[c].h, ui.PixelOrder.Rgba8) { a.jev.up[i] = looks[i] } }
+    }
+}
+
+priv const NO_LOOK: core.Example = core.Example { frame: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+
+priv fn App.cut_of(a: App, e: core.Example) -> Option<u64> { for i in 0..a.jev.cuts.len() { if a.jev.cuts[i].look == e { return .Some(i) } }; .None }
+
+/// Another video's answers, or, when the same one is opened again, only another start.
+fn App.jev_start(mut a: App, key: bool, dir: str, again: bool) needs { std.sys.Fs } {
+    if again { a.jev.busy = false; a.jev.next = .None; a.jev.cutting = []; a.jev.state = .Resting; return }
+    a.jev = Oracle { key, dir: dir.clone() }
+    for o in a.h_.now.objects {
+        if !(o.kind is .Jev { .. }) { continue }
+        let all: Vec<core.Said> = try { std.json.decode<Vec<core.Said>>(std.sys.Fs.read_text(file_of(dir, o.id))?)? } catch { _ => [] }
+        for s in all { a.hear(o.id, s) }
+        if a.jev.at(o.id) is .Some(k) { a.jev.answers[k].owed = false }
+    }
+}
+
+/// The last answers, when the video closes and Jev's thread has ended. They were paid for.
+fn App.jev_end(mut a: App, board: std.sync.Mutex<jev.Board>, dir: str) needs { std.sys.Fs } {
+    a.jev_trade(board)
+    if dir.is_empty() { return }
+    for q in a.jev.answers { if q.owed || a.jev.dir != dir && !q.all.is_empty() { let _ = write_said(dir, q.id, q.all) } }
+}
+
+/// Keeps the key that was typed. It isn't shown again, and it is nowhere else.
+fn App.keep_key(mut a: App, root: str, board: std.sync.Mutex<jev.Board>) needs { std.sys.Fs } {
+    if !jev.save_key(root, a.jev.typed.value) { a.trouble = .Some("That can't be a key, or it couldn't be saved."); return }
+    a.jev.typed = ui.TextField {}
+    a.jev.key = true
+    a.trouble = .None
+    a.note = "The key is saved"
+    board.with { mut b => if !(b.state is .Asking) { b.state = .Resting } }
+}
+
+priv fn frames_(n: u64) -> str { if n == 1 { "1 frame" } else { "$n frames" } }
+
+/// What asking about `n` frames costs at most: `up to 0.5 cents`. Rounded up, because it is a promise.
+pub fn price(n: u64, looks: u64) -> str {
+    let cents = jev.cost(jev.about(n, looks)) * 100.0
+    if cents < 0.1 { return "under 0.1 cents" }
+    let tenths = std.f64.ceil(cents * 10.0).to_u64()
+    if tenths < 100 { return "up to ${tenths / 10}${if tenths % 10 > 0 { ".${tenths % 10}" } else { "" }} ${if tenths == 10 { "cent" } else { "cents" }}" }
+    let k = std.f64.ceil(cents).to_u64()
+    if k < 100 { "up to $k cents" } else { "up to $$${k / 100}.${k % 100 / 10}${k % 10}" }
+}
+
+fn Sum.any(s: Sum) -> bool { s.found + s.hidden + s.unsure + s.guessed > 0 }
+
+/// `52 found, 8 hidden, 3 unsure`.
+pub fn Sum.words(s: Sum) -> str {
+    if !s.any() { return "Nothing asked yet" }
+    let out = "${s.found} found"
+    for p in [(s.hidden, "hidden"), (s.unsure, "unsure"), (s.guessed, "guessed")] { if p.0 > 0 { out.push(", ${p.0} ${p.1}") } }
+    out
+}
+
+/// What Jev said about the frame on screen.
+fn App.said_words(a: App, id: u64, looks: [core.Example], sure: f64) -> str {
+    let f = a.seen()
+    if on_look(looks, f) { return "shown by you" }
+    let .Some(s) = a.said_at(id, f) else { return "not asked" }
+    let much = "${std.f64.round(s.sure * 100.0).to_u64()}%"
+    if s.guess { "guessed" } else if s.view is .Hidden { "hidden" } else if s.counts(sure) { "found, $much" } else { "too unsure, $much" }
+}
+
+/// Before there is an object: what to do, and the key, so it isn't missing later.
+priv fn jev_new(a: App, mut v: ui.View<Msg>, long: f64) {
+    let room: ui.Sizing = .Fixed { pt: long.to_f32() }
+    v.text_box("why", "Drag a box round what you want to find, on up to $FEW frames. Then choose which frames to ask about. Nothing is asked before you press the button.", room, .Hug, words(mut v, SOFT))
+    if !a.jev.key { rule(mut v, "r8", long); key_form(a, mut v, long) }
+}
+
+/// Everything about the selected object `i`, from what it follows to the hidden frames.
+priv fn jev_settings(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
+    let .Jev { looks, ask } = a.h_.now.objects[i].kind else { return }
+    let id = a.h_.now.objects[i].id
+    follows(a, mut v, i, long)
+    group(mut v, "shown", "Looks")
+    look_tiles(a, mut v, looks, long)
+    rule(mut v, "r9", long)
+
+    group(mut v, "about", "Ask about")
+    moment(a, mut v, "from", "Start", ask.from, long, .Start)
+    moment(a, mut v, "to", "End", ask.to, long, .End)
+    action(mut v, "whole", if a.h_.now.objects[i].guide is .Some(_) { "Whole sketch" } else { "Whole bar" }, "", long, .Jev { what: .Whole })
+    named(mut v, "every", "Every", if ask.every == 1 { "frame" } else { "${ask.every} frames" }, long)
+    v.row("often", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 27.0 }, gap: 6.0 }) { mut v =>
+        choice(mut v, "some", ["1", "2", "3", "4", "5"], ask.every - 1, long - 52.0) { k => .Jev { what: .Every { n: k + 1 } } }
+        v.field("number", "Every so many frames", a.jev.often ?? "${ask.every}", ui.FieldSpec { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: typing_style(mut v) }) { move s => .Jev { what: .Often { text: move s } } }
+    }
+    rule(mut v, "r10", long)
+
+    let sum = if a.jev.at(id) is .Some(k) { a.jev.answers[k].sum } else { Sum {} }
+    if a.jev.key { find_it(a, mut v, id, sum, looks.len(), long) } else { key_form(a, mut v, long) }
+    rule(mut v, "r11", long)
+
+    setting(a, mut v, "sure", "Confidence", "${std.f64.round(ask.sure * 100.0).to_u64()}%", .Sure, long)
+    v.row("here", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+        v.text_box("name", "This frame", .Fixed { pt: 68.0 }, .Hug, words(mut v, SOFT))
+        v.text_box("said", a.said_words(id, looks, ask.sure), .Fill, .Hug, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: small(), text_align: .Some(.Right) }))
+    }
+    let can = sum.gaps > 0 && !a.jev.busy && a.jev.key
+    let hint = if sum.gaps == 0 { "" } else if long >= 230.0 { "${sum.gaps}, ${price(sum.gaps, looks.len())}" } else { "${sum.gaps}" }
+    if can { action(mut v, "guess", "Guess the hidden ones", hint, long, .Jev { what: .Guess }) } else { still(mut v, "guess", "Guess the hidden ones", hint, long, 26.0, false) }
+}
+
+/// A button that can't be pressed now, in its place.
+priv fn still(mut v: ui.View<Msg>, key: str, name: str, hint: str, long: f64, tall: f64, mid: bool) {
+    let st = v.style(ui.Style { bg: .Some(grey(30u8)), radius: 5.0, pad: ui.Insets.xy(9.0, 0.0) })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: tall.to_f32() }, align: .Center, gap: 6.0 }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, v.style(ui.Style { color: .Some(grey(88u8)), font: small(), text_align: .Some(if mid { .Center } else { .Left }) }))
+        if !hint.is_empty() { v.text("hint", hint, words(mut v, 88u8)) }
+    }
+}
+
+priv fn typing_style(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(BRIGHT)), radius: 5.0, font: small(), pad: ui.Insets.xy(8.0, 5.0) }) }
+
+/// The sketch it follows. A press shows all there are, right under it.
+priv fn follows(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
+    let me = a.h_.now.objects[i].id
+    let guide = a.h_.now.objects[i].guide
+    v.row("follows", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        v.text_box("name", "Follows", .Fixed { pt: 68.0 }, .Hug, words(mut v, SOFT))
+        followed(a, mut v, "which", guide, long - 68.0, face(false), true)
+        v.on_click(.Jev { what: .Sketches })
+    }
+    if !a.jev.open { return }
+    v.col("sketches", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 5.0, pad: ui.Insets.all(2.0) }), w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 1.0 }) { mut v =>
+        let any = false
+        for o in a.h_.now.objects {
+            // One inside of this one can't lead it.
+            if o.id == me || !(o.kind is .Sketch { .. }) && guide != .Some(o.id) || a.h_.now.circles(me, o.id) { continue }
+            any = true
+            v.stack_ix(o.id, ui.Box { w: .Hug, h: .Hug }) { mut v => followed(a, mut v, "one", .Some(o.id), long - 4.0, if guide == .Some(o.id) { face(true) } else { bare() }, false); v.on_click(.Jev { what: .Follow { id: .Some(o.id) } }) }
+        }
+        followed(a, mut v, "none", .None, long - 4.0, if guide is .None { face(true) } else { bare() }, false)
+        v.on_click(.Jev { what: .Follow { id: .None } })
+        if !any { v.text_box("hint", "Sketch it roughly first, and Jev knows where to look.", .Fixed { pt: (long - 4.0).to_f32() }, .Hug, v.style(ui.Style { color: .Some(grey(FAINT)), font: small(), pad: ui.Insets.xy(8.0, 4.0) })) }
+    }
+}
+
+priv fn followed(a: App, mut v: ui.View<Msg>, key: str, id: Option<u64>, wide: f64, look: ui.Style, folds: bool) {
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), ..look }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 26.0 }, align: .Center, gap: 7.0 }) { mut v =>
+        v.canvas_static("dot", ui.Size { w: 8.0, h: 16.0 }) { mut c => if id is .Some(k) { dot(mut c, 4.0, 8.0, 8.0, tint(k)) } else { c.arc(pt(4.0, 8.0), 3.2, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.3, ink: grey(FAINT) }) } }
+        let name = if id is .Some(k) && a.h_.now.index(k) is .Some(j) { a.h_.now.objects[j].name.clone() } else { "None: near the looks" }
+        v.text_box("name", shorter(mut v, name, wide - 31.0 - (if folds { 17.0 } else { 0.0 })), .Fill, .Hug, words(mut v, BRIGHT))
+        if folds { v.canvas("fold", ui.Size { w: 10.0, h: 16.0 }) { mut c, _ => fold_mark(mut c, 5.0, 8.0, !a.jev.open, grey(SOFT)) } }
+    }
+}
+
+/// The looks as small pictures, three to five in a row, and after them a place for the next one.
+priv fn look_tiles(a: App, mut v: ui.View<Msg>, looks: [core.Example], long: f64) {
+    let across = std.num.clamp(std.f64.floor((long + 6.0) / 62.0), 3.0, FEW.to_f64())
+    let wide = std.f64.floor((long - 6.0 * (across - 1.0)) / across)
+    let tall = std.num.max(std.f64.round(wide * 0.75), 44.0)
+    let per = across.to_u64()
+    let n = looks.len()
+    let all = if n < FEW { n + 1 } else { n }
+    for row in 0..(all + per - 1) / per {
+        v.row_ix(row, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 6.0 }) { mut v =>
+            for k in row * per..std.num.min((row + 1) * per, all) {
+                if k == n {
+                    // The rest of the row, so the words fit.
+                    let rest = long - (k - row * per).to_f64() * (wide + 6.0)
+                    let st = v.style(ui.Style { bg: .Some(grey(15u8)), hover_bg: .Some(grey(30u8)), radius: 4.0, border_w: 1.0, border: .Some(grey(58u8)) })
+                    v.col("more", ui.Box { style: st, w: .Fixed { pt: rest.to_f32() }, h: .Fixed { pt: tall.to_f32() }, align: .Center, justify: .Center }) { mut v => v.text_box("words", "Drag a box round it", .Fixed { pt: (rest - 6.0).to_f32() }, .Hug, v.style(ui.Style { color: .Some(grey(FAINT)), font: ui.Font.sized(10.5, 0u8), text_align: .Some(.Center) })) }
+                    v.on_click(.Jev { what: .More })
+                    continue
+                }
+                v.col_ix(k, ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, gap: 1.0 }) { mut v => look_tile(a, mut v, k, looks[k], n > 1, wide, tall) }
+            }
+        }
+    }
+}
+
+priv fn look_tile(a: App, mut v: ui.View<Msg>, k: u64, e: core.Example, more: bool, wide: f64, tall: f64) {
+    let here = a.seen() == e.frame
+    let st = v.style(ui.Style { bg: .Some(grey(12u8)), hover_bg: .Some(grey(34u8)), radius: 4.0, clip_children: true })
+    v.stack("look", ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+        if k < a.jev.up.len() && a.jev.up[k] == e {
+            let by = std.num.min(wide / e.w, tall / e.h)
+            v.stack("at", ui.Box { pad: at_pad((wide - e.w * by) / 2.0, (tall - e.h * by) / 2.0), w: .Hug, h: .Hug }) { mut v => v.image("picture", ui.Size { w: (e.w * by).to_f32(), h: (e.h * by).to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: FEW_AT + k.to_u32() })) }
+        } else { v.stack("at", ui.Box { pad: at_pad(wide / 2.0 - 4.0, tall / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v => v.text("number", "${k + 1}", words(mut v, FAINT)) } }
+        v.rect("ring", ui.Box { style: v.style(ui.Style { radius: 4.0, border_w: if here { 1.5 } else { 1.0 }, border: .Some(grey(if here { 240u8 } else { 46u8 })) }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } })
+        if more {
+            v.stack("corner", ui.Box { pad: at_pad(wide - 18.0, 2.0), w: .Hug, h: .Hug }) { mut v =>
+                v.stack("drop", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.6)), hover_bg: .Some(ui.Color.srgb(150u8, 44u8, 48u8, 1.0)), radius: 8.0 }), w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                    v.canvas_static("cross", ui.Size { w: 16.0, h: 16.0 }) { mut c => let thin = ui.canvas.StrokeStyle { width: 1.4, ink: grey(230u8), caps: ui.CAP_ROUND }; c.line(pt(5.2, 5.2), pt(10.8, 10.8), thin); c.line(pt(10.8, 5.2), pt(5.2, 10.8), thin) }
+                }
+                v.on_click(.Jev { what: .Drop { i: k } })
+            }
+        }
+    }
+    v.on_click(.Jev { what: .Look { frame: e.frame } })
+    v.text_box("when", a.time_of(e.frame), .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(grey(if here { BRIGHT } else { FAINT })), font: ui.Font.sized(10.5, 0u8), text_align: .Some(.Center) }))
+}
+
+priv fn App.time_of(a: App, f: u64) -> str { core.stamp(a.frames.time(f) - a.frames.time(0), a.frames.step()) }
+
+/// One end of the frames to ask about, and a button that puts it at the playhead.
+priv fn moment(a: App, mut v: ui.View<Msg>, key: str, name: str, f: u64, long: f64, move set: Query) {
+    v.row(key, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 27.0 }, align: .Center }) { mut v =>
+        v.text_box("name", name, .Fixed { pt: if long < 200.0 { 38.0 } else { 68.0 } }, .Hug, words(mut v, SOFT))
+        v.text_box("at", a.time_of(f), .Fill, .Hug, words(mut v, BRIGHT))
+        button(mut v, "set", "Set to here", 78.0, false, .Jev { what: move set })
+    }
+}
+
+/// The button that asks, what it costs, and what came of it. Everything keeps its place while it is at work.
+priv fn find_it(a: App, mut v: ui.View<Msg>, id: u64, sum: Sum, looks: u64, long: f64) {
+    let room: ui.Sizing = .Fixed { pt: long.to_f32() }
+    let tall: ui.Sizing = .Fixed { pt: 30.0 }
+    let mine = a.jev.of == id
+    let new = sum.left > 0
+    let n = if new { sum.left } else { sum.frames }
+    let part = a.jev.done.to_f64() / std.num.max(a.jev.total, 1).to_f64()
+    if a.jev.busy {
+        v.canvas("bar", ui.Size { w: long.to_f32(), h: 30.0 }) { mut c, _ =>
+            c.line(pt(2.5, 15.0), pt(long - 2.5, 15.0), ui.canvas.StrokeStyle { width: 5.0, ink: grey(48u8), caps: ui.CAP_ROUND })
+            if part > 0.0 { c.line(pt(2.5, 15.0), pt(2.5 + (long - 5.0) * std.num.min(part, 1.0), 15.0), ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.from_rgb(0x4FA3FF, 1.0), caps: ui.CAP_ROUND }) }
+        }
+    }
+    else if n == 0 { still(mut v, "find", "Find it with Jev", "", long, 30.0, true) }
+    else if new { v.button_box("find", "Find it with Jev", room, tall, v.style(face(true)), .Jev { what: .Find }) }
+    else { v.button_box("again", "Ask again", room, tall, v.style(face(false)), .Jev { what: .Again }) }
+    v.row("cost", ui.Box { w: room, h: .Fixed { pt: 25.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        let whose = if mine { "" } else if a.h_.now.index(a.jev.of) is .Some(k) { "${a.h_.now.objects[k].name}: " } else { "" }
+        let text = if a.jev.busy { "$whose${a.jev.done} of ${a.jev.total} answered" } else if n == 0 { "No frames to ask about" } else { "${frames_(n)}, ${price(n, looks)}" }
+        v.text_box("text", shorter(mut v, text, long - (if a.jev.busy { 66.0 } else { 0.0 })), .Fill, .Hug, words(mut v, SOFT))
+        if a.jev.busy { button(mut v, "stop", "Stop", 56.0, false, .Jev { what: .Stop }) }
+    }
+    v.row("came", ui.Box { w: room, h: .Fixed { pt: 25.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        let some = new && sum.left < sum.frames && !a.jev.busy
+        v.text_box("text", shorter(mut v, sum.words(), long - (if some { 72.0 } else { 0.0 })), .Fill, .Hug, words(mut v, if sum.any() { BRIGHT } else { FAINT }))
+        // Not only the rest, but everything once more.
+        if some { button(mut v, "all", "Ask all", 62.0, false, .Jev { what: .Again }) }
+    }
+    let lost: u64 = 0
+    for q in a.jev.failed { if q.0 == id { lost += 1 } }
+    let amber = v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })
+    if a.jev.state is .Broken { why } {
+        v.text_box("why", why, room, .Hug, amber)
+        quiet(mut v, "other", "Use another key", 104.0, false, .Jev { what: .Another })
+    } else if lost > 0 && !a.jev.busy { v.text_box("lost", "${frames_(lost)} got no answer. Ask again for those.", room, .Hug, amber) }
+}
+
+/// Where the key goes. Only stars are drawn, and only stars are given to the window.
+priv fn key_form(a: App, mut v: ui.View<Msg>, long: f64) {
+    let room: ui.Sizing = .Fixed { pt: long.to_f32() }
+    v.text_box("why", "Jev is a model at TypeSafe. It gets small pictures from your video, and each question costs a little. Your key is at", room, .Hug, words(mut v, SOFT))
+    v.text_box("where", "console.typesafe.ai/keys", room, .Hug, words(mut v, BRIGHT))
+    v.row("key", ui.Box { w: room, h: .Fixed { pt: 29.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        v.text_field("typed", "TypeSafe key", starred(a.jev.typed), ui.FieldSpec { w: .Fixed { pt: (long - 58.0).to_f32() }, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: typing_style(mut v) }) { move change => .Jev { what: .Typed { change: move change } } }
+        v.on_key(.Enter, ui.Mods {}, .Jev { what: .Key })
+        button(mut v, "save", "Save", 52.0, !a.jev.typed.value.is_empty(), .Jev { what: .Key })
+    }
+}
+
+/// The field with a star for each letter, so that every place in it stays the same.
+fn starred(f: ui.TextField) -> ui.TextField {
+    let stars = ""
+    for _ in 0..f.value.len() { stars.push("*") }
+    ui.TextField { value: move stars, rev: f.rev, selection: f.selection }
+}
+
+/// Over the bars of what Jev finds: which frames are asked about, and a fine tick for each that was, dim where it is hidden.
+priv fn asked(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
+    let at: Vec<(f64, f64, f64, f64, f32)> = []
+    for row in from..end {
+        let i = rows.all[row]
+        let .Jev { looks: _, ask } = a.h_.now.objects[i].kind else { continue }
+        let id = a.h_.now.objects[i].id
+        let y = rows.y(row) - HEAD + 5.0
+        let dim: f32 = if a.h_.now.objects[i].hidden { 0.35 } else { 1.0 }
+        let light: f32 = if a.on == .Some(id) { 0.95 * dim } else { 0.5 * dim }
+        let (l, r) = (a.lens.x(ask.from.to_f64()), a.lens.x(ask.to.to_f64() + 1.0))
+        // Brackets, because a line along the top is lost in the ring round the selected one.
+        let ends: [(f64, f64); 2] = [(l + 2.0, 4.0), (r - 2.0, -4.0)]
+        for q in ends {
+            if q.0 < -6.0 || q.0 > a.lanes() + 6.0 { continue }
+            at.push((q.0, y, q.0, y + rows.each - 11.0, light))
+            for h in [y + 0.5, y + rows.each - 11.5] { at.push((q.0, h, q.0 + q.1, h, light)) }
+        }
+        let .Some(k) = a.jev.at(id) else { continue }
+        let was = -9.0
+        for n in place_of(a.jev.answers[k].all, std.num.max(a.lens.frame(0.0) - 1.0, 0.0).to_u64())..a.jev.answers[k].all.len() {
+            let s = a.jev.answers[k].all[n]
+            let x = a.lens.x(s.frame.to_f64() + 0.5)
+            if x > a.lanes() + 2.0 { break }
+            // Ones that would run into each other are one.
+            if x - was < 3.0 { continue }
+            was = x
+            at.push((x, y + 1.5, x, y + 5.5, (if s.guess { 0.55f32 } else if s.counts(ask.sure) { 0.9 } else { 0.28 }) * dim))
+        }
+    }
+    for k in 0..(at.len() + 239) / 240 {
+        v.stack_at("asked", k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.canvas("asked", ui.Size { w: a.lanes().to_f32(), h: a.rows_tall().to_f32() }) { mut c, _ =>
+                for q in at[k * 240..std.num.min((k + 1) * 240, at.len())] { c.line(pt(q.0, q.1), pt(q.2, q.3), ui.canvas.StrokeStyle { width: 1.0, ink: grey(250u8).with_alpha(q.4) }) }
+            }
+        }
+    }
+}

@@ -149,7 +149,7 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | Space, or J K L | Play, or shuttle |
 | Q / E, or , and . | Slower and faster, also while following something |
 | Left / Right, with Shift | Step a frame, or ten |
-| S / P / T / D / M | Sketch / Paint / Pattern / Point / Media |
+| S / P / T / G / D / M | Sketch / Paint / Pattern / Jev / Point / Media |
 | [ and ], or Ctrl+wheel | Brush size |
 | F2 | Rename |
 | Tab, Enter, or a double click | Go inside the object |
@@ -172,6 +172,7 @@ Everything on the timeline is an object: a bar with a start, an end, and a posit
 | **Sketch** | Something you followed with your mouse | Your hand |
 | **Paint** | Something you painted over | CoTracker |
 | **Pattern** | Something that looks the same each time, like a cursor or a logo | Matching its pixels |
+| **Jev** | Something you showed on a few frames | Jev, an AI model, looking where your sketch says |
 | **Point** | A dot you place by hand | Your keys, smoothly joined |
 | **Media** | An image, GIF or video | Placed by hand, or follows another object |
 
@@ -273,7 +274,37 @@ What follows is the research from before that decision.
 
 ---
 
-## 9. AI models (later, but the door is built in)
+## 9. AI models
+
+### Jev (a prototype)
+
+Jev is TypeSafe's model. It gets pictures and answers with a box. It doesn't follow anything: each frame is a question of its own, so it can't drift, and it finds a thing again after it was hidden.
+
+1. Sketch roughly where the thing goes. The sketch only says where to look. It doesn't have to sit on the thing.
+2. Press G, pick that sketch, and drag a box round the thing on one to five frames. Three is good.
+3. Set the start, the end and how often to ask: every 1, 2, 3, 4 frames, or a number of your own.
+4. Press "Find it with Jev". The cost is shown first.
+
+**What is sent.** For each frame, a crop round the sketch, as big as the sketch's box and its padding say, and the crops you took, with the thing outlined. Never the whole frame, unless the sketch's box is that big. If the thing is small in the crop, Jev looks a second time, closer.
+
+**Hidden or not.** A box always comes back, also for a thing that isn't there. So Jev is also asked how much of the thing can be seen, and that decides. Confidence sets how sure it must be. It can be changed afterwards without asking again. Between the frames Jev knows, the thing moves the way your sketch does.
+
+**Guess the hidden ones** asks where the thing must be on frames where it can't be seen, with pictures from before and after. It is never done by itself.
+
+**[measured]** On your bunny clip, asked on every second frame, 29 with the bunny in sight and 18 without:
+
+| Sketch | Found | Half of the boxes within | Hidden frames recognised | Input for each frame |
+|---|---|---|---|---|
+| Rough | 25 of 29, one of them wrong | 1.1 pixels | 18 of 18 | 4,180 tokens |
+| Close | 28 of 29 | 0.8 pixels | 16 of 18 | 2,080 tokens |
+
+At $0.042 for a million tokens, that is less than 2 cents for 100 frames, also with the rough sketch. An answer takes about 0.1 s for each frame, because several are asked at once. One clip isn't proof: try it on others.
+
+Guessing was not clearly better than following the sketch. With the thing painted out, guesses were 8 to 10 pixels off with the close sketch, and the sketch's own motion 5. In the real gaps the guesses were nearer. That is why it is a button of its own.
+
+**The key.** It is pasted once in Jev's settings, and lies in the app's data folder. It is never in a project, in a message or on a command line.
+
+### Letting a model drive
 
 A model that can see may do most of the work. We don't design that now. Rule 2 already makes room for it, because everything the app can do is a command:
 
@@ -302,7 +333,7 @@ After Effects, Resolve and rendered video with media burned in come later, if yo
 
 ## 11. What gets left behind
 
-Nested views, Jev, TAPNext, the Inspector, the setup wizard, the updater, and all of the Python editor.
+Nested views, TAPNext, the Inspector, the setup wizard, the updater, and all of the Python editor.
 
 The Rust app stays installed and keeps working. Nothing in its data folder is touched. The new app uses its own.
 
@@ -316,6 +347,7 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 | `video` | Proxy, FFmpeg, decoding | Yes |
 | `win` | Calls Windows: sound, file picker, free disk space. Decides nothing | Yes |
 | `track` | Talks to the CoTracker program, searches for patterns, works out paths | Yes |
+| `jev` | Cuts the crops, asks Jev, and keeps the key | Yes |
 | `store` | The project's folder and the project file, shared by the window and AI agents | Yes |
 | `app` | The window and the timeline. Also runs without a window | Yes |
 | `agent` | The MCP server | Yes |
@@ -362,3 +394,4 @@ Steps 1 to 6 are built.
 | New private repo | `trackertools-blood` |
 | Scattered buttons; a list like an explorer, settings on the side, tools on top, real tracks, a volume slider, auto speed | Section 4, and auto speed in section 6 |
 | Q and E for the speed, relative; Tab in, Shift+Tab out; pan far past the edges; proportional editing of the hand under a sketch; recent projects | Sections 4, 5 and 6 |
+| A Jev tool: a rough sketch says where, a few crops say what, and Jev draws the boxes | Section 9 |

@@ -1,4 +1,4 @@
-/// Pattern in the window: a box round a look, and the path chosen from what the search found.
+/// Pattern in the window: a box round a look, and the path chosen from what the search found. Jev's looks are drawn the same way.
 namespace app
 
 /// The selected object, if it is a pattern: its number and looks.
@@ -17,6 +17,7 @@ pub fn App.box_end(mut a: App, x: f64, y: f64) {
     let t = std.num.clamp(std.num.min(y, py), 0.0, a.high)
     let e = core.Example { frame: f, x: l, y: t, w: std.num.clamp(std.num.max(x, px), 0.0, a.wide) - l, h: std.num.clamp(std.num.max(y, py), 0.0, a.high) - t }
     if e.w < 4.0 || e.h < 4.0 { a.on = a.under(x, y); return }
+    if a.tool is .Jev { a.jev_box(e); return }
     if !a.paint.fresh && a.pattern() is .Some(p) && a.loose(p.0) && a.h_.now.index(p.0) is .Some(i) {
         // One look a frame: a new box takes the place of the old one.
         let looks: Vec<core.Example> = []

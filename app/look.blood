@@ -91,6 +91,7 @@ priv fn keys(mut v: ui.View<Msg>) {
         v.key(.Char { ch: 115u32 - caps }, none, .Use { tool: .Sketch })
         v.key(.Char { ch: 112u32 - caps }, none, .Use { tool: .Paint })
         v.key(.Char { ch: 116u32 - caps }, none, .Use { tool: .Pattern })
+        v.key(.Char { ch: 103u32 - caps }, none, .Use { tool: .Jev })
         v.key(.Char { ch: 109u32 - caps }, none, .Media)
         v.key(.Char { ch: 118u32 - caps }, none, .Use { tool: .Select })
     }

@@ -1,0 +1,145 @@
+/// The pictures Jev gets: cut out of the video's frames, scaled, and marked. Never a whole frame, unless the sketch is that big.
+namespace jev
+
+/// A part of the picture, in pixels of the video.
+@derive(Copy, Eq, Show) struct Area { x: u64, y: u64, w: u64, h: u64 }
+
+/// Plain colours, three bytes a pixel.
+struct Pic { w: u64, h: u64, rgb: Vec<u8> }
+
+fn Area.long(a: Area) -> u64 { std.num.max(a.w, a.h) }
+
+/// `w` x `h` round the point `x`, `y`, moved so all of it is inside `on`.
+fn round_point(x: f64, y: f64, w: f64, h: f64, on: Area) -> Area {
+    let wide = std.num.clamp(std.f64.round(w).to_u64(), 1, on.w)
+    let high = std.num.clamp(std.f64.round(h).to_u64(), 1, on.h)
+    let a = std.num.clamp(x - wide.to_f64() / 2.0 - on.x.to_f64(), 0.0, (on.w - wide).to_f64())
+    let b = std.num.clamp(y - high.to_f64() / 2.0 - on.y.to_f64(), 0.0, (on.h - high).to_f64())
+    Area { x: on.x + std.f64.round(a).to_u64(), y: on.y + std.f64.round(b).to_u64(), w: wide, h: high }
+}
+
+/// `a` with `by` pixels more on every side, as far as the picture goes.
+fn Area.grown(a: Area, by: u64, on: Area) -> Area {
+    let x = std.num.max(a.x, on.x + by) - by
+    let y = std.num.max(a.y, on.y + by) - by
+    Area { x, y, w: std.num.min(a.x + a.w + by, on.x + on.w) - x, h: std.num.min(a.y + a.h + by, on.y + on.h) - y }
+}
+
+/// Where to look for a thing `size` pixels long that is roughly at `s`: `room` times the sketch's box. Never much smaller than the thing, and never a thin strip, which Jev doesn't take.
+fn searched(s: core.Seen, room: f64, size: f64, on: Area) -> Area {
+    let k = std.num.clamp(room, 1.0, 8.0)
+    let w = std.num.max((s.l + s.r) * k, size * 3.0)
+    let h = std.num.max((s.t + s.b) * k, size * 3.0)
+    round_point(s.at.x + (s.r - s.l) / 2.0, s.at.y + (s.b - s.t) / 2.0, std.num.max(w, h / 2.0), std.num.max(h, w / 2.0), on)
+}
+
+/// Cuts `a` out of a yuv420p frame `w` x `h`. `hd`: its colours are BT.709.
+fn cut(px: [u8], w: u64, h: u64, a: Area, hd: bool) -> Pic {
+    let (rv, gu, gv, bu): (f64, f64, f64, f64) = if hd { (1.7927, 0.2132, 0.5329, 2.1124) } else { (1.5960, 0.3918, 0.8130, 2.0172) }
+    let cw = w / 2
+    let ch = h / 2
+    let us = w * h
+    let vs = us + cw * ch
+    let rgb: Vec<u8> = Vec.with_capacity<u8>(a.w * a.h * 3)
+    for y in a.y..a.y + a.h {
+        // Colour has half the rows and columns. A row lies halfway between two of the picture's, a column on every second one.
+        let cy = std.num.clamp(y.to_f64() / 2.0 - 0.25, 0.0, (ch - 1).to_f64())
+        let y0 = cy.to_u64()
+        let y1 = std.num.min(y0 + 1, ch - 1)
+        let v = cy - y0.to_f64()
+        for x in a.x..a.x + a.w {
+            let x0 = std.num.min(x / 2, cw - 1)
+            let x1 = std.num.min(x0 + x % 2, cw - 1)
+            let u = colour(px, us, cw, x0, x1, y0, y1, v)
+            let q = colour(px, vs, cw, x0, x1, y0, y1, v)
+            let l = (px[y * w + x].to_f64() - 16.0) * 1.1644
+            rgb.push(byte(l + rv * q))
+            rgb.push(byte(l - gu * u - gv * q))
+            rgb.push(byte(l + bu * u))
+        }
+    }
+    Pic { w: a.w, h: a.h, rgb: move rgb }
+}
+
+priv fn colour(px: [u8], at: u64, cw: u64, x0: u64, x1: u64, y0: u64, y1: u64, v: f64) -> f64 {
+    let a = (px[at + y0 * cw + x0].to_f64() + px[at + y0 * cw + x1].to_f64()) / 2.0
+    let b = (px[at + y1 * cw + x0].to_f64() + px[at + y1 * cw + x1].to_f64()) / 2.0
+    a + (b - a) * v - 128.0
+}
+
+priv fn byte(v: f64) -> u8 { std.num.clamp(std.f64.round(v), 0.0, 255.0).to_u64().to_u8() }
+
+/// The part `a` of `p`, which shows `of`.
+fn Pic.part(p: Pic, of: Area, a: Area) -> Pic {
+    let rgb: Vec<u8> = Vec.with_capacity<u8>(a.w * a.h * 3)
+    for y in 0..a.h { let from = ((a.y - of.y + y) * p.w + a.x - of.x) * 3; for i in from..from + a.w * 3 { rgb.push(p.rgb[i]) } }
+    Pic { w: a.w, h: a.h, rgb: move rgb }
+}
+
+/// Jev takes sides from 280 to 1568 pixels. `long` is what the longer side should have.
+fn fitted(w: u64, h: u64, long: u64) -> (u64, u64) {
+    let k = std.num.max(long.to_f64() / std.num.max(w, h).to_f64(), 280.0 / std.num.min(w, h).to_f64())
+    (std.num.clamp(std.f64.round(w.to_f64() * k).to_u64(), 280, 1568), std.num.clamp(std.f64.round(h.to_f64() * k).to_u64(), 280, 1568))
+}
+
+/// For each of `to` places along a side of `from` pixels: the first pixel that counts, and how much each one does from there. Cubic, and wider when shrinking, so nothing is skipped.
+priv fn weights(from: u64, to: u64) -> Vec<(u64, Vec<f64>)> {
+    let step = from.to_f64() / to.to_f64()
+    let wide = std.num.max(step, 1.0)
+    let out: Vec<(u64, Vec<f64>)> = []
+    for i in 0..to {
+        let mid = (i.to_f64() + 0.5) * step
+        let lo = std.num.max(mid - 2.0 * wide, 0.0).to_u64()
+        let hi = std.num.min((mid + 2.0 * wide).to_u64() + 1, from)
+        let each: Vec<f64> = []
+        let sum = 0.0
+        for k in lo..hi {
+            let d = std.f64.abs((k.to_f64() + 0.5 - mid) / wide)
+            let v = if d < 1.0 { (1.5 * d - 2.5) * d * d + 1.0 } else if d < 2.0 { ((2.5 - 0.5 * d) * d - 4.0) * d + 2.0 } else { 0.0 }
+            each.push(v)
+            sum += v
+        }
+        for k in 0..each.len() { each[k] = each[k] / sum }
+        out.push((lo, move each))
+    }
+    out
+}
+
+fn Pic.scaled(p: Pic, w: u64, h: u64) -> Pic {
+    let across = weights(p.w, w)
+    let down = weights(p.h, h)
+    let half: Vec<f32> = Vec.with_capacity<f32>(w * p.h * 3)
+    for y in 0..p.h { for q in across { for c in 0..3u64 {
+        let v = 0.0
+        for k in 0..q.1.len() { v += p.rgb[(y * p.w + q.0 + k) * 3 + c].to_f64() * q.1[k] }
+        half.push(v.to_f32())
+    } } }
+    let rgb: Vec<u8> = Vec.with_capacity<u8>(w * h * 3)
+    for q in down { for i in 0..w * 3 {
+        let v = 0.0
+        for k in 0..q.1.len() { v += half[(q.0 + k) * w * 3 + i].to_f64() * q.1[k] }
+        rgb.push(byte(v))
+    } }
+    Pic { w, h, rgb: move rgb }
+}
+
+/// Draws a magenta line, three pixels wide, just outside the box. `on` is what the picture shows.
+fn Pic.outlined(mut p: Pic, on: Area, e: core.Example) {
+    let kx = p.w.to_f64() / on.w.to_f64()
+    let ky = p.h.to_f64() / on.h.to_f64()
+    let l = (e.x - on.x.to_f64()) * kx
+    let t = (e.y - on.y.to_f64()) * ky
+    let r = l + e.w * kx
+    let b = t + e.h * ky
+    for y in 0..p.h { for x in 0..p.w {
+        let (a, d) = (x.to_f64() + 0.5, y.to_f64() + 0.5)
+        let near = a > l - 3.0 && a < r + 3.0 && d > t - 3.0 && d < b + 3.0
+        if near && !(a > l && a < r && d > t && d < b) { let i = (y * p.w + x) * 3; p.rgb[i] = 255u8; p.rgb[i + 1] = 0u8; p.rgb[i + 2] = 255u8 }
+    } }
+}
+
+fn Pic.jpeg(p: Pic) -> Vec<u8> {
+    let px: Vec<u8> = Vec.with_capacity<u8>(p.w * p.h * 4)
+    for i in 0..p.w * p.h { px.push(p.rgb[i * 3]); px.push(p.rgb[i * 3 + 1]); px.push(p.rgb[i * 3 + 2]); px.push(255u8) }
+    image.jpeg_encode(image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: move px }, 95u32) catch { _ => [] }
+}

@@ -2,7 +2,7 @@
 ///
 ///     trackertools project 1
 ///     {"video":"C:/clips/a.mp4","size":123,"parts":[{"name":"project.json","size":812,"sum":"…"},…]}
-///     the project, then every take it uses, then its traces, each as in the project's folder and with a new line after it
+///     the project, then every take it uses, what Jev said, then its traces, each as in the project's folder and with a new line after it
 ///
 /// All but the traces is text. The second line tells everything in the file apart by its sum, so two files with the same one hold the same.
 namespace store
@@ -71,11 +71,13 @@ pub fn top(b: [u8]) -> Top {
 
 pub const PROJECT: str = "project.json"
 pub const TRACES: str = "traces/"
+/// What Jev said about an object, by its number.
+pub const SAID: str = "jev-"
 
 /// Only these are ever written into a folder, so no file can put anything anywhere else.
 fn known(name: str) -> bool {
     if name == PROJECT { return true }
-    if name.starts_with("take-") && name.ends_with(".json") { return name.len() > 10 && only(name[5..name.len() - 5].clone(), false) }
+    for start in ["take-", SAID] { if name.starts_with(start) && name.ends_with(".json") { return name.len() > start.len() + 5 && only(name[start.len()..name.len() - 5].clone(), false) } }
     if !name.starts_with(TRACES) { return false }
     trace_key(name[TRACES.len()..name.len()].clone()) is .Some(_)
 }

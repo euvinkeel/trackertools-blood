@@ -3,8 +3,8 @@ namespace app
 
 priv fn top(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(grey(28u8)), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
-    // Small windows lose the keys first.
-    let keys = a.vw >= 860.0
+    // Small windows lose the keys first, then the names.
+    let (keys, names) = (a.vw >= 880.0, a.vw >= 700.0)
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
         icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Tree)
         tool(mut v, "open", .Open, "Open", "", a.home, .Home)
@@ -13,12 +13,9 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
         if a.vw >= 1240.0 && !a.doc.file.is_empty() { v.text("file", shorter(mut v, a.called(), 130.0), words(mut v, SOFT)) }
         v.spacer("gap", .Fixed { pt: if keys { 8.0 } else { 0.0 } }, .Fixed { pt: 1.0 })
         v.row("tools", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 8.0, pad: ui.Insets.all(2.0) }), w: .Hug, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
-            tool(mut v, "select", .Select, "Select", if keys { "V" } else { "" }, a.tool is .Select, .Use { tool: .Select })
-            tool(mut v, "sketch", .Sketch, "Sketch", if keys { "S" } else { "" }, a.tool is .Sketch, .Use { tool: .Sketch })
-            tool(mut v, "paint", .Paint, "Paint", if keys { "P" } else { "" }, a.tool is .Paint, .Use { tool: .Paint })
-            tool(mut v, "pattern", .Pattern, "Pattern", if keys { "T" } else { "" }, a.tool is .Pattern, .Use { tool: .Pattern })
-            tool(mut v, "point", .Point, "Point", if keys { "D" } else { "" }, a.tool is .Point, .Use { tool: .Point })
-            tool(mut v, "media", .Media, "Media", if keys { "M" } else { "" }, false, .Media)
+            let all: [(Tool, Icon, str, str); 6] = [(.Select, .Select, "Select", "V"), (.Sketch, .Sketch, "Sketch", "S"), (.Paint, .Paint, "Paint", "P"), (.Pattern, .Pattern, "Pattern", "T"), (.Jev, .Jev, "Jev", "G"), (.Point, .Point, "Point", "D")]
+            for t in all { tool(mut v, t.2, t.1, if names { t.2 } else { "" }, if keys { t.3 } else { "" }, a.tool == t.0, .Use { tool: t.0 }) }
+            tool(mut v, "media", .Media, if names { "Media" } else { "" }, if keys { "M" } else { "" }, false, .Media)
         }
         v.text_box("how", if a.vw >= 960.0 { a.how() } else { "" }, .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
         icon_button(mut v, "panel", .Right, 30.0, a.right() > 0.0, .Panel)
@@ -31,7 +28,7 @@ priv fn tool(mut v: ui.View<Msg>, key: str, what: Icon, name: str, hint: str, li
     let ink: u8 = if lit { 250u8 } else { 200u8 }
     v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0 }) { mut v =>
         icon(mut v, "icon", what, grey(ink))
-        v.text("name", name, words(mut v, ink))
+        if !name.is_empty() { v.text("name", name, words(mut v, ink)) }
         if !hint.is_empty() { v.text("key", hint, v.style(ui.Style { color: .Some(if lit { ui.Color.srgb(200u8, 222u8, 250u8, 1.0) } else { grey(105u8) }), font: ui.Font.sized(10.5, 0u8) })) }
     }
     v.on_click(move msg)
@@ -43,6 +40,7 @@ pub fn App.how(a: App) -> str {
         .Sketch => if a.sketch() is .Some(s) && a.within != .Some(s.0) && a.loose(s.0) { "Follow it again to redo a part. Shift starts another. Q and E change the speed." } else { "Hold the mouse on something and follow it. Space plays, Q and E change the speed." }
         .Paint => if a.painted() is .Some(p) && a.loose(p.id) { "Paint again where it drifts. Shift starts another." } else { "Paint over something to track it." }
         .Pattern => if a.pattern() is .Some(p) && a.loose(p.0) { "Where it looks different, box it again. Shift starts another." } else { "Drag a box round something that always looks the same." }
+        .Jev => if a.jevved() is .Some(p) && a.loose(p.0) { "Box it again on another frame, up to $FEW times. Shift starts another." } else { "Drag a box round what Jev is to find." }
         .Point => "Click the picture to place a point."
         .Select => if a.on is .Some(id) && a.loose(id) { if a.pulls(id) { "Drag it, or a dot of its path. The wheel sets how much comes along." } else { "Drag it to put it right on this frame." } } else { "" }
     }

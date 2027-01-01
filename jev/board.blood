@@ -1,0 +1,37 @@
+/// What the window and Jev tell each other.
+namespace jev
+
+/// What to ask. `near[i]`: where the sketch is on `frames[i]`. `known`: what Jev said before, for the guesses. `guess`: ask only about the frames whose answer doesn't count, and where the thing must be though it can't be seen.
+pub struct Job { pub id: u64, pub looks: Vec<core.Example>, pub ask: core.Asking, pub frames: Vec<u64>, pub near: Vec<Option<core.Seen>>, pub known: Vec<core.Said>, pub guess: bool }
+
+@derive(Eq, Show) pub enum State {
+    /// Jev needs a key, and there is none.
+    NoKey
+    Resting, Asking
+    Broken { why: str }
+}
+
+pub struct Board {
+    /// The window puts a question here, and Jev takes it away.
+    pub job: Option<Job> = .None
+    /// Give up what is being asked. What is already on its way is paid for, and still comes.
+    pub stop_job: bool = false
+    /// Answers the window hasn't collected yet, with the object they are for.
+    pub said: Vec<(u64, core.Said)> = []
+    /// Object and frame of those Jev didn't answer.
+    pub failed: Vec<(u64, u64)> = []
+    pub state: State = .Resting
+    /// Frames answered of this job, of how many, and the tokens this run of the app has used.
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub tokens: u64 = 0
+    /// Grows with every change.
+    pub version: u64 = 0
+    pub stop: bool = false
+}
+
+/// What tokens cost, in dollars. Only what is sent costs.
+pub fn cost(tokens: u64) -> f64 { tokens.to_f64() * 0.042 / 1_000_000.0 }
+
+/// The tokens to expect at most for this many frames, with this many looks shown. In a sketch that fits the thing closely, or where it is hidden, Jev looks only once: a third to a half of it. Measured with jev-1.16.
+pub fn about(frames: u64, looks: u64) -> u64 { frames * (3600 + 460 * std.num.min(looks, 5)) }
