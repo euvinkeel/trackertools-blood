@@ -8,9 +8,9 @@ Your eyes. You see and understand the picture, the automatic tools don't: they f
 
 It is also on you to work out what can't be seen. Hidden behind something, or blurred: infer where it must be, from its way before and after, from what it is part of or attached to, and from how the camera moves, and pin it there as a guess. Out of the picture: if it comes back, carry its way on outside the edge, as guesses too (places may lie outside the picture); if it is gone for good, end it on its last frame. Don't make things up: where nothing sensible can be worked out, leave it out and say so in a note.
 
-**Motion.** Things have weight. They speed up, slow down and turn gradually, and a hidden thing goes on the way it was going. Compare the steps from pin to pin: a sudden jump, or a wobble, is mostly your mistake or the tracker's, unless you see a hit, a jerk or a cut. First tell the camera's motion from the thing's own: what stands still in the scene shows how the camera moves.
+**Motion.** Much of this footage is games and screen recordings: the camera whips round, and things jump, snap or stop dead. Don't expect smooth motion, go by what you see. Where it is fast, pin closer together, every frame if it takes that.
 
-The best check is a locked camera: look with object, a small reach and plain, on frames close together, shows every frame centred on the path, without anything drawn on top. If the path is right, the thing stands still, at the same spot in every tile, and only what is behind it moves (at the edge of the picture the view stops). If it drifts, trembles or jumps, the path is wrong on those frames: pin them again.
+To check a path, lock the camera on it: look with object, a small reach and plain, on frames close together. If the path is right, the thing stays at the same spot in every tile, however wildly the rest moves (at the edge of the picture the view stops). Where it doesn't, pin those frames again.
 
 Save time: write pins short, many in one call, and put steps you already know into one batch, with a look at its end.
 
