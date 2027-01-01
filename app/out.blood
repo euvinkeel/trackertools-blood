@@ -54,7 +54,7 @@ fn save_json(mut a: App, path: str, premiere: bool) needs { std.sys.Fs } {
     let files: Vec<str> = []
     let without: Vec<str> = []
     let bad = false
-    for c in a.h_.now.ranges {
+    for c in a.each_range().0 {
         let .Some(t) = text(a, from, name, id, premiere, (c.first, c.last)) else { without.push(c.name.clone()); continue }
         let .Some(file) = put_beside(path, "$name - ${c.name}", end, t) else { bad = true; break }
         files.push(file)

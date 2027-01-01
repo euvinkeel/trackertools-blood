@@ -3,6 +3,14 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.21, 2027-01-01
+
+- Pack to send: everything in one zip, with the original video and your pictures. It is in the project's menu, next to Save. Whoever gets it drops the zip on trackertools and sees the project as you left it.
+- Everything in a project has a short name with an @, such as @eye or @intro. Type @ in a note or a subject's text and pick it from a list. If you rename the thing, the texts change along.
+- A subject or a note can be limited to ranges, with "Only in". Agents are told to work on those frames and nowhere else.
+- Agents can use the @ names with every tool, and are told what each name in your texts stands for.
+- Ranges that overlap lie under each other on the timeline, so none is hidden.
+
 ## 0.20, 2027-01-01
 
 - Export a finished video: right-click what you tracked, or press Ctrl+E. It stays in the middle of the picture, and you see the result before you export.

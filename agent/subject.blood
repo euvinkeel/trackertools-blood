@@ -39,14 +39,15 @@ priv fn many(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}
 priv fn Desk.holds(d: Desk, s: core.Subject) -> str {
     let things: u64 = 0
     for u in s.uses { if d.now.index(u) is .Some(_) { things += 1 } }
-    "${many(d.now.notes_of(s.id).len(), "note")}, ${many(things, "thing")}"
+    let only = d.only(s.id)
+    "${many(d.now.notes_of(s.id).len(), "note")}, ${many(things, "thing")}${if only.is_empty() { "" } else { ", $only" }}"
 }
 
 /// The subjects still to be tracked, one a line, and the names of those that are done.
 fn Desk.subjects(d: Desk, here: [store.Guest]) -> str {
     let open = ""
     let done: Vec<str> = []
-    for s in d.now.subjects { if s.done { done.push("${s.id} ${short(s.name, 30)}") } else { open.push("\n  subject ${titled(s)}: ${d.holds(s)} (${d.state(s, here)})") } }
+    for s in d.now.subjects { if s.done { done.push("${s.id} ${d.now.handle(s.id)}") } else { open.push("\n  ${titled(s)} ${d.now.handle(s.id)}: ${d.holds(s)} (${d.state(s, here)})") } }
     let out = if open.is_empty() { "" } else { "Subjects to track (the tool subject tells all about one):$open\n" }
     if !done.is_empty() { out.push("Subjects that are done: ${joined(done[0..std.num.min(done.len(), 20)], ", ")}${if done.len() > 20 { " and ${done.len() - 20} more" } else { "" }}.\n") }
     out
@@ -153,7 +154,8 @@ priv fn Desk.size(d: Desk, s: core.Subject) -> u64 { s.uses.len() * 10_000 + d.n
 /// `frame 120 (2 s), box [10, 20, 30, 40]: the tip`.
 priv fn Desk.worded(d: Desk, n: core.Note) -> str {
     let text = joined(std.text.split_whitespace(n.text), " ")
-    "note ${n.id}, frame ${n.frame} (${fine((d.frames.time(n.frame) - d.frames.time(0)).to_f64() / 1_000_000.0)} s), box [${tenth(n.x)}, ${tenth(n.y)}, ${tenth(n.x + n.w)}, ${tenth(n.y + n.h)}]: ${if text.is_empty() { "(no words)" } else { text }}${if n.by.is_empty() { "" } else if d.me.is(n.by) { " (left by you)" } else { " (left by ${n.by})" }}"
+    let only = if n.only.is_empty() { "" } else { ", ${d.only(n.id)}" }
+    "@note${n.id}, frame ${n.frame} (${fine((d.frames.time(n.frame) - d.frames.time(0)).to_f64() / 1_000_000.0)} s), box [${tenth(n.x)}, ${tenth(n.y)}, ${tenth(n.x + n.w)}, ${tenth(n.y + n.h)}]$only: ${if text.is_empty() { "(no words)" } else { text }}${if n.by.is_empty() { "" } else if d.me.is(n.by) { " (left by you)" } else { " (left by ${n.by})" }}${d.meant(text, "\n    ")}"
 }
 
 /// `n` frames from `a` to `b`, both among them.
@@ -178,10 +180,12 @@ priv fn Desk.sights(d: Desk, o: core.Object) -> str {
 /// All about a subject in words.
 fn Desk.annotation(d: Desk, id: u64, here: [store.Guest], board: std.sync.Mutex<track.Board>) -> str fails { No } {
     let s = d.now.subjects[d.topic(id)?].clone()
-    let out = "Subject ${titled(s)}: ${d.state(s, here)}."
+    let out = "Subject ${titled(s)} ${d.now.handle(id)}: ${d.state(s, here)}."
+    let only = d.only(id)
+    if !only.is_empty() { out.push("\nO${only[1..only.len()]} count: work there and nowhere else.") }
     let about = [joined(std.text.split_whitespace(l), " ") for l in std.text.split(s.about, "\n")]
     about.retain { l => !l.is_empty() }
-    if !about.is_empty() { out.push("\nWhat the owner says about it: ${joined(about, "\n  ")}") }
+    if !about.is_empty() { out.push("\nWhat the owner says about it: ${joined(about, "\n  ")}${d.meant(s.about, "\n  ")}") }
     let notes = d.now.notes_of(id)
     if !notes.is_empty() { out.push("\nNotes, in the order of the video:"); for n in notes { out.push("\n  ${d.worded(n)}") } }
     let things: Vec<core.Object> = []

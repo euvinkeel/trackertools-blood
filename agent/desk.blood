@@ -26,6 +26,8 @@ pub struct Desk {
     pub tell: Option<u64> = .None
     /// What the last call made: an object or a subject.
     pub made: Option<u64> = .None
+    /// The last call's arguments, with numbers in place of `@` names.
+    args: str = ""
 }
 
 priv const EDITS: [str; 12] = ["add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
@@ -35,6 +37,9 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
     if d.path.is_empty() { return mcp.Tool.Result.error("No video is open. Start with open_video.") }
     let edits = false
     for e in EDITS { if e == call.name { edits = true } }
+    let asked = call.arguments_raw.clone()
+    d.args = try { numbered(asked, d.now, false)? } catch { No.No { why } => return mcp.Tool.Result.error(why) }
+    let call = mcp.Tool.Call { arguments_raw: d.args.clone(), ..call.clone() }
     let topic = About {}
     if call.name == "subject" {
         topic = try { read<About>(call)? } catch { No.No { why } => return mcp.Tool.Result.error(why) }
@@ -49,6 +54,9 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
         .New { project } => { d.now = project.clone(); d.shop.was = move project; d.hand(board, mark) }
         .Lost => return mcp.Tool.Result.error("This video's project can't be read: ${d.shop.dir}/project.json")
     }
+    // What is called so may have changed just now.
+    d.args = try { numbered(asked, d.now, true)? } catch { No.No { why } => return mcp.Tool.Result.error(why) }
+    if d.args != call.arguments_raw { call.arguments_raw = d.args.clone(); if call.name == "subject" { topic = try { read<About>(call)? } catch { No.No { why } => return mcp.Tool.Result.error(why) } } }
     d.work(board)
     if !edits {
         return try {

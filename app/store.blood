@@ -192,6 +192,8 @@ pub struct Going { pub video: str = "", pub file: str = "", pub n: u64 = 0, pub 
 /// How to open `path`, a video or a project file. Asks where its video is if nobody knows. None: it stays as it is.
 fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Option<Going> needs { std.sys.Fs, win.Os } {
     let n = std.mem.replace(mut a.binder.to, 0)
+    // It is unpacked first, and its project opened then.
+    if store.is_parcel(path) { if a.moving.on { a.trouble = .Some("One after the other: ${a.moved()}.") } else { a.moving.from = path.clone() }; return .None }
     if !store.is_file(path) { return .Some(Going { video: path.clone(), n }) }
     if store.same_file(path, a.doc.file) && !held { a.home = false; return .None }
     match store.look_at(root, path) {

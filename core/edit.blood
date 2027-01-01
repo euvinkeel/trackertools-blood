@@ -210,6 +210,7 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
     }
     q.tidy()
     if q == p { return .None }
+    q.settle(p)
     q.objects = q.sorted()
     .Some(move q)
 }

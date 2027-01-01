@@ -1,0 +1,111 @@
+/// A whole project in one zip: made to send to someone, and opened when one is dropped here. A thread of its own carries it, since a video can be many gigabytes, and it goes on while another video is opened.
+namespace app
+
+/// What the thread is asked for, and its answer.
+pub struct Depot { todo: Option<Trip> = .None, over: Option<store.Parcelled> = .None, pub stop: bool = false }
+enum Trip { Pack { dir: str, from: str, video: str, keys: Option<Vec<str>>, to: str }, Open { file: str, room: str } }
+
+/// What the window knows of it. `to`: the zip the owner wants, until it is begun; `from`: one to open.
+pub struct Moving {
+    pub on: bool = false
+    pub packing: bool = false
+    pub to: str = ""
+    pub from: str = ""
+    name: str = ""
+    pub part: f64 = 0.0
+    /// The owner doesn't want it any more.
+    drop: bool = false
+}
+
+/// Carries what is asked for until it is told to stop. What was begun then is dropped, and leaves nothing behind.
+fn haul(depot: std.sync.Mutex<Depot>, load: std.sync.Mutex<store.Load>, free: |str| -> Option<u64>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    while true {
+        let (trip, stop) = depot.with { mut d => (std.mem.replace(mut d.todo, .None), d.stop) }
+        if stop { return }
+        if move trip is .Some(t) {
+            let end = match t {
+                .Pack { dir, from, video, keys, to } => store.parcel(dir, from, video, keys, to, load, free)
+                .Open { file, room } => store.unparcel(file, room, load, free)
+            }
+            depot.with { mut d => d.over = .Some(move end) }
+            continue
+        }
+        video.nap(25)
+    }
+}
+
+/// Asks where the zip is to go. `room`: the owner's folder for such things, or "".
+fn App.ask_parcel(mut a: App, mut p: Puppet, room: str) needs { std.sys.Fs, win.Os } {
+    let name = store.tame(if !a.doc.file.is_empty() || store.named(a.h_.now, std.num.max(a.binder.n, 1)) { a.titled() } else { stem(a.name) })
+    let place = if room.is_empty() { a.h_.now.video[0..a.h_.now.video.len() - store.name_of(a.h_.now.video).len()].clone() } else { "$room/" }
+    let to = "$place$name${store.PARCEL}"
+    for n in 2..100u64 { if !(std.sys.Fs.exists(to) ?? false) { break }; to = "$place$name $n${store.PARCEL}" }
+    match p.pick_new("Zip", "*${store.PARCEL}", to) {
+        .Chosen { path } => {
+            let file = path.replace("\\", "/")
+            // Windows only asked about the name as it was typed.
+            if !store.is_parcel(file) { file.push(store.PARCEL); if !p.on && (std.sys.Fs.exists(file) ?? false) && !win.replace("${store.name_of(file)} is there already. Replace it?") { return } }
+            a.moving.to = file
+        }
+        .Cancelled => {}
+        .Failed { code } => { a.trouble = .Some("Windows couldn't ask for a name (error $code).") }
+    }
+}
+priv fn stem(name: str) -> str { let dot = last(name, 46u8) ?? 0; if dot > 1 { name[0..dot - 1].clone() } else { name.clone() } }
+
+/// Hands over what is wanted once everything is saved, and says what came of it. `room`: where unpacked projects go, or "" for beside the zip.
+fn App.parcel_along(mut a: App, mut s: store.Store, depot: std.sync.Mutex<Depot>, load: std.sync.Mutex<store.Load>, board: std.sync.Mutex<track.Board>, room: str) needs { std.sys.Fs, std.sys.Clock } {
+    a.parcel_news(depot, load)
+    if a.moving.on || !a.idle() { return }
+    let trip: Option<Trip> = .None
+    if !a.moving.from.is_empty() {
+        let file = std.mem.replace(mut a.moving.from, "")
+        a.moving.name = store.name_of(file)
+        a.moving.packing = false
+        trip = .Some(.Open { file: file.clone(), room: if room.is_empty() { let n = store.name_of(file); file[0..std.num.max(file.len() - n.len(), 1) - 1].clone() } else { room.clone() } })
+    } else if !a.moving.to.is_empty() {
+        a.save(mut s, true)
+        if a.owed.len() > 0 || a.jev.behind || a.h_.now != s.was {
+            if a.unsaved is .Some(_) { a.moving.to = "" }
+            return
+        }
+        // One that was only looked at may not be written yet.
+        if !s.put(a.h_.now) { return }
+        let to = std.mem.replace(mut a.moving.to, "")
+        a.moving.name = store.name_of(to)
+        a.moving.packing = true
+        trip = .Some(.Pack { dir: s.dir.clone(), from: a.doc.from.clone(), video: a.h_.now.video.clone(), keys: keys_of(board), to })
+    }
+    if trip is .None { return }
+    a.moving.on = true
+    a.moving.drop = false
+    a.moving.part = 0.0
+    load.with { mut l => l = store.Load {} }
+    depot.with { mut d => d.over = .None; d.todo = move trip }
+}
+
+/// How far it is, and what came of it.
+fn App.parcel_news(mut a: App, depot: std.sync.Mutex<Depot>, load: std.sync.Mutex<store.Load>) {
+    if !a.moving.on { return }
+    let drop = a.moving.drop
+    a.moving.part = load.with { mut l => if drop { l.stop = true }; if l.of == 0 { 0.0 } else { std.num.min(l.done.to_f64() / l.of.to_f64(), 1.0) } }
+    let .Some(end) = (depot.with { mut d => std.mem.replace(mut d.over, .None) }) else { return }
+    a.moving.on = false
+    match end {
+        .Done { path, size, left } => if a.moving.packing {
+            a.wrote_to("Packed ${a.moving.name}, ${big(size)}. Send it to anyone who has trackertools.", path)
+            if left > 0 { a.trouble = .Some("${if left == 1 { "1 picture" } else { "$left pictures" }} of this project can't be found, so ${a.moving.name} doesn't have ${if left == 1 { "it" } else { "them" }}.") }
+        } else { a.trouble = .None; a.to = .Some(path); a.asks.push(.Go) }
+        .Stopped => { a.note = if a.moving.packing { "Stopped. No zip was made." } else { "Stopped. Nothing was unpacked." } }
+        .Failed { why } => { a.trouble = .Some(why) }
+    }
+}
+
+/// `1.2 GB`.
+priv fn big(n: u64) -> str { if n >= 1_000_000_000 { "${(n / 100_000_000).to_f64() / 10.0} GB" } else { "${std.num.max((n + 500_000) / 1_000_000, 1)} MB" } }
+
+/// What the status line says meanwhile.
+pub fn App.moved(a: App) -> str {
+    let far = "${std.f64.floor(a.moving.part * 100.0).to_u64()}%"
+    if a.moving.packing { "Packing ${a.moving.name}, $far" } else { "Unpacking ${a.moving.name}, $far" }
+}

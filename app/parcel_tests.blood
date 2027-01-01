@@ -1,0 +1,49 @@
+namespace app
+
+test "a zip let go over the window is unpacked, then its project is opened" {
+    provide { std.sys.Host } {
+        let depot = std.sync.Mutex.new(Depot {})
+        defer { let _ = std.sync.Mutex.into_inner(move depot) }
+        let load = std.sync.Mutex.new(store.Load {})
+        defer { let _ = std.sync.Mutex.into_inner(move load) }
+        let a = opened()
+        a.name = "now.mp4"
+        a.dropped("C:\\v\\For Sam.zip")
+        assert a.to == .Some("C:/v/For Sam.zip") && a.asks.contains(Ask.Go)
+        a.asks = []
+        a.moving = Moving { on: true, name: "For Sam.zip" }
+        load.with { mut l => l.of = 200; l.done = 50 }
+        a.parcel_news(depot, load)
+        assert a.moved() == "Unpacking For Sam.zip, 25%" && a.moving.on
+        depot.with { mut d => d.over = .Some(.Done { path: "C:/t/For Sam/For Sam.trackertools", size: 9, left: 0 }) }
+        a.parcel_news(depot, load)
+        assert !a.moving.on && a.to == .Some("C:/t/For Sam/For Sam.trackertools") && a.asks.contains(Ask.Go)
+    }
+}
+
+test "packing is asked for once, can be stopped, and says what is missing" {
+    provide { std.sys.Host } {
+        let depot = std.sync.Mutex.new(Depot {})
+        defer { let _ = std.sync.Mutex.into_inner(move depot) }
+        let load = std.sync.Mutex.new(store.Load {})
+        defer { let _ = std.sync.Mutex.into_inner(move load) }
+        let a = opened()
+        a.name = "now.mp4"
+        a.on(.Parcel)
+        assert a.asks.contains(Ask.Parcel)
+        a.asks = []
+        a.moving = Moving { on: true, packing: true, name: "p.zip" }
+        a.on(.Parcel)
+        assert a.asks.is_empty() && a.note.contains("One after the other")
+        a.on(.Unload)
+        a.parcel_news(depot, load)
+        load.with { mut l => assert l.stop }
+        depot.with { mut d => d.over = .Some(.Stopped) }
+        a.parcel_news(depot, load)
+        assert !a.moving.on && a.note == "Stopped. No zip was made."
+        a.moving = Moving { on: true, packing: true, name: "p.zip" }
+        depot.with { mut d => d.over = .Some(.Done { path: "C:/v/p.zip", size: 1_240_000_000, left: 2 }) }
+        a.parcel_news(depot, load)
+        assert a.note.starts_with("Packed p.zip, 1.2 GB.") && a.wrote == "C:/v/p.zip" && a.trouble == .Some("2 pictures of this project can't be found, so p.zip doesn't have them.")
+    }
+}

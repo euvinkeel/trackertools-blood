@@ -68,6 +68,7 @@ priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
         .Broken { why } => all.push((why.clone(), amber, .Some(("Try again", .Retry))))
         _ => if a.on is .Some(id) && a.painted() is .Some(_) && !a.under_way(id) && !a.paint.got.all() { all.push((a.tracked_words(), grey(SOFT), .Some(("Track both ways", .Along { back: true, on: true })))) }
     } }
+    if a.moving.on { all.push((a.moved(), grey(205u8), .Some(("Cancel", .Unload)))) }
     if a.sending() { all.push((a.sent().1, grey(205u8), if a.sees(EXPORT) { .None } else { .Some(("Show", .Out_ { what: .Open })) })) }
     if !a.tracking().is_empty() { all.push((a.tracking(), grey(205u8), if a.paint.to_seek > 0 { .None } else if a.paint.state is .Working { .Some(("Stop", .Halt)) } else { .None })) }
     let whole: Option<str> = .None

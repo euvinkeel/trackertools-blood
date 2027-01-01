@@ -1,0 +1,51 @@
+namespace app
+
+priv fn span(name: str, first: u64, last: u64) -> core.Command { .Clip { clip: core.Clip { id: 0, name: name.clone(), first, last } } }
+priv fn called_out(a: App) -> str { let (all, whose) = a.each_range(); "${[c.name.clone() for c in all]} of $whose" }
+
+test "each range means those of what is in hand, and otherwise those that are nobody's" {
+    let a = noted()
+    for c in [span("free", 0, 9), span("cat", 10, 19), span("note", 20, 29), span("free 2", 30, 39)] { let _ = a.do(c) }
+    let ids = [c.id for c in a.h_.now.ranges]
+    let id = a.add(core.Object { id: 0, name: "Ball", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose {} }], kind: .Point })
+    a.on(.Limit { what: .Set { of: 1, to: ids[1], on: true } })
+    a.on(.Limit { what: .Set { of: 3, to: ids[2], on: true } })
+    a.on = .None
+    assert called_out(a) == "[free, free 2] of "
+    a.on(.Cover { to: .Each })
+    assert a.pieces().len() == 2
+    a.on(.Subject { what: .Open { id: 1 } })
+    assert called_out(a) == "[cat] of Cat" && a.pieces()[0].0 == (10u64, 19u64)
+    a.on(.Note { what: .Go { id: 3 } })
+    assert called_out(a) == "[note] of Cat"
+    a.on(.Subject { what: .Shut })
+    // Something in the subject, with the subject closed.
+    a.put_in_subject(1, id, true)
+    a.on(.Pick { id })
+    assert a.sub.open is .None && called_out(a) == "[cat] of Cat"
+    // None that is free: then it is all of them, rather than nothing.
+    a.put_in_subject(1, id, false)
+    for k in [0u64, 3] { a.on(.Limit { what: .Set { of: 2, to: ids[k], on: true } }) }
+    a.sub.open = .None
+    a.noting.on = .None
+    assert called_out(a) == "[free, cat, note, free 2] of "
+    // What another subject has for itself isn't in the prompt.
+    assert a.prompt(0).contains("Only frames 10 to 19 (@cat2) matter") && a.prompt(1).contains("Only frames 0 to 9 (@free) and 30 to 39 (@free2) matter")
+}
+
+test "ranges over each other can all be seen and clicked" {
+    let a = opened()
+    for c in [span("a", 0, 90), span("b", 0, 80), span("c", 30, 90)] { let _ = a.do(c) }
+    let each = a.lane_each()
+    assert each == LANE && a.lane() == 3.0 * LANE && a.tracks_y() == CACHE + RULER + 3.0 * LANE + FILM + WAVE
+    for k in 0..3u64 {
+        let .Some(h) = a.range_hit(a.lens.x(50.0), CACHE + RULER + each * (k.to_f64() + 0.5)) else { assert false; return }
+        assert h == (a.h_.now.ranges[k].id, core.Grip.Body)
+    }
+    // Twelve of them are lower rows, and still each its own.
+    for k in 0..9u64 { let _ = a.do(span("x$k", 40, 60)) }
+    assert a.lane() <= 4.7 * LANE && a.lane_each() == 7.0
+    let got: Vec<u64> = []
+    for k in 0..12u64 { if a.range_hit(a.lens.x(50.0), CACHE + RULER + 7.0 * (k.to_f64() + 0.5)) is .Some(h) && !got.contains(h.0) { got.push(h.0) } }
+    assert got.len() == 12
+}

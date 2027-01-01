@@ -22,7 +22,7 @@ test "a slider held outside of itself goes on, and is one step of undo" {
     let was = delay(s)
     // The first slider's knob, in the details 250 points wide.
     let x = 1280.0 - 250.0 + 4.0 + 12.0 + 68.0 + 6.0 + s.a.slid(.Delay) * 90.0
-    let y: f32 = 220.0
+    let y: f32 = 244.0
     mouse(mut w, mut s, .Down { x: x.to_f32() + 2.0, y })
     // Only taken hold of.
     assert s.a.turning == .Some(Dial.Delay) && delay(s) == was

@@ -72,11 +72,15 @@ priv fn on_frames(f: [u64]) -> str { if f.len == 1 { "on frame ${f[0]}" } else {
 pub fn in_words(was: core.Project, now: core.Project) -> str {
     let all = changes(was, now)
     if all.is_empty() {
+        // These two change others too: the texts that speak of it, and what was only about that range.
+        for s in now.subjects { if was.subject(s.id) is .Some(i) && was.subjects[i].name != s.name { return "Renamed ${was.subjects[i].name} to ${s.name}" } }
+        for r in now.ranges { if was.range(r.id) is .Some(i) && was.ranges[i].name != r.name { return "Renamed the range ${was.ranges[i].name} to ${r.name}" } }
+        for r in was.ranges { if now.range(r.id) is .None { return "Deleted the range ${r.name}" } }
         for s in now.subjects {
             let .Some(i) = was.subject(s.id) else { return "Added the subject ${s.name}" }
             let b = was.subjects[i].clone()
             if b == s { continue }
-            return if s.done && !b.done { "Finished ${s.name}${if s.said.is_empty() { "" } else { ": ${s.said}" }}" } else if !s.taken.is_empty() && b.taken != s.taken { "Took on ${s.name}" } else if b.name != s.name { "Renamed ${b.name} to ${s.name}" } else { "Changed ${s.name}" }
+            return if s.done && !b.done { "Finished ${s.name}${if s.said.is_empty() { "" } else { ": ${s.said}" }}" } else if !s.taken.is_empty() && b.taken != s.taken { "Took on ${s.name}" } else { "Changed ${s.name}" }
         }
         for s in was.subjects { if now.subject(s.id) is .None { return "Deleted the subject ${s.name}" } }
         for n in now.notes {
@@ -88,9 +92,8 @@ pub fn in_words(was: core.Project, now: core.Project) -> str {
         for r in now.ranges {
             let .Some(i) = was.range(r.id) else { return "Added the range ${r.name}" }
             let b = was.ranges[i].clone()
-            if b != r { return if b.name != r.name { "Renamed the range ${b.name} to ${r.name}" } else { "Changed the range ${r.name}" } }
+            if b != r { return "Changed the range ${r.name}" }
         }
-        for r in was.ranges { if now.range(r.id) is .None { return "Deleted the range ${r.name}" } }
         if now.name != was.name { return if now.name.is_empty() { "Took the project's name away" } else { "Named the project ${now.name}" } }
         if now.in_ != was.in_ || now.out != was.out { return "Changed the in and out points" }
         return if order(now) != order(was) { "Changed the order" } else { "" }

@@ -7,7 +7,7 @@ test "an agent is told the owner's ranges, adds one, and takes it back" {
     let _ = d.add_range(NewRange { name: " ", first: 10, last: 20 })?
     d.now.in_ = .Some(10)
     d.now.out = .Some(20)
-    assert d.moments() == "The owner set In to frame 10.\nThe owner set Out to frame 20.\nThe ranges that matter to the owner: Clip 1, frames 10 to 20; Goal, frames 50 to 80.\n"
+    assert d.moments() == "The owner set In to frame 10.\nThe owner set Out to frame 20.\nThe ranges that matter to the owner: Clip 1 @clip1, frames 10 to 20; Goal @goal, frames 50 to 80.\n"
     assert (try d.add_range(NewRange { name: "x", first: 9, last: 300 })) is .Err(_) && (try d.add_range(NewRange { name: "x", first: 9, last: 8 })) is .Err(_)
     let before = d.now.clone()
     let _ = d.add_range(NewRange { name: "Save", first: 90, last: 99 })?

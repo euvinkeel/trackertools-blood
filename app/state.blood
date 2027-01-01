@@ -13,6 +13,8 @@ pub enum Msg {
     Open
     /// Saves the project's file, or asks for a new one.
     Keep, KeepAs
+    /// Everything in one zip, to send to someone; or not any more.
+    Parcel, Unload
     Room { to: u64 }, Size { to: core.Size }, Pace { to: core.Pace }, Slices
     Toggle, Shuttle { back: bool }, Step { by: i64 }, Edge { end: bool }
     // The mouse on the picture and on the timeline, in points from that area's corner.
@@ -64,11 +66,11 @@ pub enum Msg {
     /// Something on the setup screen.
     Kit { what: Fitting }
     /// The AI agents, notes for them, the subjects, the video's projects, whether the pin here is a guess, and what of a tracker goes by hand.
-    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Project { what: Titled }, Guess, Mend { what: Mended }
+    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Mention { what: Mentioned }, Limit { what: Limited }, Project { what: Titled }, Guess, Mend { what: Mended }
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
+@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -146,6 +148,7 @@ pub struct App {
     /// Why the project isn't saved. Shown before anything else.
     pub unsaved: Option<str> = .None
     pub doc: Doc = Doc {}
+    pub moving: Moving = Moving {}
     /// Takes that aren't in their files yet.
     pub owed: Vec<u64> = []
     pub tried: u64 = 0
@@ -215,6 +218,10 @@ pub struct App {
     pub noting: Noting = Noting {}
     pub clips: Clips = Clips {}
     pub sub: Annotating = Annotating {}
+    /// An `@` name being typed.
+    pub naming: Naming = Naming {}
+    /// The subject or note whose list of ranges is open.
+    pub limiting: Option<u64> = .None
     pub binder: Binder = Binder {}
     /// The setup screen is up, over everything else. What it knows.
     pub setup: bool = false
@@ -278,6 +285,8 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.out = Out { live: a.out.live, jobs: std.mem.take(mut a.out.jobs), next: a.out.next, drop: std.mem.take(mut a.out.drop) }
     a.menu = .None
     a.sub = Annotating {}
+    a.naming = Naming {}
+    a.limiting = .None
     a.note = ""
 }
 
@@ -431,7 +440,7 @@ priv fn App.act(mut a: App, move msg: Msg) {
     // Under the start screen nothing is changed that can't be seen.
     if a.home && !(a.sees(SETTINGS) && from_settings(msg)) {
         match msg {
-            .Home | .GoOn { .. } | .Open | .Kit { .. } => {}
+            .Home | .GoOn { .. } | .Open | .Unload | .Kit { .. } => {}
             .Pane { what } => match what { .Side { .. } | .Only | .Usual => return, .Toggle { id } => if id != SETTINGS { return }, _ => {} }
             .Into => { a.go_on(0); return }
             .Escape => { if !a.pane_back() { if a.sees(SETTINGS) { a.pane_on(.Close { id: SETTINGS }) } else { a.home = a.name.is_empty() } }; return }
@@ -441,6 +450,7 @@ priv fn App.act(mut a: App, move msg: Msg) {
     }
     let ready = a.frames.len() > 0
     a.note_before(msg)
+    a.mention_before(msg)
     a.card_before(msg)
     match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Pane { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Subject { what: .Roll { .. } } | .Subject { what: .At { .. } } | .Subject { what: .Gone } | .Reveal => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
@@ -453,6 +463,8 @@ priv fn App.act(mut a: App, move msg: Msg) {
         .Open => a.asks.push(.Open)
         .Keep => if !a.name.is_empty() { a.asks.push(.Keep) }
         .KeepAs => if !a.name.is_empty() { a.asks.push(.KeepAs) }
+        .Parcel => if ready { if a.moving.on { a.note = "One after the other: ${a.moved()}." } else { a.asks.push(.Parcel) } }
+        .Unload => { a.moving.drop = true }
         .Media => if ready { a.asks.push(.Media) }
         .Room { to } => if to != a.settings.room { a.settings.room = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }
         .Size { to } => if to != a.settings.size { a.settings.size = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }
@@ -511,6 +523,8 @@ priv fn App.act(mut a: App, move msg: Msg) {
         .Guest { what } => a.guest_on(what)
         .Note { what } => a.note_on(move what)
         .Subject { what } => a.subject_on(move what)
+        .Mention { what } => a.mention_on(move what)
+        .Limit { what } => if ready { a.limit_on(what) }
         .Project { what } => a.project_on(move what)
         .Guess => a.guess()
         .Mend { what } => a.mend_on(what)

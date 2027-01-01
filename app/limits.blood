@@ -1,0 +1,114 @@
+/// "Only in": the ranges a subject or a note is limited to. Without any it is about the whole video, and a note goes by its subject.
+namespace app
+
+pub enum Limited {
+    /// Shows or hides the ranges there are, for subject or note `of`.
+    More { of: u64 }
+    /// It is about range `to` too, or not any more. In to Out becomes a range, and it is about that.
+    Set { of: u64, to: u64, on: bool }, Keep { of: u64 }
+}
+
+pub fn App.limit_on(mut a: App, what: Limited) {
+    match what {
+        .More { of } => { a.limiting = if a.limiting == .Some(of) { .None } else { .Some(of) } }
+        .Set { of, to, on } => {
+            let ids = a.only_of(of)
+            ids.retain { x => x != to }
+            if on { ids.push(to) }
+            a.limit_to(of, ids)
+        }
+        .Keep { of } => {
+            let .Some(r) = a.in_to_out() else { return }
+            if !a.keeps() { return }
+            let id = a.h_.now.next
+            a.h_.hold()
+            let _ = a.do(.Clip { clip: core.Clip { id: 0, name: a.h_.now.range_name(), first: r.0, last: r.1 } })
+            // Where only one of the two was set, now both are: it is the current range.
+            let _ = a.do(.Between { at: .Some(r) })
+            let ids = a.only_of(of)
+            ids.push(id)
+            a.limit_to(of, ids)
+            let _ = a.h_.let_go()
+        }
+    }
+}
+
+/// The ranges of its own.
+priv fn App.only_of(a: App, of: u64) -> Vec<u64> { if a.h_.now.subject(of) is .Some(i) { a.h_.now.subjects[i].only.clone() } else if a.h_.now.note(of) is .Some(k) { a.h_.now.notes[k].only.clone() } else { [] } }
+
+priv fn App.limit_to(mut a: App, of: u64, only: Vec<u64>) {
+    a.limiting = .None
+    if a.h_.now.subject(of) is .Some(i) { let _ = a.do(.Resubject { subject: core.Subject { only: only.clone(), ..a.h_.now.subjects[i].clone() } }) }
+    else if a.h_.now.note(of) is .Some(k) { let _ = a.do(.Renote { note: core.Note { only: only.clone(), ..a.h_.now.notes[k].clone() } }) }
+}
+
+/// Does what is in hand count on range `id` only, or on others like it? Those stand out on the timeline.
+fn App.counts_in(a: App, id: u64) -> bool {
+    let .Some(of) = (if a.noting.on is .Some(_) { a.noting.on } else { a.sub.open }) else { return false }
+    for r in a.h_.now.limits(of) { if r.id == id { return true } }
+    false
+}
+
+/// What "Each range" means when something goes out, and whose they are: those of the note in hand, or of a subject that the thing is in, or of the open one. Otherwise those that belong to nobody, or, if there are none, all.
+fn App.each_range(a: App) -> (Vec<core.Clip>, str) {
+    if a.noting.on is .Some(id) && a.h_.now.note(id) is .Some(k) && !a.only_of(id).is_empty() { return (a.h_.now.limits(id), a.h_.now.name_of(a.h_.now.notes[k].of)) }
+    let ids: Vec<u64> = []
+    let open = a.sub.open ?? 0
+    let thing = a.out_of_() ?? 0
+    for s in a.h_.now.subjects { if s.uses.contains(thing) { if s.id == open { ids.insert(0, s.id) catch { std.NotFound { .. } => {} } } else { ids.push(s.id) } } }
+    ids.push(open)
+    for id in ids { let all = a.h_.now.limits(id); if !all.is_empty() { return (move all, a.h_.now.name_of(id)) } }
+    let free = a.h_.now.free_ranges()
+    (if free.is_empty() { a.h_.now.ranges.clone() } else { free }, "")
+}
+
+/// The line itself, for a subject or a note, and the list of ranges under it.
+priv fn limits_line(a: App, mut v: ui.View<Msg>, of: u64, long: f64) {
+    // In a video without ranges there is nothing to choose from.
+    if a.h_.now.ranges.is_empty() && a.in_to_out() is .None { return }
+    let own = !a.only_of(of).is_empty()
+    let all = a.h_.now.limits(of)
+    let name = if all.is_empty() { "In" } else { "Only in" }
+    let begin = v.measure_text(name, small()).to_f64() + 8.0
+    // How many go in each line, with room for the button at the end of the last one.
+    let chips: Vec<(core.Clip, str, f64)> = []
+    for r in all { let s = shorter(mut v, if r.name.trim().is_empty() { "No name" } else { r.name }, long - begin - 60.0); let w = v.measure_text(s, small()).to_f64() + (if own { 31.0 } else { 14.0 }); chips.push((r.clone(), s, w)) }
+    let lines: Vec<Vec<u64>> = [[]]
+    let x = begin
+    for i in 0..chips.len() { if x + chips[i].2 > long - 28.0 && !lines[lines.len() - 1].is_empty() { lines.push([]); x = begin }; lines[lines.len() - 1].push(i); x += chips[i].2 + 4.0 }
+    v.col("limits", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 4.0 }) { mut v =>
+        for l in 0..lines.len() {
+            v.row_ix(l, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 23.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                v.text_box("name", if l == 0 { name } else { "" }, .Fixed { pt: (begin - 4.0).to_f32() }, .Hug, words(mut v, SOFT))
+                if chips.is_empty() { v.text("all", "the whole video", words(mut v, FAINT)) }
+                for i in lines[l] {
+                    let id = chips[i].0.id
+                    let st = ui.Style { bg: .Some(ui.Color.from_rgb(RANGE_INK, if own { 0.2 } else { 0.08 })), radius: 5.0 }
+                    v.row_at("chip", id, ui.Box { style: v.style(st), w: .Hug, h: .Fixed { pt: 21.0 }, align: .Center }) { mut v =>
+                        v.row("go", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(7.0, 0.0), ..bare() }), w: .Hug, h: .Fixed { pt: 21.0 }, align: .Center }) { mut v => v.text("text", chips[i].1, v.style(ui.Style { color: .Some(ui.Color.from_rgb(RANGE_INK, if own { 1.0 } else { 0.7 })), font: small() })) }
+                        v.on_click(.Clip { what: .Go { id } })
+                        if own { v.stack("off", ui.Box { style: v.style(bare()), w: .Fixed { pt: 17.0 }, h: .Fixed { pt: 21.0 } }) { mut v => v.canvas_static("x", ui.Size { w: 17.0, h: 21.0 }) { mut c => cross(mut c, 7.5, 10.5, 2.8, grey(150u8)) } }; v.on_click(.Limit { what: .Set { of, to: id, on: false } }) }
+                    }
+                }
+                if l + 1 == lines.len() { quiet(mut v, "more", if a.limiting == .Some(of) { "–" } else { "+" }, 22.0, true, .Limit { what: .More { of } }) }
+            }
+        }
+        if a.limiting == .Some(of) {
+            let some = false
+            if a.keeps() && a.in_to_out() is .Some(r) { some = true; span_line(mut v, "part", "In to Out", a.span_words(r), long, .Limit { what: .Keep { of } }) }
+            let has = a.only_of(of)
+            for r in a.h_.now.ranges { if !has.contains(r.id) { some = true; v.stack_at("range", r.id, ui.Box { w: .Hug, h: .Hug }) { mut v => span_line(mut v, "line", r.name, a.span_words((r.first, r.last)), long, .Limit { what: .Set { of, to: r.id, on: true } }) } } }
+            if !some { v.text("none", "It has every range there is.", words(mut v, FAINT)) }
+        }
+    }
+}
+
+priv fn span_line(mut v: ui.View<Msg>, key: str, name: str, at: str, long: f64, move msg: Msg) {
+    let room = long - 50.0 - v.measure_text(at, small()).to_f64()
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(5.0, 0.0), ..bare() }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        icon(mut v, "kind", .Range, ui.Color.from_rgb(RANGE_INK, 1.0))
+        v.text_box("name", shorter(mut v, name, room), .Fill, .Hug, words(mut v, BRIGHT))
+        v.text("at", at, words(mut v, FAINT))
+    }
+    v.on_click(move msg)
+}

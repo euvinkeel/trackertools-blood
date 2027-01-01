@@ -42,7 +42,7 @@ test "whose something is, is said only if it isn't this agent's" {
 
 test "a subject is taken by one agent at a time, and done with a word for the owner" {
     let d = shared()
-    assert d.subjects([]) == "Subjects to track (the tool subject tells all about one):\n  subject 3, \"Cat\": 1 note, 1 thing (nobody is at it)\n"
+    assert d.subjects([]) == "Subjects to track (the tool subject tells all about one):\n  3, \"Cat\" @cat: 1 note, 1 thing (nobody is at it)\n"
     let _ = d.about_subject(About { subject: .Some(3), take: .Some(true) }, [])?
     assert d.now.subjects[0].taken == "Claude" && d.subjects([]).contains("(you took it)") && d.tell == .Some(3) && d.goal() == .Some(3)
     // Someone else can't have it while Claude is here, but can afterwards. Leaving a note is fine.
@@ -58,7 +58,7 @@ test "a subject is taken by one agent at a time, and done with a word for the ow
     assert e.now.subjects[0].taken == "Codex"
     assert (try d.about_subject(About { subject: .Some(3), done: .Some(true) }, [])) is .Err(_)
     let _ = d.about_subject(About { subject: .Some(3), done: .Some(true), say: .Some("Tracked as #2.") }, [])?
-    assert d.now.subjects[0].done && d.now.subjects[0].said == "Tracked as #2." && d.subjects([]) == "Subjects that are done: 3 Cat.\n" && d.goal() is .None
+    assert d.now.subjects[0].done && d.now.subjects[0].said == "Tracked as #2." && d.subjects([]) == "Subjects that are done: 3 @cat.\n" && d.goal() is .None
     // The owner wants more.
     let _ = e.about_subject(About { subject: .Some(3), take: .Some(false) }, [])?
     e.now = d.now.clone()
@@ -95,7 +95,7 @@ test "all about a subject is told in one answer" {
     let board = std.sync.Mutex.new(track.Board {})
     let t = d.annotation(3, [], board) ?? ""
     let _ = std.sync.Mutex.into_inner(move board)
-    for part in ["Subject 3, \"Cat\": nobody is at it.", "says about it: The black one.\n  Not the white one.", "note 4, frame 40 (1.333 s), box [10, 20, 40, 60]: the cat", "#1 Bunny: manual; there on frames 0 to 299", "on frame: middle: 0: 0, 0; 42: 0, 0;"] { assert t.contains(part) }
+    for part in ["Subject 3, \"Cat\" @cat: nobody is at it.", "says about it: The black one.\n  Not the white one.", "@note4, frame 40 (1.333 s), box [10, 20, 40, 60]: the cat", "#1 Bunny @bunny: manual; frames 0 to 299", "on frame: middle: 0: 0, 0; 42: 0, 0;"] { assert t.contains(part) }
     assert !t.contains("sketch")
     assert spread(5, 5, 8) == [5] && spread(0, 7, 8) == [0, 1, 2, 3, 4, 5, 6, 7] && spread(10, 20, 3) == [10, 15, 20]
     let p = round_note(d.now.notes[0], 1920.0, 1080.0)

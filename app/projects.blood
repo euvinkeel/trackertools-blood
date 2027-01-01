@@ -99,6 +99,7 @@ priv fn project_menu(a: App, mut v: ui.View<Msg>) {
                 does(mut v, "new", "New project", "", long, .Project { what: .New })
                 if a.doc.file.is_empty() && !store.unused(a.h_.now, a.binder.n) { does(mut v, "twin", "Duplicate this one", "", long, .Project { what: .Twin }) }
                 does(mut v, "file", if a.doc.file.is_empty() { "Save as a file…" } else { "Save as another file…" }, a.key_of("file.saveas"), long, .Project { what: .File })
+                does(mut v, "parcel", "Pack to send, with the video…", "", long, .Parcel)
                 does(mut v, "reveal", "Show in folder", "", long, .Reveal)
             }
         }

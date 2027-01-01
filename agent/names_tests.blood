@@ -1,0 +1,38 @@
+namespace agent
+
+priv fn limited() -> Desk {
+    let d = sample()
+    for c in [core.Command.Clip { clip: core.Clip { id: 0, name: "Intro", first: 120, last: 150 } }, .Clip { clip: core.Clip { id: 0, name: "Goal", first: 200, last: 220 } }, .Add { object: core.Object { id: 0, name: "Track 1", last: 99, kind: .Point, pins: [core.Pin { frame: 0, at: core.Pose {} }] } }, .Subject { subject: core.Subject { id: 0, name: "Cat", about: "Put @track1 on it in @Intro, see @note5.\nNot @track1's tail, and not @dog.", only: [1, 2] }, notes: [core.Note { id: 0, frame: 130, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "like @track1", only: [1] }] }] { d.now = d.now.after(c, 300) ?? d.now }
+    d
+}
+
+test "an @ name does where a number is asked for" {
+    let p = limited().now
+    assert numbered(r##"{"object":"@Track1","text":"@track1","subject":"@cat","inside":"#4"}"##, p, true)? == r#"{"object":3,"text":"@track1","subject":4,"inside":4}"#
+    assert numbered(r#"{"object":4}"#, p, true)? == r#"{"object":4}"# && numbered(r#"{"object":"@dog"}"#, p, false)? == r#"{"object":0}"#
+    let assert .Err(No.No { why }) = try numbered(r#"{"object":"@dog"}"#, p, true)
+    assert why == "There is no @dog. status lists what there is."
+}
+
+test "an agent reads what the @ names are, and the frames that count" {
+    let d = limited()
+    let board = std.sync.Mutex.new(track.Board {})
+    let t = d.annotation(4, [], board) ?? ""
+    let _ = std.sync.Mutex.into_inner(move board)
+    assert d.moments() == "Ranges that are only for a subject or a note: Intro @intro, frames 120 to 150; Goal @goal, frames 200 to 220.\n"
+    assert t.starts_with("Subject 4, \"Cat\" @cat: nobody is at it.\nOnly frames 120-150 (@intro) and 200-220 (@goal) count: work there and nowhere else.")
+    assert t.contains("Put @track1 on it in @Intro, see @note5.\n  Not @track1's tail, and not @dog.\n  @track1 is #3 Track 1, manual, frames 0 to 99\n  @intro is the range Intro, frames 120 to 150\n  @note5 is a note about subject 4, on frame 130\n  @dog isn't in the project, or not any more\nNotes")
+    assert t.contains("], only frames 120-150 (@intro): like @track1\n    @track1 is #3")
+    assert d.subjects([]).contains("\n  4, \"Cat\" @cat: 1 note, 0 things, only frames 120-150 (@intro) and 200-220 (@goal) (nobody is at it)\n")
+}
+
+test "what is made for a limited subject is there on its frames" {
+    let d = limited()
+    let of: fn(Desk) -> (u64, u64) = { d => let o = d.now.objects[d.now.objects.len() - 1]; (o.first, o.last) }
+    let _ = d.add_manual(NewManual { pins: [Spot { frame: 125, x: 1.0, y: 1.0 }], subject: .Some(4) })?
+    assert of(d) == (120, 220)
+    let _ = d.add_paint(NewPaint { frame: 130, strokes: [Stroke { radius: 5.0, points: [[20.0, 20.0]] }], subject: .Some(4) })?
+    assert of(d) == (120, 150)
+    let _ = d.add_manual(NewManual { pins: [Spot { frame: 125, x: 1.0, y: 1.0 }] })?
+    assert of(d) == (0, 299)
+}

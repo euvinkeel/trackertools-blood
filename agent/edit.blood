@@ -56,11 +56,12 @@ priv fn Desk.named(d: Desk, what: str) -> str {
     what.clone()
 }
 
-/// The frames something new is tracked on, unless the agent says otherwise: from the owner's In to Out, or half a minute both ways.
-priv fn Desk.reach(d: Desk, f: u64, first: Option<u64>, last: Option<u64>) -> (u64, u64) fails { No } {
+/// The frames something new is tracked on, unless the agent says otherwise: the range its subject is limited to, from the owner's In to Out, or half a minute both ways.
+priv fn Desk.reach(d: Desk, f: u64, first: Option<u64>, last: Option<u64>, of: Option<u64>) -> (u64, u64) fails { No } {
     let far = (30_000_000.0 / d.frames.step()).to_u64()
-    let a = first ?? std.num.min(d.now.in_ ?? (if f > far { f - far } else { 0 }), f)
-    let b = std.num.min(last ?? std.num.max(d.now.out ?? (f + far), f), d.frames.len() - 1)
+    let only = d.within(of, f, true)
+    let a = first ?? (if only is .Some(r) { r.0 } else { std.num.min(d.now.in_ ?? (if f > far { f - far } else { 0 }), f) })
+    let b = std.num.min(last ?? (if only is .Some(r) { r.1 } else { std.num.max(d.now.out ?? (f + far), f) }), d.frames.len() - 1)
     if a > f || b < f { fail No.No { why: "first and last have to enclose frame $f." } }
     (a, b)
 }
@@ -104,8 +105,8 @@ priv fn size(s: f64) -> f64 fails { No } { if s > 0.0 { s } else { fail No.No { 
 
 fn Desk.add_manual(mut d: Desk, a: NewManual) -> str fails { No } {
     let pins = d.places(a.pins)?
-    let end = d.frames.len() - 1
-    let (o, where) = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Manual"), first: a.first ?? 0, last: a.last ?? end, pins: move pins, kind: .Point }, a.inside, a.subject)?
+    let (from, end) = d.within(a.subject, 0, false) ?? (0, d.frames.len() - 1)
+    let (o, where) = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Manual"), first: a.first ?? std.num.min(from, pins[0].frame), last: a.last ?? std.num.max(end, pins[pins.len() - 1].frame), pins: move pins, kind: .Point }, a.inside, a.subject)?
     "Added ${called(o)}, on frames ${o.first} to ${o.last}$where. Between pins it goes a smooth way."
 }
 
@@ -116,7 +117,7 @@ fn Desk.add_range(mut d: Desk, a: NewRange) -> str fails { No } {
     // As with objects, so that the owner's next one has another number.
     d.now.next += 10
     d.do(.Clip { clip: core.Clip { id: 0, name: name.clone(), first: a.first, last: a.last } })?
-    "Added the range $name, frames ${a.first} to ${a.last}."
+    "Added the range $name ${d.now.handle(d.now.next - 1)}, frames ${a.first} to ${a.last}."
 }
 
 fn Desk.add_image(mut d: Desk, a: NewImage, tools: video.Tools) -> str needs { std.sys.Fs, std.sys.Process } fails { No } {
@@ -169,7 +170,7 @@ fn Desk.add_paint(mut d: Desk, a: NewPaint) -> str fails { No } {
         d.do(.Remake { id, kind: .Paint { strokes: move strokes, dots: if a.dots is .Some(_) { most } else { dots } }, first: std.num.min(a.first ?? o.first, f), last: std.num.max(a.last ?? o.last, f), pins: d.rest(o, f) })?
         return "Painted ${called(o)} on frame $f too. It is followed again around that frame.${d.covered(id, f)?}$LOOK_LATER"
     }
-    let (first, last) = d.reach(f, a.first, a.last)?
+    let (first, last) = d.reach(f, a.first, a.last, a.subject)?
     let (o, where) = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Paint"), first, last, kind: .Paint { strokes: move new, dots: most } }, a.inside, a.subject)?
     "Added ${called(o)}, on frames ${o.first} to ${o.last}$where.$LOOK_LATER"
 }
@@ -190,7 +191,7 @@ fn Desk.add_pattern(mut d: Desk, a: NewPattern) -> str fails { No } {
         d.do(.Remake { id, kind: .Pattern { looks: move looks }, first: std.num.min(a.first ?? o.first, f), last: std.num.max(a.last ?? o.last, f), pins: d.rest(o, f) })?
         return "${called(o)} is searched for by its look on frame $f too.${d.covered(id, f)?}$LOOK_LATER"
     }
-    let (first, last) = d.reach(f, a.first, a.last)?
+    let (first, last) = d.reach(f, a.first, a.last, a.subject)?
     let (o, where) = d.add(core.Object { id: 0, name: a.name.clone() ?? d.named("Pattern"), first, last, kind: .Pattern { looks: [e] } }, a.inside, a.subject)?
     "Added ${called(o)}, on frames ${o.first} to ${o.last}$where.$LOOK_LATER"
 }

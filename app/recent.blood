@@ -64,6 +64,7 @@ priv fn start_screen(a: App, mut v: ui.View<Msg>) {
             button(mut v, "open", "  Open…  ", 0.0, true, .Open)
         }
         if a.trouble is .Some(why) { v.text_box("trouble", why, .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
+        if a.moving.on { v.row("moving", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center, gap: 10.0 }) { mut v => v.text("what", a.moved(), words(mut v, BRIGHT)); button(mut v, "stop", "  Cancel  ", 0.0, false, .Unload) } }
         if a.lately.is_empty() { drop_here(a, mut v, wide) }
         for row in 0..(a.lately.len() + across - 1) / across {
             v.row_ix(row, ui.Box { w: .Hug, h: .Hug, gap: 14.0 }) { mut v =>

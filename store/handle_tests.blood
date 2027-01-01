@@ -1,0 +1,35 @@
+namespace store
+
+priv fn topic(name: str, about: str) -> core.Command { .Subject { subject: core.Subject { id: 0, name: name.clone(), about: about.clone() }, notes: [] } }
+priv fn words_at(of: u64, text: str) -> core.Command { .Ask { note: core.Note { id: 0, of, frame: 1, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: text.clone() } } }
+
+test "a new name reaches what the other one wrote at the same time" {
+    let base = made(core.Project {}, [.Add { object: point("Eye", 1.0) }, topic("Cat", "watch @eye"), words_at(2, "@eye here"), words_at(2, "@eye there")])
+    let mine = made(base, [.Rename { id: 1, name: "Ear" }])
+    let n = base.notes[0].clone()
+    n.text = "@eye is not here"
+    let theirs = made(base, [.Renote { note: n }, .Unask { id: 4 }, words_at(2, "I lost @eye")])
+    for m in [merge(base, mine, theirs), merge(base, theirs, mine)] {
+        assert m.subjects[0].about == "watch @ear" && m.handle(1) == "@ear"
+        assert [n.text.clone() for n in m.notes] == ["@ear is not here", "I lost @ear"]
+    }
+    assert in_words(base, mine) == "Renamed Eye to Ear" && in_words(base, made(base, [.Resubject { subject: core.Subject { name: "Tom", ..base.subjects[0].clone() } }])) == "Renamed Cat to Tom"
+}
+
+test "two new things with the same name at once" {
+    let base = made(core.Project {}, [.Add { object: point("a", 1.0) }])
+    let m = merge(base, made(base, [.Add { object: point("Eye", 1.0) }]), made(base, [.Add { object: point("Eye", 2.0) }]))
+    assert m.handle(2) == "@eye" && m.handle(3) == "@eye2"
+}
+
+test "the ranges something is limited to, from both" {
+    let clip: fn(str, u64) -> core.Command = { name, first => .Clip { clip: core.Clip { id: 0, name: name.clone(), first, last: first + 5 } } }
+    let base = made(core.Project {}, [topic("Cat", ""), words_at(1, "x"), clip("a", 1)])
+    let theirs = made(base, [clip("b", 20)])
+    theirs = made(theirs, [.Resubject { subject: core.Subject { only: [3, 4], ..theirs.subjects[0].clone() } }])
+    // My own new range has the number of theirs.
+    let m = merge(base, made(base, [clip("mine", 40)]), theirs)
+    assert [r.name.clone() for r in m.limits(1)] == ["a", "b"] && m.ranges.len() == 3
+    assert merge(base, made(base, [.Unclip { id: 3 }]), theirs).subjects[0].only == [4]
+    assert in_words(theirs, made(theirs, [.Unclip { id: 3 }])) == "Deleted the range a"
+}

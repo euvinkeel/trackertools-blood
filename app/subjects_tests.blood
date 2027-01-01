@@ -97,7 +97,7 @@ test "an object becomes a subject with itself in it" {
     let a = noted()
     let id = a.add(point("Ball"))
     a.on(.Subject { what: .From { id } })
-    assert a.h_.now.subjects[2] == (core.Subject { id: id + 1, name: "Ball", uses: [id] }) && a.sub.open == .Some(id + 1) && a.on is .None
+    assert a.h_.now.subjects[2] == (core.Subject { id: id + 1, name: "Ball", uses: [id], handle: "ball2" }) && a.sub.open == .Some(id + 1) && a.on is .None
 }
 
 test "the open subject closes when someone takes it away, and another project starts without one" {

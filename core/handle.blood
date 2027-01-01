@@ -1,0 +1,181 @@
+/// `@` names: everything in a project has one, made from its name, so that a text can speak of it: `put @eye inside @head`.
+///
+/// A text holds the plain `@eye`. When something gets another name, `settle` changes it in every text.
+namespace core
+
+@derive(Copy, Eq, Show) pub enum Sort { Object, Subject, Note, Range }
+
+/// An `@` name in a text: its bytes `from` up to `to`, the name without the `@`, in small letters, and what it is. None: there is no such thing, or not any more.
+@derive(Eq, Show) pub struct Mention { pub from: u64, pub to: u64, pub name: str, pub id: Option<u64> = .None }
+
+/// Small letters and digits, and nothing else: `Left Eye!` gives `lefteye`.
+pub fn plain_name(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() { if in_name(c) { out.push_char(c) } }
+    out
+}
+/// Accents that stand beside their letter belong to it.
+priv fn in_name(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c >= 0x300 && c < 0x370 }
+
+priv fn digits(s: str) -> bool { if s.is_empty() { return false }; for c in s.chars() { if c < 48 || c > 57 { return false } }; true }
+/// Notes are called by their numbers, so nothing else can be.
+priv fn for_note(s: str) -> bool { s.starts_with("note") && digits(s[4..s.len()]) }
+
+/// Is `h` the name `base` with a number behind it?
+priv fn numbered(h: str, base: str) -> bool {
+    if h.len() <= base.len() || !h.starts_with(base) { return false }
+    let rest = h[base.len()..h.len()]
+    digits(rest) || rest.starts_with("-") && digits(rest[1..rest.len()])
+}
+/// `eye2`, and `paint1-2` where there is a number already.
+priv fn with_number(base: str, n: u64) -> str { let b = base.byte(base.len() - 1); if b >= 48 && b <= 57 { "$base-$n" } else { "$base$n" } }
+
+/// What something is called that no other thing has the name of.
+priv fn made(name: str, kind: str, id: u64) -> str { let s = plain_name(name); if s.is_empty() { "$kind$id" } else { s } }
+
+/// One thing with a name of its own: its number, what its `@` name is made from, and the one it has.
+priv struct Called { id: u64, base: str, has: str }
+
+priv fn called_so(p: Project) -> Vec<Called> {
+    let out: Vec<Called> = []
+    for o in p.objects { out.push(call(o.id, made(o.name, "object", o.id), o.handle)) }
+    for s in p.subjects { out.push(call(s.id, made(s.name, "subject", s.id), s.handle)) }
+    for r in p.ranges { out.push(call(r.id, made(r.name, "range", r.id), r.handle)) }
+    out
+}
+priv fn call(id: u64, base: str, stored: str) -> Called { Called { id, base: base.clone(), has: if numbered(stored, base) { stored.clone() } else { base.clone() } } }
+
+/// Everything with its `@` name, without the `@`: objects, subjects, ranges and notes, each in the order of their list.
+pub fn Project.handles(p: Project) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = [(c.id, c.has.clone()) for c in called_so(p)]
+    for n in p.notes { out.push((n.id, "note${n.id}")) }
+    out
+}
+
+/// The `@` name of a thing, with the `@`. "" if it isn't there.
+pub fn Project.handle(p: Project, id: u64) -> str { if p.sort_of(id) is .Some(_) { for h in p.handles() { if h.0 == id { return "@${h.1}" } } }; "" }
+
+/// What has this `@` name, with or without the `@`, in any letters.
+pub fn Project.called(p: Project, name: str) -> Option<u64> { let n = std.text.lower(name.trim()); who(p.handles(), if n.starts_with("@") { n[1..n.len()].clone() } else { n.clone() }) }
+
+priv fn who(all: [(u64, str)], name: str) -> Option<u64> { for h in all { if h.1 == name { return .Some(h.0) } }; .None }
+
+pub fn Project.sort_of(p: Project, id: u64) -> Option<Sort> {
+    if p.index(id) is .Some(_) { .Some(.Object) } else if p.subject(id) is .Some(_) { .Some(.Subject) } else if p.range(id) is .Some(_) { .Some(.Range) } else if p.note(id) is .Some(_) { .Some(.Note) } else { .None }
+}
+
+/// The `@` names in a text, in order. An `@` in the middle of a word, as in an address, is none.
+pub fn Project.mentions(p: Project, text: str) -> Vec<Mention> { if text.contains("@") { found(p.handles(), text) } else { [] } }
+
+priv fn found(all: [(u64, str)], text: str) -> Vec<Mention> {
+    let out: Vec<Mention> = []
+    let (at, before) = (0u64, false)
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let from = at
+        at += c.len
+        if c.c != 64 || before { before = in_name(c.c) || c.c == 64 || c.c == 95; continue }
+        while at < text.len() { let d = std.text.decode_char(text, at); if !in_name(d.c) { break }; at += d.len }
+        if at == from + 1 { before = true; continue }
+        before = false
+        let name = std.text.lower(text[from + 1..at])
+        // `@paint1-2`, if there is one. Otherwise the rest is just text.
+        let end = at
+        if end < text.len() && text.byte(end) == 45 {
+            end += 1
+            while end < text.len() && text.byte(end) >= 48 && text.byte(end) <= 57 { end += 1 }
+            let long = std.text.lower(text[from + 1..end])
+            if end > at + 1 && who(all, long) is .Some(_) { name = long; at = end }
+        }
+        out.push(Mention { from, to: at, id: who(all, name), name })
+    }
+    out
+}
+
+/// Gives two things of the same name different `@` names: the later one gets a number, and keeps it whatever happens to the other. Then every text that spoke of something in `was` by its old `@` name gets the new one.
+pub fn Project.settle(mut p: Project, was: Project) {
+    let old = called_so(was)
+    let all = called_so(p)
+    let same = old.len() == all.len()
+    if same { for i in 0..all.len() { if old[i].id != all[i].id || old[i].has != all[i].has { same = false; break } } }
+    // Nothing got another name. In a project just read, two may still have the same.
+    if same && p != was { return }
+    // Who had its name before keeps it, then whoever has had a number, then the lower number.
+    let had = was.handles()
+    let rank: fn([(u64, str)], Called) -> u64 = { had, c => let new: u64 = if who_is(had, c.id) == c.has { 0 } else { 2 }; new + (if c.has == c.base { 1 } else { 0 }) }
+    let order: Vec<(u64, u64, u64)> = [(rank(had, all[i]), all[i].id, i) for i in 0..all.len()]
+    order.sort()
+    let taken: Vec<str> = []
+    for o in order {
+        let c = all[o.2].clone()
+        let h = c.has.clone()
+        let n: u64 = 2
+        if taken.contains(h) || for_note(h) { h = with_number(c.base, n); while taken.contains(h) { n += 1; h = with_number(c.base, n) } }
+        taken.push(h.clone())
+        let keep = if h == c.base { "" } else { h.clone() }
+        if p.index(c.id) is .Some(i) { if p.objects[i].handle != keep { p.objects[i].handle = keep } }
+        else if p.subject(c.id) is .Some(i) { if p.subjects[i].handle != keep { p.subjects[i].handle = keep } }
+        else if p.range(c.id) is .Some(i) { if p.ranges[i].handle != keep { p.ranges[i].handle = keep } }
+    }
+    let now = p.handles()
+    let moved = false
+    for h in had { let n = who_is(now, h.0); if !n.is_empty() && n != h.1 { moved = true } }
+    if !moved { return }
+    for i in 0..p.subjects.len() { if p.subjects[i].about.contains("@") { p.subjects[i].about = reworded(p.subjects[i].about, had, now) } }
+    for i in 0..p.notes.len() { if p.notes[i].text.contains("@") { p.notes[i].text = reworded(p.notes[i].text, had, now) } }
+}
+
+priv fn who_is(all: [(u64, str)], id: u64) -> str { for h in all { if h.0 == id { return h.1.clone() } }; "" }
+
+priv fn reworded(text: str, had: [(u64, str)], now: [(u64, str)]) -> str {
+    let out = ""
+    let at: u64 = 0
+    for m in found(had, text) {
+        let .Some(id) = m.id else { continue }
+        let new = who_is(now, id)
+        if new.is_empty() || new == m.name { continue }
+        out.push(text[at..m.from])
+        out.push("@$new")
+        at = m.to
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// The `@` name being typed in `text` when the keys are at byte `caret`: from its `@` up to there. None if it isn't one.
+pub fn naming(text: str, caret: u64) -> Option<(u64, u64)> {
+    if caret > text.len() || !text.is_char_boundary(caret) { return .None }
+    let at = caret
+    while at > 0 {
+        let p = std.text.char_start_before(text, at)
+        let c = std.text.decode_char(text, p).c
+        if c == 64 {
+            if p > 0 { let b = std.text.decode_char(text, std.text.char_start_before(text, p)).c; if in_name(b) || b == 64 || b == 95 { return .None } }
+            return .Some((p, caret))
+        }
+        if !in_name(c) && c != 45 { return .None }
+        at = p
+    }
+    .None
+}
+
+/// Where the keys are after `was` became `now`: behind what is new.
+pub fn caret_after(was: str, now: str) -> u64 {
+    let most = std.num.min(was.len(), now.len())
+    let (head, tail) = (0u64, 0u64)
+    while head < most && was.byte(head) == now.byte(head) { head += 1 }
+    while tail < most - head && was.byte(was.len() - 1 - tail) == now.byte(now.len() - 1 - tail) { tail += 1 }
+    let at = now.len() - tail
+    while at < now.len() && !now.is_char_boundary(at) { at += 1 }
+    at
+}
+
+/// `text`, which speaks of things by their names in `was`, with their names in `now`.
+pub fn said_now(text: str, was: Project, now: Project) -> str { if text.contains("@") { reworded(text, was.handles(), now.handles()) } else { text.clone() } }
+
+/// The ranges a subject or a note is limited to. A note without any of its own has its subject's. Empty: the whole video.
+pub fn Project.limits(p: Project, id: u64) -> Vec<Clip> {
+    let ids: Vec<u64> = if p.subject(id) is .Some(i) { p.subjects[i].only.clone() } else if p.note(id) is .Some(k) { p.notes[k].only.clone() } else { [] }
+    if ids.is_empty() && p.note(id) is .Some(k) { return if p.subject(p.notes[k].of) is .Some(_) { p.limits(p.notes[k].of) } else { [] } }
+    [r.clone() for r in p.ranges if ids.contains(r.id)]
+}

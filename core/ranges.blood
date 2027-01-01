@@ -2,7 +2,7 @@
 namespace core
 
 /// Frames `first` up to and including `last`.
-@derive(Eq, Show, std.Json) pub struct Clip { pub id: u64, pub name: str = "", pub first: u64 = 0, pub last: u64 = 0 }
+@derive(Eq, Show, std.Json) pub struct Clip { pub id: u64, pub name: str = "", pub first: u64 = 0, pub last: u64 = 0, pub handle: str = "" }
 
 pub fn Project.range(p: Project, id: u64) -> Option<u64> {
     for i in 0..p.ranges.len() { if p.ranges[i].id == id { return .Some(i) } }
@@ -31,6 +31,28 @@ pub fn Project.range_beside(p: Project, head: u64, back: bool) -> Option<u64> {
     let out: Option<u64> = .None
     for i in 0..p.ranges.len() { if back && p.ranges[i].first < head { out = .Some(i) }; if !back && out is .None && p.ranges[i].first > head { out = .Some(i) } }
     out
+}
+
+/// Which row each of these is in, so that no two in a row lie over each other. They are in order.
+pub fn rows_apart(all: [Clip]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    // The last frame that is taken in each row.
+    let ends: Vec<u64> = []
+    for c in all {
+        let row = ends.len()
+        for k in 0..ends.len() { if ends[k] < c.first { row = k; break } }
+        if row == ends.len() { ends.push(c.last) } else { ends[row] = c.last }
+        out.push(row)
+    }
+    out
+}
+
+/// The ranges that no subject and no note is limited to: they matter for everything.
+pub fn Project.free_ranges(p: Project) -> Vec<Clip> {
+    let taken: Vec<u64> = []
+    for s in p.subjects { for u in s.only { taken.push(u) } }
+    for n in p.notes { for u in n.only { taken.push(u) } }
+    [r.clone() for r in p.ranges if !taken.contains(r.id)]
 }
 
 /// `Clip 3`: the first number no range has.

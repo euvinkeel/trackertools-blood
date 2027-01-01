@@ -1,0 +1,127 @@
+namespace app
+
+priv fn told_of(a: App) -> str { a.h_.now.subjects[0].about.clone() }
+priv fn at_rest(name: str) -> core.Object { core.Object { id: 0, name: name.clone(), first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 500.0, y: 350.0 } }], kind: .Point } }
+/// `noted` with two objects and a range, and the first subject open: what is said about it is at 146 points.
+priv fn spoken() -> Desked {
+    let a = noted()
+    let _ = a.add(at_rest("Left eye"))
+    let _ = a.add(at_rest("Ear"))
+    let _ = a.do(.Clip { clip: core.Clip { id: 0, name: "Intro", first: 10, last: 20 } })
+    a.on = .None
+    a.on(.Subject { what: .Open { id: 1 } })
+    let d = desked(move a)
+    d.clicks((d.s.a.vw - 100.0, 146.0))
+    d
+}
+
+test "an @ opens the list, typing narrows it, and Enter puts the name there" {
+    let d = spoken()
+    d.types("Put it on @")
+    assert d.s.a.names().len() == 7 && d.s.a.names()[0] == 6
+    d.types("le")
+    assert d.s.a.names() == [6]
+    d.key(.Enter)
+    assert told_of(d.s.a) == "Put it on @lefteye " && d.s.a.names().is_empty() && !d.s.a.sub.turned
+    // Typing goes on behind it. Up goes round to the last one, and Tab takes it too.
+    d.types("in @e")
+    let all = d.s.a.names()
+    assert all.len() > 1 && all[0] == 7
+    d.key(.Up)
+    d.key(.Down)
+    d.key(.Tab)
+    d.types("now")
+    assert told_of(d.s.a) == "Put it on @lefteye in @ear now" && d.s.a.sub.open == .Some(1)
+    d.key(.Enter)
+    assert d.s.a.sub.turned
+    // All of it is one step.
+    d.ctrl(122u32)
+    assert told_of(d.s.a) == ""
+}
+
+test "the list stays out of the way of an @ that is meant otherwise" {
+    let d = spoken()
+    d.types("mail me@")
+    assert d.s.a.names().is_empty()
+    d.types("x at @ 5 or @zzq")
+    assert d.s.a.names().is_empty() && told_of(d.s.a) == "mail me@x at @ 5 or @zzq"
+    d.types(" @i")
+    assert !d.s.a.names().is_empty()
+    // Escape closes only the list, and it stays closed for this one.
+    d.key(.Escape)
+    d.types("n")
+    assert d.s.a.names().is_empty() && d.s.a.sub.open == .Some(1)
+    d.types(" @i")
+    assert d.s.a.names() == [8] || d.s.a.names()[0] == 8
+    d.key(.Enter)
+    assert told_of(d.s.a).ends_with("@in @intro ")
+}
+
+test "a new note's words take names, by mouse too, and the list has room wherever the box is" {
+    for y in [200.0f64, 700.0] {
+        let d = spoken()
+        d.key(.Enter)
+        d.boxes(400.0, y)
+        d.types("like @")
+        let .Some(r) = d.s.a.names_at() else { assert false; return }
+        assert r.1 >= 0.0 && r.1 + r.3 <= d.s.a.room() && d.s.a.on_draft(r.0 + 5.0, r.1 + 5.0)
+        // The second row.
+        let id = d.s.a.names()[1]
+        d.clicks((d.s.a.left_() + r.0 + 60.0, TOP + r.1 + 4.0 + 36.0))
+        assert d.s.a.words_at(.Draft) == "like ${d.s.a.h_.now.handle(id)} " && d.s.a.names_at() is .None
+        d.key(.Enter)
+        assert d.s.a.h_.now.notes[3].text == "like ${d.s.a.h_.now.handle(id)}"
+    }
+}
+
+test "a mention goes to what it means, and an @ name can be copied" {
+    let d = spoken()
+    d.s.a.on(.Mention { what: .Go { id: 6 } })
+    assert d.s.a.on == .Some(6) && d.s.a.sub.open == .Some(1)
+    d.s.a.on(.Mention { what: .Go { id: 8 } })
+    assert d.s.a.clips.on == .Some(8) && d.s.a.player.head() == 10
+    d.s.a.on(.Mention { what: .Go { id: 4 } })
+    assert d.s.a.noting.on == .Some(4)
+    d.s.a.on(.Mention { what: .Go { id: 2 } })
+    assert d.s.a.sub.open == .Some(2)
+    d.s.a.on(.Mention { what: .Copy { id: 2 } })
+    assert d.s.a.noting.text == "@endofthebinoculars" && d.s.a.asks.contains(Ask.Tell)
+}
+
+test "a text breaks into lines, and only what there is has a colour" {
+    let d = spoken()
+    let v = ui.View.new<Msg>(64, 800.0, 600.0)
+    let text = "one two @ear three @gone four @lefteye"
+    let lines = lines_of(mut v, text, d.s.a.h_.now.mentions(text), 90.0)
+    let whole = ""
+    let ids: Vec<u64> = []
+    for l in lines { let long = 0.0; for p in l { whole.push(p.text); long += p.long; if p.id is .Some(id) { ids.push(id) } }; assert long <= 96.0 }
+    assert whole.replace(" ", "") == text.replace(" ", "") && ids == [7, 6] && lines.len() > 1
+}
+
+test "a subject is limited to ranges, and its notes go by it" {
+    let d = spoken()
+    let a = std.mem.replace(mut d.s.a, opened())
+    a.on(.Limit { what: .More { of: 1 } })
+    assert a.limiting == .Some(1)
+    a.on(.Limit { what: .Set { of: 1, to: 8, on: true } })
+    assert a.h_.now.subjects[0].only == [8] && a.limiting is .None && a.counts_in(8)
+    assert a.prompt(0).contains(" Only frames 10 to 20 (@intro) matter to me for this: work there and nowhere else. I am")
+    // In to Out becomes a range, as one step with it.
+    a.on(.Clip { what: .Clear })
+    let _ = a.do(.Between { at: .Some((40, 50)) })
+    a.on(.Limit { what: .Keep { of: 3 } })
+    assert a.h_.now.ranges.len() == 2 && a.h_.now.notes[0].only == [9] && a.h_.now.subjects[0].only == [8]
+    a.on(.Undo)
+    assert a.h_.now.ranges.len() == 1 && a.h_.now.notes[0].only.is_empty()
+    a.on(.Redo)
+    // The note's own count while it is in hand.
+    a.on(.Note { what: .Go { id: 3 } })
+    assert a.counts_in(9) && !a.counts_in(8)
+    a.on(.Limit { what: .Set { of: 3, to: 9, on: false } })
+    assert a.counts_in(8) && a.h_.now.notes[0].only.is_empty()
+    a.on(.Clip { what: .Drop { id: 8 } })
+    assert a.h_.now.subjects[0].only.is_empty()
+    a.on(.Undo)
+    assert a.h_.now.subjects[0].only == [8]
+}

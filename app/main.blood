@@ -31,29 +31,39 @@ pub fn main() -> u8 {
         let first = if args.len() > 0 && !args[0].starts_with("--") { args[0].replace("\\", "/") } else { "" }
         // The path is kept, so it has to be a whole one.
         if !first.is_empty() && !first.contains(":") && !first.starts_with("/") { first = "${(std.sys.cwd() catch { std.sys.IoError { .. } => "." }).replace("\\", "/")}/$first" }
-        let next: Option<Going> = .Some(if store.is_file(first) { Going {} } else { Going { video: first.clone() } })
+        let filed = store.is_file(first) || store.is_parcel(first)
+        let next: Option<Going> = .Some(if filed { Going {} } else { Going { video: first.clone() } })
         let none = video.Tools { ffmpeg: "", ffprobe: "" }
         let tools = video.find_tools(root) ?? none
         a.trouble = damaged
         // The first time, or while there is nothing to read videos with.
         a.setup = tools == none || !video.there("$root/settings.txt") && !brain.there() && first.is_empty() && !check.on
         // A project file is opened from the start screen, where there is a window to ask for its video in. So is everything, once it can be.
-        if store.is_file(first) || tools == none && !first.is_empty() { a.to = .Some(first); next = .Some(Going {}) }
+        if filed || tools == none && !first.is_empty() { a.to = .Some(first); next = .Some(Going {}) }
         let till = std.sync.Mutex.new(Till {})
         defer { let _ = std.sync.Mutex.into_inner(move till) }
         let run = std.sync.Mutex.new(render.Run {})
         defer { let _ = std.sync.Mutex.into_inner(move run) }
+        let depot = std.sync.Mutex.new(Depot {})
+        defer { let _ = std.sync.Mutex.into_inner(move depot) }
+        let load = std.sync.Mutex.new(store.Load {})
+        defer { let _ = std.sync.Mutex.into_inner(move load) }
         scope {
             let on = puppet.on
             let maker = fork { deliver(till, run) }
+            let carrier = fork { haul(depot, load) { p => win.free_space(p) } }
             let ear = fork { listen_in(on, lines) }
             let helper = fork { kit.run(box, place) }
             while next is .Some(way) {
                 if tools == none { tools = video.find_tools(root) ?? none }
-                next = session(mut r, mut a, mut check, mut puppet, lines, way, tools, root, brain, mut shop, box, place.mcp, mut door, till, run)
+                next = session(mut r, mut a, mut check, mut puppet, lines, way, tools, root, brain, mut shop, box, place.mcp, mut door, till, run, depot, load)
             }
             // The window is gone, but what was started can still be finished.
             if a.sending() && !puppet.on && win.sure("An export isn't finished yet. Finish it before trackertools closes?") { while a.sending() { a.jobs_along(till, run, std.sys.Clock.now()); video.nap(100) } }
+            if a.moving.on && a.moving.packing && !puppet.on && win.sure("${a.moving.name} isn't finished yet. Finish it before trackertools closes?") { while a.moving.on { a.parcel_news(depot, load); video.nap(100) } }
+            depot.with { mut d => d.stop = true }
+            load.with { mut l => l.stop = true }
+            carrier.join_ok()
             till.with { mut t => t.stop = true }
             run.with { mut q => q.stop = true }
             maker.join_ok()
@@ -66,7 +76,7 @@ pub fn main() -> u8 {
 }
 
 /// One open video, from opening it until another is opened or the window closes.
-fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store, box: std.sync.Mutex<kit.Board>, mcp: str, mut door: win.Door, till: std.sync.Mutex<Till>, run: std.sync.Mutex<render.Run>) -> Option<Going>
+fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store, box: std.sync.Mutex<kit.Board>, mcp: str, mut door: win.Door, till: std.sync.Mutex<Till>, run: std.sync.Mutex<render.Run>, depot: std.sync.Mutex<Depot>, load: std.sync.Mutex<store.Load>) -> Option<Going>
     needs { ui.WindowHost, win.Os, win.Mine, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let path = way.video.clone()
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty(), most: a.settings.room * 1_000_000_000 })
@@ -126,6 +136,8 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     if unread is .Some(_) || !a.home { a.trouble = unread }
     let next: Option<Going> = .None
     let places = "$root/proxies"
+    // The owner's own folder.
+    let user = (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/")
     let size = a.settings.size
     let quiet: Option<str> = if puppet.on { .Some(puppet.sound.clone()) } else { .None }
     scope {
@@ -157,9 +169,10 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             a.guests_along(shop.dir, std.sys.Clock.now())
             a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
             a.jobs_along(till, run, std.sys.Clock.now())
+            a.parcel_along(mut shop, depot, load, board, if puppet.on { "" } else if a.moving.from.is_empty() { "" } else { room_in(user) })
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if a.setup || a.sending() || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
+            r.set_idle_wait_ms(if a.setup || a.sending() || a.moving.on || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
             if !puppet.turn(a, mut r, lines) { break }
             let came: Option<str> = if puppet.on { puppet.let_go() } else { door.dropped() }
             if came is .Some(file) { a.dropped(file) }
@@ -210,7 +223,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                         let text = a.noting.text.clone()
                         let ok = false
                         if puppet.on { puppet.copied = text; ok = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(text) } }
-                        if ok { a.note = "Copied. Paste it into a chat with your agent." } else { a.trouble = .Some("Windows didn't let it be copied. Try again.") }
+                        if ok { a.note = if a.noting.text.starts_with("@") { "Copied ${a.noting.text}" } else { "Copied. Paste it into a chat with your agent." } } else { a.trouble = .Some("Windows didn't let it be copied. Try again.") }
                     }
                     .Projects => a.binder.all = store.sisters(root, path)
                     .Fresh => if !path.is_empty() {
@@ -223,12 +236,13 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                     .Twin => if !path.is_empty() { next = .Some(Going { video: path.clone(), like: shop.dir.clone() }); a.again = false }
                     .Other { n } => if !path.is_empty() { next = .Some(Going { video: path.clone(), n }); a.again = false }
-                    .Keep => if a.doc.file.is_empty() { a.ask_new(mut puppet, (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/")) } else { a.doc.asked = true }
-                    .KeepAs => a.ask_new(mut puppet, (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/"))
+                    .Keep => if a.doc.file.is_empty() { a.ask_new(mut puppet, user) } else { a.doc.asked = true }
+                    .KeepAs => a.ask_new(mut puppet, user)
+                    .Parcel => a.ask_parcel(mut puppet, if puppet.on { "" } else { room_in(user) })
                     .Home => { a.look_back(root); a.home = true }
                     .Go => if std.mem.replace(mut a.to, .None) is .Some(to) { next = a.way_to(mut puppet, shop.held, root, to); a.again = false }
                     .Open => {
-                        match puppet.pick("Videos and projects", "*${store.ENDING};${win.VIDEOS}") {
+                        match puppet.pick("Videos and projects", "*${store.ENDING};*${store.PARCEL};${win.VIDEOS}") {
                             .Chosen { path: p } => { next = a.way_to(mut puppet, shop.held, root, p.replace("\\", "/")); a.again = false }
                             .Cancelled => {}
                             .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }

@@ -57,6 +57,8 @@ namespace core
     pub locked: bool = false
     /// The AI agent that made it, or "" for the owner.
     pub by: str = ""
+    /// Its `@` name, where that isn't just made from its name because something else had it first. See `settle`.
+    pub handle: str = ""
 }
 
 /// What is being tracked, whatever it is: `End of the binoculars`, `Player`. It has no place of its own. It holds together all that is known about the thing: its objects, and the notes about it. An agent takes on the whole of it.
@@ -72,6 +74,9 @@ namespace core
     /// Done, and what the agent said about it.
     pub done: bool = false
     pub said: str = ""
+    /// The numbers of the ranges it is about. Empty: the whole video.
+    pub only: Vec<u64> = []
+    pub handle: str = ""
 }
 
 /// A box on one frame, and words about it.
@@ -87,6 +92,8 @@ namespace core
     pub text: str = ""
     /// The agent that made it, or "" for the owner.
     pub by: str = ""
+    /// The numbers of the ranges it is about. Empty: those of its subject.
+    pub only: Vec<u64> = []
 }
 
 @derive(Eq, Show, std.Json) pub struct Project {
@@ -139,7 +146,7 @@ pub fn Project.notes_of(p: Project, id: u64) -> Vec<Note> {
 /// The name of an object or a subject, or "".
 pub fn Project.name_of(p: Project, id: u64) -> str { if p.index(id) is .Some(i) { p.objects[i].name.clone() } else if p.subject(id) is .Some(k) { p.subjects[k].name.clone() } else { "" } }
 
-/// Lets go of what isn't there any more: in subjects, things that are gone, and notes about subjects that are gone.
+/// Lets go of what isn't there any more: in subjects, things that are gone, notes about subjects that are gone, and ranges that are gone.
 pub fn Project.tidy(mut p: Project) {
     for i in 0..p.subjects.len() {
         let left: Vec<u64> = []
@@ -149,6 +156,9 @@ pub fn Project.tidy(mut p: Project) {
     let all: Vec<u64> = [s.id for s in p.subjects]
     p.notes.retain { n => all.contains(n.of) }
     in_order(mut p.ranges)
+    let spans: Vec<u64> = [r.id for r in p.ranges]
+    for i in 0..p.subjects.len() { if !p.subjects[i].only.is_empty() { p.subjects[i].only.retain { u => spans.contains(u) } } }
+    for i in 0..p.notes.len() { if !p.notes[i].only.is_empty() { p.notes[i].only.retain { u => spans.contains(u) } } }
 }
 
 /// What this object is inside of.
@@ -224,5 +234,7 @@ pub fn Project.read(text: str) -> Option<Project> {
         q.notes[i].of = q.next
         q.next += 1
     }
+    // Before 0.20 two things could have the same `@` name.
+    q.settle(q.clone())
     .Some(move q)
 }

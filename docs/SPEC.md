@@ -222,12 +222,17 @@ One function answers "where is this object on this frame?" The viewport, timelin
 
 **A project file.** Save as puts everything in one file, `Name.trackertools`: the project, its takes and its tracks, but not the video or added images. It is offered in `Documents/Trackertools`, one folder for all of them. From then on the app works on that file and keeps it up to date by itself. The video's own automatic project stays as it was. The file has a folder of its own in `projects`, where work is saved at once; the file follows a few seconds later, on Ctrl+S and on closing. If the file was changed elsewhere, the file wins and the work here is kept beside it. A file that was changed or removed while open is only written again after Ctrl+S. If the video isn't at its old place, it is looked for beside the file, then asked for once. A file from a newer version is refused and left alone.
 
+**Everything in one zip.** "Pack to send, with the video" (the project's menu, the right-click menu, Ctrl+K) makes `Name.zip`: the project file, the original video and the added pictures, as they are. Nothing in it says where things were on your computer. Someone drops the zip on trackertools, and it is unpacked to `Documents/Trackertools/Name` and opened as you left it. Unzipped by hand it works too: the project file finds its video and pictures beside it, and the video plays without trackertools. The same zip opened again is the same project, unless it was changed since; then it gets a folder of its own, so nothing is written over. Pictures that can't be found are left out, and it says so. Zips may be larger than 4 GB **[measured: 4.4 GB packed in 4 seconds, and opened again]**.
+
 **Ranges.** A long recording has a few good moments. Set In and Out, press R, and that is a range, with a name: "Clip 1", until you call it something else. Ranges are thin bars right under the ruler, and take no room while there are none.
 
 - A click makes a range the current one: In and Out are set to it, and the playhead goes to its start. So new paint and patterns are tracked on it, and an export has its frames. A double click also fits the timeline to it.
 - Its ends can be dragged. If it is the current one, In and Out go along.
 - With nothing selected, the details list all ranges. Going from one to the next is one step of undo, however many there were.
 - Agents are told the ranges, as what matters in the video, and can add one if you ask for it.
+- Ranges that overlap lie under each other, in as many rows as it takes.
+- A range can belong to a subject or a note: "Only in" says so, and it can name several. An agent is then told to work on those frames and nowhere else. They stand out on the timeline while that subject or note is open.
+- "Each range" in an export means those of the subject or note it is about. Without any, it means the ranges that belong to nobody, and if there are none of these either, all of them.
 
 ---
 
@@ -363,6 +368,7 @@ tt track clip.ttp --object car
 - **Changes meet.** Each one's changes are merged into what the others saved, object by object, pin by pin. If two change the same pin, the later one counts.
 - **Everyone's own undo.** Undo takes back your own last change. What others did in the meantime stays. To take back something an agent did, use Take back on its card.
 - **Subjects and their annotations.** A subject is what is being tracked, whatever it is: "End of the binoculars", "Player". It has a name and no place of its own. Its annotation is all that is known about it: notes (a box on a frame, with words), and references to anything in the project, such as a rough sketch that says about where it is. While a subject is open, what you make joins it. "Copy prompt" gives a text to paste into any chat. It is short, because the agent reads the annotation itself, as it is at that moment, pictures included. An agent takes on a whole subject, puts what it makes into it, and marks it done with one sentence.
+- **Names with an @.** Everything in a project has a short name of its own: `@eye`, `@intro`, `@note7`. It comes from its name, in small letters and without spaces, with a number if two would be the same. Type @ in a note or in what a subject says, and a list offers them. The text stays plain text. If you rename a thing, the texts change along, in the same step of undo. Agents read what each one is, and can use these names with every tool.
 - **Guesses.** A pin can be marked as a guess, for where the thing can't be seen. Guessed stretches look different on the picture and the timeline. The exports have them, because somebody worked them out; what they leave out is where a tracker itself was unsure.
 
 **Connecting one.** The setup screen lists Codex, Antigravity and Cursor if they are on the computer, each with a Connect button. It adds one entry to that program's own list of servers, changes nothing else there, and keeps a copy of the file from before. For any other agent, "Copy instructions" gives a text to paste into a chat: it says how to connect, and where the guide is (`docs/AGENTS-GUIDE.md`, which every copy of the app brings along).

@@ -12,16 +12,28 @@ pub fn is_file(path: str) -> bool { path.len() > ENDING.len() && std.text.ends_w
 /// Windows doesn't tell big and small letters apart.
 pub fn same_file(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
 priv fn folder_of(root: str, file: str) -> str { "$root/projects/${core.fingerprint("file|${std.text.ascii_lower_str(file)}")}" }
-priv fn there(path: str) -> bool needs { std.sys.Fs } { !path.is_empty() && (std.sys.Fs.exists(path) ?? false) }
+fn there(path: str) -> bool needs { std.sys.Fs } { !path.is_empty() && (std.sys.Fs.exists(path) ?? false) }
 priv fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None } }
-priv fn long(path: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 } }
+fn long(path: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 } }
 priv fn project_in(dir: str) -> Option<core.Project> needs { std.sys.Fs } { core.Project.read(std.sys.Fs.read_text("$dir/$PROJECT") catch { _ => "" }) }
 
 /// A video where the project says it is, or else beside the project file.
 fn find_video(file: str, video: str) -> Option<str> needs { std.sys.Fs } {
-    if there(video) { return .Some(video.clone()) }
-    let near = "${file[0..last(file, 47u8) ?? 0]}${name_of(video)}"
-    if !video.is_empty() && there(near) { .Some(near) } else { .None }
+    // A bare name, as in a packed project, is only looked for there.
+    if video.contains("/") && there(video) { return .Some(video.clone()) }
+    beside(file, video)
+}
+priv fn beside(file: str, other: str) -> Option<str> needs { std.sys.Fs } {
+    let near = "${file[0..last(file, 47u8) ?? 0]}${name_of(other)}"
+    if !other.is_empty() && there(near) { .Some(near) } else { .None }
+}
+/// Added pictures that aren't where the project says are taken from beside its file, like its video.
+priv fn find_films(file: str, mut p: core.Project) needs { std.sys.Fs } {
+    for i in 0..p.objects.len() {
+        let .Media { file: at, w, h } = p.objects[i].kind else { continue }
+        if at.contains("/") && there(at) { continue }
+        if beside(file, at) is .Some(near) { p.objects[i].kind = .Media { file: near, w, h } }
+    }
 }
 
 /// What has to be known before a project file is opened. `Ask`: only its video is missing.
@@ -65,6 +77,9 @@ pub fn Store.open_file(root: str, file: str, video: str, now: u64, who: str) -> 
     }
     let stored = if project_in(dir) is .Some(p) { p.video } else { "" }
     let (s, p, trouble) = go_on(dir, video, now, who, !new)
+    // Both, so that only looking at a project changes nothing in its file.
+    find_films(file, mut p)
+    find_films(file, mut s.was)
     s.file = file.clone()
     s.held = held
     s.broken = s.broken || broken
@@ -100,10 +115,18 @@ priv fn put_in(dir: str, file: str, b: [u8], line: str, head: Head, at: [Place],
 }
 priv fn sum_in(h: Head) -> str { for p in h.parts { if p.name == PROJECT { return p.sum.clone() } }; "" }
 
-/// Everything in the folder that belongs in the file. `keys`: the traces the project uses, or all if None. Those that aren't here yet are fetched from the folder `from`.
-priv fn gather(dir: str, from: str, video: str, keys: Option<Vec<str>>) -> Option<(std.bytes.Bytes, str)> needs { std.sys.Fs } {
+/// Everything in the folder that belongs in the file. `keys`: the traces the project uses, or all if None. Those that aren't here yet are fetched from the folder `from`. `bags`: what lies beside it in a packed project, each with its name there and its path. The project then says only the names.
+fn gather(dir: str, from: str, video: str, keys: Option<Vec<str>>, bags: Vec<(str, str)>) -> Option<(std.bytes.Bytes, str)> needs { std.sys.Fs } {
     let text = std.sys.Fs.read("$dir/$PROJECT") catch { std.sys.IoError { .. } => return .None }
     let .Some(p) = core.Project.read(std.bytes.to_str(text) catch { std.Malformed { .. } => "" }) else { return .None }
+    if !bags.is_empty() {
+        p.video = video.clone()
+        for b in bags {
+            if p.video == b.1 { p.video = b.0.clone() }
+            for i in 0..p.objects.len() { if p.objects[i].kind is .Media { file, w, h } && file == b.1 { p.objects[i].kind = .Media { file: b.0.clone(), w, h } } }
+        }
+        text = std.bytes.of_str(p.text())
+    }
     let parts: Vec<(str, Vec<u8>)> = [(PROJECT.clone(), move text)]
     let takes: Vec<u64> = []
     for o in p.objects { if o.kind is .Sketch { strokes, .. } { for n in strokes { if !takes.contains(n) { takes.push(n) } } } }
@@ -153,7 +176,7 @@ pub fn send(dir: str, from: str, file: str, video: str, keys: Option<Vec<str>>, 
     let was = link_of(dir).head
     let at = now_in(file)
     if !must { match at { .Gone => return .Gone, .Closed => return .Failed, .Other => return .Changed, .Head { line } => if line != was { return .Changed } } }
-    let .Some(q) = gather(dir, from, video, keys) else { return .Failed }
+    let .Some(q) = gather(dir, from, video, keys, []) else { return .Failed }
     let (b, line) = q
     if at is .Head { line: l } && l == line && was == line { return .Same }
     try { std.sys.Fs.write_durable(file, b.view_of(), .Ordered)? } catch { std.sys.IoError { .. } => return .Failed }
@@ -162,7 +185,7 @@ pub fn send(dir: str, from: str, file: str, video: str, keys: Option<Vec<str>>, 
 
 /// Saves the project in folder `dir` as another file, and opens that. The first folder stays as it is. None: it can't be written.
 pub fn Store.save_as(root: str, dir: str, file: str, video: str, keys: Option<Vec<str>>, now: u64) -> Option<(Store, core.Project)> needs { std.sys.Fs, std.sys.Clock } {
-    let .Some(q) = gather(dir, "", video, keys) else { return .None }
+    let .Some(q) = gather(dir, "", video, keys, []) else { return .None }
     let (b, line) = q
     let to = folder_of(root, file)
     let .Whole { head, at, .. } = unpack(b.view_of()) else { return .None }

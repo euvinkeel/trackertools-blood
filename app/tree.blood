@@ -205,6 +205,7 @@ pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     a.clip_cmds(mut c)
     a.find_cmds(mut c)
     a.subject_cmds(mut c)
+    a.mention_cmds(mut c)
 }
 
 /// Every refresh: what was selected somewhere else comes into view, and a row held near the top or bottom scrolls the list.

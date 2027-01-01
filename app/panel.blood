@@ -50,6 +50,7 @@ priv fn video_settings(a: App, mut v: ui.View<Msg>, long: f64) {
     setting(a, mut v, "glow", "Contrast", percent(a.settings.glow), .Glow, long)
     rule(mut v, "r20", long)
     action(mut v, "export", "Export a video…", a.key_of("out.video"), long, .Out_ { what: .Open })
+    action(mut v, "parcel", "Pack to send, with the video…", "", long, .Parcel)
     action(mut v, "more", "All settings and keys", a.key_of("window.settings"), long, .Find { what: .Settings })
 }
 
@@ -66,6 +67,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
             v.on_key(.Enter, ui.Mods {}, .Named)
         }
     }
+    handle_line(a, mut v, id, long)
     // Jev's own settings say what it follows.
     if !(kind is .Jev { .. }) && a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
     if a.within != .Some(id) { action(mut v, "into", "Go inside", a.key_of("object.in"), long, .Into) } else { action(mut v, "leave", "Go out", a.key_of("object.out"), long, .Up) }

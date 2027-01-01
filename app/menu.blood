@@ -27,6 +27,7 @@ fn App.menu_items(a: App, m: Menu) -> Vec<Item> {
         if a.painted() is .Some(_) { out.push(item("Track both ways", "track.both", .Along { back: true, on: true })) }
         out.push(item(if hidden { "Show" } else { "Hide" }, "", .Hide { id }))
         out.push(item(if locked { "Unlock" } else { "Lock" }, "", .Lock { id }))
+        out.push(item("Copy its @ name", "", .Mention { what: .Copy { id } }))
         out.push(gap())
         out.push(item("Delete", "object.delete", .Delete))
         return out
@@ -38,6 +39,7 @@ fn App.menu_items(a: App, m: Menu) -> Vec<Item> {
     out.push(item("Out point here", "time.out", .Out))
     if a.in_to_out() is .Some(_) { out.push(item("Clear In and Out", "time.clear", .Clip { what: .Clear })) }
     out.push(gap())
+    out.push(item("Pack to send…", "file.parcel", .Parcel))
     out.push(item("Show in folder", "out.folder", .Reveal))
     out
 }

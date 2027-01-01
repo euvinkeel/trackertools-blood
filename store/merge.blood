@@ -51,6 +51,8 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
     }
     q.objects = q.sorted()
     q.tidy()
+    // What one of us wrote about something the other gave a new name.
+    q.settle(base)
     q
 }
 
@@ -89,9 +91,10 @@ fn renumber(mut p: core.Project, id: u64, to: u64) {
     for i in 0..p.subjects.len() {
         if p.subjects[i].id == id { p.subjects[i].id = to }
         for k in 0..p.subjects[i].uses.len() { if p.subjects[i].uses[k] == id { p.subjects[i].uses[k] = to } }
+        for k in 0..p.subjects[i].only.len() { if p.subjects[i].only[k] == id { p.subjects[i].only[k] = to } }
     }
     for i in 0..p.ranges.len() { if p.ranges[i].id == id { p.ranges[i].id = to } }
-    for i in 0..p.notes.len() { if p.notes[i].id == id { p.notes[i].id = to }; if p.notes[i].of == id { p.notes[i].of = to } }
+    for i in 0..p.notes.len() { if p.notes[i].id == id { p.notes[i].id = to }; if p.notes[i].of == id { p.notes[i].of = to }; for k in 0..p.notes[i].only.len() { if p.notes[i].only[k] == id { p.notes[i].only[k] = to } } }
 }
 
 /// Is there anything with this number?
@@ -115,13 +118,14 @@ priv fn subjects(base: core.Project, mine: core.Project, theirs: core.Project) -
         match theirs.subject(m.id) {
             .Some(k) => if was is .Some(i) {
                 let (b, t) = (base.subjects[i].clone(), theirs.subjects[k].clone())
-                if m.name == b.name { q.name = t.name.clone() }
-                if m.about == b.about { q.about = t.about.clone() }
+                if m.name == b.name { q.name = t.name.clone(); q.handle = t.handle.clone() }
+                if m.about == core.said_now(b.about, base, mine) { q.about = t.about.clone() }
+                if m.only == b.only { q.only = t.only.clone() }
                 if t.taken != b.taken || t.done != b.done || t.said != b.said { q.taken = t.taken.clone(); q.done = t.done; q.said = t.said.clone() }
                 q.uses.retain { u => t.uses.contains(u) || !b.uses.contains(u) }
                 for u in t.uses { if !b.uses.contains(u) && !q.uses.contains(u) { q.uses.push(u) } }
             }
-            .None => if was is .Some(b) && base.subjects[b] == m { continue }
+            .None => if was is .Some(b) && (core.Subject { about: core.said_now(base.subjects[b].about, base, mine), ..base.subjects[b].clone() }) == m { continue }
         }
         out.push(move q)
     }
@@ -134,12 +138,11 @@ priv fn notes(base: core.Project, mine: core.Project, theirs: core.Project) -> V
     let out: Vec<core.Note> = []
     for m in mine.notes {
         let q = m.clone()
-        let was = base.note(m.id)
+        // Something it speaks of may only have another name.
+        let same = base.note(m.id) is .Some(b) && (core.Note { text: core.said_now(base.notes[b].text, base, mine), ..base.notes[b].clone() }) == m
         match theirs.note(m.id) {
-            .Some(k) => {
-                if was is .Some(b) && base.notes[b] == m { q = theirs.notes[k].clone() }
-            }
-            .None => if was is .Some(b) && base.notes[b] == m { continue }
+            .Some(k) => { if same { q = theirs.notes[k].clone() } }
+            .None => if same { continue }
         }
         out.push(move q)
     }
@@ -202,7 +205,7 @@ fn Edit.of(b: core.Object, t: core.Object) -> Edit {
 fn Edit.into(e: Edit, mut q: core.Object) {
     let b = e.was
     let t = e.now
-    if e.name && q.name == b.name { q.name = t.name.clone() }
+    if e.name && q.name == b.name { q.name = t.name.clone(); q.handle = t.handle.clone() }
     // Nudges count a sketch's takes, so the two go together.
     if e.kind && q.kind == b.kind && q.nudges == b.nudges { q.kind = t.kind.clone(); q.nudges = t.nudges.clone() }
     if q.hidden == b.hidden { q.hidden = t.hidden }

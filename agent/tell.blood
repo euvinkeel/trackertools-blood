@@ -42,12 +42,17 @@ fn Desk.moments(d: Desk) -> str {
     let s = ""
     if d.now.in_ is .Some(a) { s.push("The owner set In to frame $a.\n") }
     if d.now.out is .Some(b) { s.push("The owner set Out to frame $b.\n") }
-    if d.now.ranges.is_empty() { return s }
-    let all: Vec<str> = []
-    for r in d.now.ranges[0..std.num.min(d.now.ranges.len(), 100)] { all.push("${r.name}, frames ${r.first} to ${r.last}") }
-    if d.now.ranges.len() > 100 { all.push("and ${d.now.ranges.len() - 100} more") }
-    s.push("The ranges that matter to the owner: ${joined(all, "; ")}.\n")
+    let free = d.now.free_ranges()
+    let own = [r.clone() for r in d.now.ranges if !free.contains(r)]
+    if !free.is_empty() { s.push("The ranges that matter to the owner: ${d.spans(free)}.\n") }
+    if !own.is_empty() { s.push("Ranges that are only for a subject or a note: ${d.spans(own)}.\n") }
     s
+}
+priv fn Desk.spans(d: Desk, some: [core.Clip]) -> str {
+    let all: Vec<str> = []
+    for r in some[0..std.num.min(some.len, 100)] { all.push("${r.name} ${d.now.handle(r.id)}, frames ${r.first} to ${r.last}") }
+    if some.len > 100 { all.push("and ${some.len - 100} more") }
+    joined(all, "; ")
 }
 
 /// Who is here, and what the owner wants done.
@@ -70,8 +75,8 @@ priv fn Desk.listed(d: Desk, board: std.sync.Mutex<track.Board>) -> str {
     for o in d.now.objects {
         s.push("\n${"  ".repeat(d.now.above(o.id).len())}${d.line(o, board)}")
         let of: Vec<str> = []
-        for t in d.now.subjects { if t.uses.contains(o.id) { of.push("${t.id}") } }
-        if !of.is_empty() { s.push("; in subject ${joined(of, " and ")}") }
+        for t in d.now.subjects { if t.uses.contains(o.id) { of.push(d.now.handle(t.id)) } }
+        if !of.is_empty() { s.push("; in ${joined(of, " and ")}") }
     }
     s
 }
@@ -86,7 +91,7 @@ fn Desk.line(d: Desk, o: core.Object, board: std.sync.Mutex<track.Board>) -> str
         .Pattern { looks } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "pattern, shown on ${frames_of(f)}" }
         .Jev { looks, .. } => { let f: Vec<u64> = []; for e in looks { f.push(e.frame) }; f.sort(); "followed by Jev, shown on ${frames_of(f)}" }
     }
-    let s = "${called(o)}: $what; there on frames ${o.first} to ${o.last}"
+    let s = "${called(o)} ${d.now.handle(o.id)}: $what; frames ${o.first} to ${o.last}"
     if o.pins.len() > 0 {
         s.push(if o.tracked() { "; by hand on ${by_hand(o.pins)}" } else { "; pinned on ${frames_of([p.frame for p in o.pins])}" })
         let g: Vec<u64> = []

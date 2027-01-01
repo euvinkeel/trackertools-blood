@@ -114,7 +114,7 @@ pub fn App.pieces(a: App) -> Vec<((u64, u64), str)> {
     match a.cover() {
         .InOut => [(a.in_to_out() ?? all, "")]
         .All => [(all, "")]
-        .Each => [((c.first, std.num.min(c.last, all.1)), c.name.clone()) for c in a.h_.now.ranges]
+        .Each => [((c.first, std.num.min(c.last, all.1)), c.name.clone()) for c in a.each_range().0]
     }
 }
 

@@ -3,7 +3,7 @@ namespace app
 
 /// What can be let go over the window now, by its ending.
 pub fn App.takes_in(a: App) -> str {
-    let all = "*${store.ENDING};${win.VIDEOS}"
+    let all = "*${store.ENDING};*${store.PARCEL};${win.VIDEOS}"
     if a.name.is_empty() || a.home || a.setup { all } else { "$all;${win.IMAGES}" }
 }
 

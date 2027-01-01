@@ -1,0 +1,86 @@
+namespace core
+
+priv fn thing(name: str) -> Command { .Add { object: Object { id: 0, name: name.clone(), last: 9, pins: [Pin { frame: 0, at: Pose {} }], kind: .Point } } }
+priv fn about(name: str, about: str) -> Command { .Subject { subject: Subject { id: 0, name: name.clone(), about: about.clone() }, notes: [Note { id: 0, frame: 3, x: 1.0, y: 1.0, w: 5.0, h: 5.0, text: "see @eye, not x@eye.com" }] } }
+
+test "an @ name is the name's letters and digits" {
+    assert [plain_name(s) for s in ["Paint 1", "Eye", "End of the binoculars!", "Äuge", "ГЛАЗ 2", "目 1", "-- "]] == ["paint1", "eye", "endofthebinoculars", "äuge", "глаз2", "目1", ""]
+    let h = History {}
+    for c in [thing("Eye"), thing("!"), about("Left cat", ""), .Clip { clip: Clip { id: 0, name: "Intro", first: 2, last: 6 } }] { assert h.do(c, 50) }
+    assert h.now.handles() == [(1, "eye"), (2, "object2"), (3, "leftcat"), (5, "intro"), (4, "note4")]
+    assert h.now.handle(5) == "@intro" && h.now.handle(77) == "" && h.now.called("@Intro") == .Some(5) && h.now.called("leftcat") == .Some(3) && h.now.called("@nobody") is .None
+}
+
+test "the later one of two gets a number and keeps it" {
+    let h = History {}
+    for s in ["Eye", "eye", "Paint 1", "Paint 1", "Eye", "Note 3"] { assert h.do(thing(s), 50) }
+    assert [x.1.clone() for x in h.now.handles()] == ["eye", "eye2", "paint1", "paint1-2", "eye3", "note3-2"]
+    assert h.do(.Remove { id: 1 }, 50) && h.do(.Remove { id: 3 }, 50)
+    assert [x.1.clone() for x in h.now.handles()] == ["eye2", "paint1-2", "eye3", "note3-2"]
+    // A new one can have what is free again, and a file keeps all of it.
+    assert h.do(thing("Eye"), 50) && h.now.called("eye") == .Some(7)
+    assert Project.read(h.now.text()) == .Some(h.now.clone())
+    // Who had the name keeps it, also against something older.
+    assert h.do(.Rename { id: 2, name: "Ear" }, 50) && h.do(.Rename { id: 7, name: "Ear" }, 50)
+    assert h.now.handle(2) == "@ear" && h.now.handle(7) == "@ear2"
+}
+
+test "a new name is changed in every text, in one step" {
+    let h = History {}
+    for c in [thing("Eye"), about("Cat", "Put @Eye in @cat's head, (@eye) and @eyes. Ask me@eye or @gone.")] { assert h.do(c, 50) }
+    assert h.do(.Rename { id: 1, name: "Left ear" }, 50)
+    assert h.now.subjects[0].about == "Put @leftear in @cat's head, (@leftear) and @eyes. Ask me@eye or @gone." && h.now.notes[0].text == "see @leftear, not x@eye.com"
+    assert h.undo() && h.now.subjects[0].about.starts_with("Put @Eye in") && h.now.notes[0].text == "see @eye, not x@eye.com" && h.redo()
+    // Its own text too. What is deleted stays in the text.
+    assert h.do(.Resubject { subject: Subject { name: "Tom", ..h.now.subjects[0].clone() } }, 50) && h.now.subjects[0].about.contains("in @tom's head")
+    assert h.do(.Remove { id: 1 }, 50) && h.now.notes[0].text == "see @leftear, not x@eye.com"
+    let all = h.now.mentions(h.now.subjects[0].about)
+    assert [m.name.clone() for m in all] == ["leftear", "tom", "leftear", "eyes", "gone"] && [m.id for m in all] == [.None, .Some(2), .None, .None, .None]
+}
+
+test "typing a name on the way through another one changes no other text" {
+    let h = History {}
+    for c in [thing("Ear"), thing("E"), about("Cat", "@ear and @e")] { assert h.do(c, 50) }
+    for s in ["Ea", "Ear", "Earring"] { assert h.do(.Rename { id: 2, name: s.clone() }, 50) }
+    assert h.now.subjects[0].about == "@ear and @earring" && h.undo() && h.now.subjects[0].about == "@ear and @e"
+}
+
+test "where the @ names are in a text" {
+    let h = History {}
+    for s in ["Paint 1", "Paint 1", "Глаз"] { assert h.do(thing(s), 50) }
+    let text = "@paint1-2, @paint1-3 @@paint1 @ глаз @ГЛАЗ. @"
+    assert [(text[m.from..m.to].clone(), m.id ?? 0) for m in h.now.mentions(text)] == [("@paint1-2", 2), ("@paint1", 1), ("@ГЛАЗ", 3)]
+    assert h.now.mentions("nothing").is_empty()
+}
+
+test "two with the same name in a project of 0.19" {
+    let p = Project { next: 9, subjects: [Subject { id: 4, name: "Cat" }], ranges: [Clip { id: 2, name: "cat", first: 1, last: 2 }] }
+    let .Some(q) = Project.read(p.text()) else { assert false; return }
+    assert q.handle(2) == "@cat" && q.handle(4) == "@cat2" && Project.read(q.text()) == .Some(q.clone())
+    // What a later version adds is no reason not to open it. 0.19 reads these files in the same way.
+    assert Project.read(p.text().replace("\"next\"", "\"later\": [1], \"next\"")) is .Some(_)
+}
+
+test "a subject and a note can be about some ranges only" {
+    let h = History {}
+    for c in [Command.Clip { clip: Clip { id: 0, name: "B", first: 20, last: 29 } }, .Clip { clip: Clip { id: 0, name: "A", first: 2, last: 9 } }, about("Cat", "")] { assert h.do(c, 50) }
+    assert h.now.limits(3).is_empty() && h.now.limits(4).is_empty()
+    assert h.do(.Resubject { subject: Subject { only: [1, 2], ..h.now.subjects[0].clone() } }, 50)
+    assert [r.name.clone() for r in h.now.limits(3)] == ["A", "B"] && h.now.limits(4) == h.now.limits(3)
+    assert h.do(.Renote { note: Note { only: [1], ..h.now.notes[0].clone() } }, 50) && [r.name.clone() for r in h.now.limits(4)] == ["B"]
+    assert h.do(.Unclip { id: 1 }, 50) && h.now.subjects[0].only == [2] && h.now.notes[0].only.is_empty() && h.now.limits(4) == h.now.limits(3)
+    assert h.undo() && h.now.subjects[0].only == [1, 2] && h.now.notes[0].only == [1]
+}
+
+test "the @ name being typed" {
+    assert naming("put @ey", 7) == .Some((4, 7)) && naming("put @", 5) == .Some((4, 5)) && naming("put @eye in", 6) == .Some((4, 6)) && naming("@глаз", 9) == .Some((0, 9))
+    assert naming("me@ey", 5) is .None && naming("put @eye ", 9) is .None && naming("put", 3) is .None && naming("", 0) is .None && naming("@ey", 9) is .None
+    assert caret_after("put  in", "put @ in") == 5 && caret_after("", "@") == 1 && caret_after("aa", "aaa") == 3 && caret_after("abc", "ac") == 1 && caret_after("x", "xж") == 3
+}
+
+test "ranges over each other are in rows, and those of a subject belong to it" {
+    let all: fn([(u64, u64)]) -> Vec<Clip> = { v => [Clip { id: 1, first: q.0, last: q.1 } for q in v] }
+    assert rows_apart(all([(0, 290), (0, 280), (30, 290)])) == [0, 1, 2] && rows_apart(all([(0, 9), (10, 20), (15, 30), (21, 25)])) == [0, 0, 1, 0] && rows_apart([]).is_empty()
+    let p = Project { ranges: [Clip { id: 1 }, Clip { id: 2 }, Clip { id: 3 }], subjects: [Subject { id: 4, name: "Cat", only: [2] }], notes: [Note { id: 5, of: 4, frame: 0, x: 0.0, y: 0.0, w: 1.0, h: 1.0, only: [3] }] }
+    assert [r.id for r in p.free_ranges()] == [1]
+}

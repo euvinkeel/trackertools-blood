@@ -1,0 +1,66 @@
+/// `@` names for agents: they can give one wherever a number is asked for, and are told what the ones in the owner's words are. Also the frames a subject or a note is limited to.
+namespace agent
+
+
+/// A call's arguments with numbers in place of `"@eye"` and `"#4"`. Unless `sure`, a name that isn't there is 0.
+fn numbered(raw: str, p: core.Project, sure: bool) -> str fails { No } {
+    if !raw.contains("\"@") && !raw.contains("\"#") { return raw.clone() }
+    let v = std.json.decode<std.json.Value>(raw) catch { std.json.Bad { .. } => return raw.clone() }
+    let .Object { keys, values } = v else { return raw.clone() }
+    let out: Vec<str> = []
+    for i in 0..keys.len() {
+        let what = std.json.encode(values[i])
+        if takes(keys[i]) && values[i] is .Str { value } {
+            if value.starts_with("@") {
+                let id = p.called(value)
+                if id is .None && sure { fail No.No { why: "There is no $value. status lists what there is." } }
+                what = "${id ?? 0}"
+            } else if value.starts_with("#") { let n: Option<u64> = try std.text.parse_u64(value[1..value.len()]); if n is .Some(id) { what = "$id" } }
+        }
+        out.push("${std.json.encode(keys[i])}:$what")
+    }
+    "{${joined(out, ",")}}"
+}
+
+priv fn takes(key: str) -> bool { key == "object" || key == "inside" || key == "subject" || key == "range" || key == "note" }
+
+/// `only frames 120-340 (@intro) and 500-620 (@goal)`, or "" for the whole video.
+fn Desk.only(d: Desk, id: u64) -> str {
+    let all: Vec<str> = [if r.first == r.last { "${r.first} (${d.now.handle(r.id)})" } else { "${r.first}-${r.last} (${d.now.handle(r.id)})" } for r in d.now.limits(id)]
+    if all.is_empty() { "" } else { "only frames ${joined(all, " and ")}" }
+}
+
+/// What the `@` names in a text are, one a line, each once.
+fn Desk.meant(d: Desk, text: str, before: str) -> str {
+    let out = ""
+    let told: Vec<str> = []
+    for m in d.now.mentions(text) {
+        if told.contains(m.name) { continue }
+        told.push(m.name.clone())
+        out.push("$before@${m.name} ${if m.id is .Some(id) { "is ${d.what_is(id)}" } else { "isn't in the project, or not any more" }}")
+    }
+    out
+}
+
+priv fn Desk.what_is(d: Desk, id: u64) -> str {
+    if d.now.index(id) is .Some(i) {
+        let o = d.now.objects[i].clone()
+        let kind = match o.kind { .Point => "manual", .Media { .. } => "image", .Sketch { .. } => "sketch", .Paint { .. } => "paint", .Pattern { .. } => "pattern", .Jev { .. } => "followed by Jev" }
+        return "${called(o)}, $kind, frames ${o.first} to ${o.last}"
+    }
+    if d.now.subject(id) is .Some(i) { let only = d.only(id); return "subject ${titled(d.now.subjects[i])}${if only.is_empty() { "" } else { ", $only" }}" }
+    if d.now.range(id) is .Some(i) { return "the range ${d.now.ranges[i].name}, frames ${d.now.ranges[i].first} to ${d.now.ranges[i].last}" }
+    if d.now.note(id) is .Some(i) { return "a note about subject ${d.now.notes[i].of}, on frame ${d.now.notes[i].frame}" }
+    ""
+}
+
+/// The frames something new is there on, if the agent doesn't say: from the first to the last of those its subject is limited to, or, with `one`, only the range around frame `f`.
+fn Desk.within(d: Desk, of: Option<u64>, f: u64, one: bool) -> Option<(u64, u64)> {
+    let out: Option<(u64, u64)> = .None
+    for r in d.now.limits(of ?? d.goal() ?? 0) {
+        if one && (f < r.first || f > r.last) { continue }
+        out = .Some(if out is .Some(q) { (std.num.min(q.0, r.first), std.num.max(q.1, r.last)) } else { (r.first, r.last) })
+        if one { break }
+    }
+    out
+}
