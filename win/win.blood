@@ -136,6 +136,17 @@ pub fn replace(why: str) -> bool needs { Os } {
     Os.message(Os.active_window(), at + 1024, at, 0x10134) == 6
 }
 
+/// Asks a question that is answered with Yes or No.
+pub fn sure(what: str) -> bool needs { Os } {
+    let at = block(65536)
+    if at == 0 { return false }
+    defer unblock(at)
+    let _ = Os.put(at, wide("trackertools").view_of())
+    let _ = Os.put(at + 1024, wide(what).view_of())
+    // MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND. 6 is Yes.
+    Os.message(Os.active_window(), at + 1024, at, 0x10024) == 6
+}
+
 /// Opens the folder a file is in, with the file selected. False if it isn't there. A folder window that is open already is used again.
 pub fn show_file(path: str) -> bool needs { Os } {
     let place = place_at(path)

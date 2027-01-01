@@ -1,0 +1,226 @@
+/// The export pane: what the finished video looks like, and the exports on their way.
+namespace app
+
+/// The button and the exports under it keep their place while the rest scrolls.
+priv const LINE: f64 = 42.0
+priv const SHOWN_JOBS: u64 = 3
+
+priv fn export_pane(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
+    if a.frames.len() == 0 || a.info.width == 0 { v.stack("none", ui.Box { pad: at_pad(12.0, 12.0), w: .Hug, h: .Hug }) { mut v => v.text("text", "Open a video first.", words(mut v, FAINT)) }; return }
+    // In a low pane the choices come first, but what is on its way always shows.
+    let fit = std.num.clamp((tall - 260.0) / LINE, if a.sending() && tall > 170.0 { 1.0 } else { 0.0 }, SHOWN_JOBS.to_f64()).to_u64()
+    let jobs = std.num.min(a.out.jobs.len(), fit)
+    let foot = 50.0 + jobs.to_f64() * LINE
+    let long = wide - 24.0
+    let st = v.style(ui.Style { clip_children: true, pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 12.0, specified: true } })
+    v.scroll("export", ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: std.num.max(tall - foot, 40.0).to_f32() }, gap: 5.0 }) { mut v =>
+        camera_part(a, mut v, long)
+        rule(mut v, "r1", long)
+        picture_part(a, mut v, long)
+        rule(mut v, "r2", long)
+        marker_part(a, mut v, long)
+        rule(mut v, "r3", long)
+        file_part(a, mut v, long)
+    }
+    v.stack("foot", ui.Box { pad: at_pad(0.0, std.num.max(tall - foot, 40.0)), w: .Hug, h: .Hug }) { mut v =>
+        v.col("rows", ui.Box { style: v.style(ui.Style { bg: .Some(grey(26u8)), clip_children: true }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: foot.to_f32() }, pad: ui.Insets { left: 12.0, right: 12.0, top: 9.0, bottom: 0.0, specified: true }, gap: 0.0 }) { mut v =>
+            go_button(a, mut v, long)
+            v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+            for i in 0..jobs { job_line(a, mut v, a.out.jobs[a.out.jobs.len() - 1 - i], long) }
+        }
+    }
+}
+
+priv fn camera_part(a: App, mut v: ui.View<Msg>, long: f64) {
+    let w = a.settings.wish
+    let Some_ = a.out_of_()
+    v.row("who", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 20.0 }, align: .Center, gap: 7.0 }) { mut v =>
+        group(mut v, "camera", "Camera")
+        v.space()
+        if Some_ is .Some(id) && a.h_.now.index(id) is .Some(i) {
+            icon(mut v, "kind", Icon.of(a.h_.now.objects[i].kind), tint(id))
+            v.text("name", shorter(mut v, a.h_.now.objects[i].name, std.num.max(long - 100.0, 40.0)), v.style(ui.Style { color: .Some(tint(id)), font: small() }))
+        }
+    }
+    if Some_ is .None { hint(mut v, "none", "To keep the camera on something, select it.", long); return }
+    let holds: [render.Hold; 3] = [.Middle, .Place, .Free]
+    let at: u64 = 0
+    for i in 0..3u64 { if holds[i] == w.look.hold { at = i } }
+    choice(mut v, "hold", ["In the middle", "In its place", "Still"], at, long) { i => .Out_ { what: .Hold { to: holds[i] } } }
+    if w.look.hold is .Free { return }
+    if w.look.hold is .Place {
+        v.row("at", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+            v.text_box("name", "Where it is on frame ${a.out.at}", .Fill, .Hug, words(mut v, SOFT))
+            if a.seen() != a.out.at { button(mut v, "here", "This frame", 74.0, false, .Out_ { what: .Here }) }
+        }
+    }
+    setting(a, mut v, "smooth", "Smoothing", seconds(w.look.smooth, "locked"), .Hold, long)
+    switch(mut v, "turn", "Turn with it", w.look.turn, long, .Out_ { what: .Turn })
+    if w.look.turn { setting(a, mut v, "round", "Smooth turn", seconds(w.look.smooth_turn, "locked"), .HoldTurn, long) }
+    switch(mut v, "grow", "Keep it the same size", w.look.grow, long, .Out_ { what: .Grow })
+    if a.out.way is .Some(y) && y.unseen > 0 {
+        let all = y.shifts.len()
+        hint(mut v, "gone", "It isn't there on ${y.unseen} of ${if all == 1 { "1 frame" } else { "$all frames" }}. There the camera goes straight on to where it is next.", long, true)
+    }
+}
+
+priv fn picture_part(a: App, mut v: ui.View<Msg>, long: f64) {
+    let w = a.settings.wish
+    let (mw, mh) = a.measured()
+    named(mut v, "size", "Size", "$mw x $mh", long)
+    let shapes: [Shape; 6] = [.Video, .Small, .Tiny, .Tall, .Square, .Own]
+    let at: u64 = 0
+    for i in 0..6u64 { if shapes[i] == w.shape { at = i } }
+    choice(mut v, "shape", ["Full", "1/2", "1/4", "9:16", "1:1", "Own"], at, long) { i => .Out_ { what: .Shape { to: shapes[i] } } }
+    if w.shape is .Own {
+        let (fw, fh): (ui.Sizing, ui.Sizing) = (.Fixed { pt: long.to_f32() }, .Fixed { pt: 27.0 })
+        v.field("own", "Width x height", if a.out.typed.is_empty() { "${w.wide} x ${w.high}" } else { a.out.typed.clone() }, ui.FieldSpec { w: fw, h: fh, font: .Some(small()), style: typing_style(mut v) }) { move s => .Out_ { what: .Own { text: move s } } }
+        v.on_key(.Enter, ui.Mods {}, .Named)
+    }
+    setting(a, mut v, "zoom", "Zoom", percent(if w.look.edges is .Zoom && a.out.way is .Some(y) { y.zoom } else { w.look.zoom }), .Zoom, long)
+    setting(a, mut v, "x", "Move X", percent(w.look.x), .MoveX, long)
+    setting(a, mut v, "y", "Move Y", percent(w.look.y), .MoveY, long)
+    v.row("tip", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 23.0 }, align: .Center }) { mut v =>
+        v.text_box("text", shorter(mut v, "Or drag the picture, and use the wheel", long - (if w.look.x != 0.0 || w.look.y != 0.0 || w.look.zoom != 1.0 { 60.0 } else { 0.0 })), .Fill, .Hug, words(mut v, FAINT))
+        if w.look.x != 0.0 || w.look.y != 0.0 || w.look.zoom != 1.0 { quiet(mut v, "again", "Reset", 50.0, true, .Out_ { what: .Centre }) }
+    }
+    if w.ground is .Video {
+        named(mut v, "edges", "Past the video's edge", "", long)
+        let all: [render.Edges; 3] = [.Show, .Zoom, .Stop]
+        let on: u64 = 0
+        for i in 0..3u64 { if all[i] == w.look.edges { on = i } }
+        choice(mut v, "edge", ["Black", "Zoom in", "Stop there"], on, long) { i => .Out_ { what: .Edges { to: all[i] } } }
+        if a.out.way is .Some(y) {
+            if !y.hides && w.look.edges is .Show && !(w.look.hold is .Free) { hint(mut v, "black", "Black edges show on some frames.", long) }
+            if w.look.edges is .Zoom && !y.hides { hint(mut v, "far", "It goes too far out for that, so some black is left.", long, true) }
+            if w.look.edges is .Stop { hint(mut v, "stop", "Near an edge the camera stops, and the thing moves off its place.", long) }
+        }
+    }
+}
+
+priv fn marker_part(a: App, mut v: ui.View<Msg>, long: f64) {
+    let w = a.settings.wish
+    if a.out_of_() is .Some(id) {
+        named(mut v, "marker", "Marker on it", "", long)
+        let all: [Marker; 6] = [.None, .Dot, .Ring, .Cross, .Box, .Target]
+        let on: u64 = 0
+        for i in 0..6u64 { if all[i] == w.marker { on = i } }
+        choice(mut v, "mark", ["None", "Dot", "Ring", "Cross", "Box", "Target"], on, long) { i => .Out_ { what: .Marker { to: all[i] } } }
+        if !(w.marker is .None) {
+            setting(a, mut v, "reach", if w.marker is .Box { "Thickness" } else { "Size" }, "${std.f64.round(w.reach * a.high * (if w.marker is .Box { 0.16 } else { 2.0 })).to_i64()} px", .Mark, long)
+            if !(w.marker is .Target) { colours(a, mut v, id, long) }
+        }
+    }
+    let any = false
+    for o in a.h_.now.objects { if o.kind is .Media { .. } && !o.hidden { any = true } }
+    if any { switch(mut v, "films", "Pictures on the video", w.films, long, .Out_ { what: .Films }) }
+    named(mut v, "behind", "Behind it", "", long)
+    let all: [render.Ground; 3] = [.Video, .Black, .Clear]
+    let on: u64 = 0
+    for i in 0..3u64 { if all[i] == w.ground { on = i } }
+    choice(mut v, "ground", ["The video", "Black", "See-through"], on, long) { i => .Out_ { what: .Ground { to: all[i] } } }
+}
+
+priv fn colours(a: App, mut v: ui.View<Msg>, id: u64, long: f64) {
+    v.row("inks", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+        v.text_box("name", "Colour", .Fill, .Hug, words(mut v, SOFT))
+        let all: Vec<u32> = [0u32]
+        for k in INKS { all.push(k) }
+        for k in all {
+            let ink = ui.Color.from_rgb(if k == 0u32 { hue(id) } else { k }, 1.0)
+            let on = k == a.settings.wish.ink
+            v.stack_ix(k.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v => v.canvas("dot", ui.Size { w: 22.0, h: 22.0 }) { mut c, _ => if on { c.arc(pt(11.0, 11.0), 8.5, 0.0, 6.2831853, pen(1.5, grey(230u8))) }; dot(mut c, 11.0, 11.0, 11.0, ink) } }
+            v.on_click(.Out_ { what: .Ink { to: k } })
+        }
+    }
+}
+
+priv fn file_part(a: App, mut v: ui.View<Msg>, long: f64) {
+    let w = a.settings.wish
+    named(mut v, "format", "Format", "", long)
+    format_line(mut v, "now", w.format, a.out.formats, false, long, .Out_ { what: .Formats })
+    if a.out.formats { for f in render.FORMATS { if f != w.format && (!(w.ground is .Clear) || f.can_be_clear()) { format_line(mut v, f.name(), f, false, true, long, .Out_ { what: .Format { to: f } }) } } }
+    if w.format.has_quality() { setting(a, mut v, "quality", "Quality", if w.quality < 0.45 { "small file" } else if w.quality < 0.75 { "good" } else { "best" }, .Quality, long) }
+    let rates = a.rates()
+    if rates.len() > 1 {
+        named(mut v, "rate", "Frames a second", "", long)
+        let now = a.rate_out().0
+        let at: u64 = 0
+        for i in 0..rates.len() { if rates[i] == now { at = i } }
+        let names: Vec<str> = [if r == 0 { "As the video" } else { "$r" } for r in rates]
+        choice(mut v, "rates", names.view_of(), at, long) { i => .Out_ { what: .Rate { to: rates[i] } } }
+    }
+    if w.format.has_sound() && w.ground is .Video && a.info.sound { switch(mut v, "sound", "Sound", w.sound, long, .Out_ { what: .Sound }) }
+    if w.format.has_card() { switch(mut v, "card", "Use the graphics card", w.card, long, .Out_ { what: .Card }) }
+    if a.covers().len() > 1 { rule(mut v, "r4", long); named(mut v, "frames", "Frames", "", long); cover_choice(a, mut v, long) }
+    rule(mut v, "r5", long)
+    let path = a.out_path("") { _ => false }
+    named(mut v, "where", "Goes to", if a.out.path.is_empty() { "beside the video" } else { shorter(mut v, folder_of(path), long - 70.0) }, long)
+    v.row("file", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 27.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        let back = !a.out.path.is_empty()
+        v.text_box("name", shorter(mut v, store.name_of(path), long - 76.0 - (if back { 50.0 } else { 0.0 })), .Fill, .Hug, words(mut v, BRIGHT))
+        if back { quiet(mut v, "beside", "Undo", 44.0, false, .Out_ { what: .Beside }) }
+        button(mut v, "where", "Change…", 70.0, false, .Out_ { what: .Where })
+    }
+    if a.cover() is .Each { hint(mut v, "each", "Each range's name goes after it.", long) }
+}
+
+priv fn folder_of(path: str) -> str { let n = store.name_of(path); let p = path[0..path.len() - n.len()].clone(); if p.len() > 1 && p.ends_with("/") { p[0..p.len() - 1].clone() } else { p } }
+priv fn seconds(s: f64, none: str) -> str { if s < 0.005 { none.clone() } else { "${std.f64.round(s * 100.0) / 100.0} s" } }
+
+/// A format with what it is good for. The one in use opens the list of the others.
+priv fn format_line(mut v: ui.View<Msg>, key: str, f: render.Format, open: bool, small_: bool, long: f64, move msg: Msg) {
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..(if small_ { bare() } else { face(false) }) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 38.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        v.col("both", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            v.text("name", f.name(), words(mut v, BRIGHT))
+            v.text("about", shorter(mut v, f.about(), long - 40.0), v.style(ui.Style { color: .Some(grey(140u8)), font: ui.Font.sized(11.0, 0u8) }))
+        }
+        if !small_ { v.canvas("more", ui.Size { w: 10.0, h: 10.0 }) { mut c, _ => let st = pen(1.6, grey(170u8)); let (y, z): (f64, f64) = if open { (7.0, 3.0) } else { (3.0, 7.0) }; c.line(pt(1.0, y), pt(5.0, z), st); c.line(pt(5.0, z), pt(9.0, y), st) } }
+    }
+    v.on_click(move msg)
+}
+
+/// Words that explain, over as many lines as they need. `warns`: in amber.
+priv fn hint(mut v: ui.View<Msg>, key: str, text: str, long: f64, warns: bool = false) {
+    v.text_box(key, text, .Fixed { pt: long.to_f32() }, .Hug, v.style(ui.Style { color: .Some(if warns { ui.Color.from_rgb(AMBER, 1.0) } else { grey(FAINT) }), font: small() }))
+}
+
+priv fn go_button(a: App, mut v: ui.View<Msg>, long: f64) {
+    let n = a.pieces().len()
+    let some = a.pieces()
+    let r = some[0].0
+    let wrong = a.out_wrong()
+    let st = v.style(ui.Style { font: ui.Font.sized(13.0, 2u8), radius: 6.0, text_align: .Some(.Center), ..face(wrong is .None) })
+    v.button_box("go", if n > 1 { "Export $n files" } else { "Export ${a.span_long(r)}" }, .Fixed { pt: long.to_f32() }, .Fixed { pt: 32.0 }, st, .Out_ { what: .Go })
+}
+
+/// One export: its name, how far it is, and what can be done with it.
+priv fn job_line(a: App, mut v: ui.View<Msg>, j: Job, long: f64) {
+    let id = j.id
+    let busy = j.stand is .Waiting || j.stand is .Working
+    let said = match j.stand {
+        .Waiting => "Waits for the one before it"
+        .Working => if j.of == 0 { "Starting" } else if j.done >= j.of { "Finishing the file" } else { "${std.f64.floor(j.part() * 100.0).to_u64()}%${if j.left is .Some(s) { ", ${lasting(s)} left" } else { "" }}${if j.no_card { ", without the graphics card" } else { "" }}" }
+        .Saved => "Done"
+        .Stopped => "Stopped. Nothing was saved."
+        .Failed { why } => why.clone()
+    }
+    v.stack_ix(id, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: LINE.to_f32() } }) { mut v =>
+        v.row("line", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: (LINE - 5.0).to_f32() }, align: .Center, gap: 6.0 }) { mut v =>
+            let room = long - 62.0
+            v.col("both", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                v.text("name", shorter(mut v, store.name_of(j.path), room), words(mut v, if busy { BRIGHT } else { SOFT }))
+                v.text("said", shorter(mut v, said, room), v.style(ui.Style { color: .Some(if j.stand is .Failed { .. } { ui.Color.from_rgb(AMBER, 1.0) } else if j.stand is .Saved { ui.Color.from_rgb(0x5FD38D, 1.0) } else { grey(140u8) }), font: ui.Font.sized(11.0, 0u8) }))
+            }
+            if busy { quiet(mut v, "stop", "Cancel", 54.0, true, .Out_ { what: .Cancel { id } }) }
+            else if j.stand is .Saved { quiet(mut v, "show", "Show", 46.0, true, .Out_ { what: .Show { id } }) }
+            else { quiet(mut v, "away", "OK", 40.0, true, .Out_ { what: .Forget }) }
+        }
+        if busy { v.canvas("bar", ui.Size { w: long.to_f32(), h: LINE.to_f32() }) { mut c, _ =>
+            let y = LINE - 4.0
+            c.line(pt(1.0, y), pt(long - 1.0, y), ui.canvas.StrokeStyle { width: 2.5, ink: grey(52u8), caps: ui.CAP_ROUND })
+            let x = 1.0 + (long - 2.0) * j.part()
+            if x > 2.0 { c.line(pt(1.0, y), pt(x, y), ui.canvas.StrokeStyle { width: 2.5, ink: ui.Color.from_rgb(0x4FA3FF, 1.0), caps: ui.CAP_ROUND }) }
+        } }
+    }
+}

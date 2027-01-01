@@ -4,9 +4,8 @@ namespace app
 priv fn film() -> App {
     let at: Vec<i64> = []
     for i in 0..300i64 { at.push(i * 16_667) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 960.0, vh: 736.0 }
-    a.settings.tree = false
-    a.settings.panel = false
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 960.0, vh: 758.0 }
+    a.stand(false, false)
     a.fit()
     a
 }

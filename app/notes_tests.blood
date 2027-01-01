@@ -153,7 +153,7 @@ test "what an agent changes while the words are typed stays, and so do the words
 /// Subject 1, a cat, with a note on the first frame and one on frame 60, and subject 2, done, with one on the first. The sidebar is open.
 fn noted() -> App {
     let a = opened()
-    a.settings.panel = true
+    a.stand(false, true)
     let _ = a.do(.Subject { subject: core.Subject { id: 0, name: "Cat" }, notes: [] })
     let _ = a.do(.Subject { subject: core.Subject { id: 0, name: "End of the binoculars", taken: "Claude", done: true, said: "Tracked it." }, notes: [] })
     for n in [box_at(0, 1, 0, 400.0, "track this"), box_at(0, 1, 60, 400.0, "there")] { let _ = a.do(.Ask { note: n.clone() }) }
@@ -201,7 +201,7 @@ test "Delete takes the note in hand, and Escape lets go of it, then of the subje
 test "a flag on the ruler goes to its note, and pulled on from there it scrubs" {
     let d = desked(noted())
     let x = d.s.a.lens.x(60.0) + NAMES
-    let y = TOP + d.s.a.room() + PLAY + CACHE + RULER - 8.0
+    let y = d.s.a.time_y() + CACHE + RULER - 8.0
     // A hand is never quite still.
     d.drags(x + 2.0, y, x + 4.0, y)
     assert d.s.a.noting.on == .Some(4) && d.s.a.player.aim == 60

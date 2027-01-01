@@ -1,0 +1,348 @@
+/// Where panels stand: in docks at three edges of a window, several to a dock, several in one place as tabs, or loose over the middle.
+/// A panel is only a number here. The app gives the room there is and draws what is in the panels.
+namespace panes
+
+@derive(Copy, Eq, Show) pub enum Side { Left, Right, Bottom, Loose }
+@derive(Copy, Eq, Show) pub struct Area { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub fn Area.has(a: Area, x: f32, y: f32) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
+
+/// Panels that share one place. `share` is how much of its dock it gets, compared with the others there; `place` is where it is when loose.
+@derive(Eq, Show) pub struct Stack { pub ids: Vec<u32>, pub front: u32, pub side: Side, pub share: f32, pub place: Area, pub folded: bool = false }
+
+/// The order of the stacks is the order in a dock, and the last loose one is in front.
+/// A closed panel stays in its stack, so it comes back where it was.
+@derive(Eq, Show) pub struct Layout { pub stacks: Vec<Stack>, pub closed: Vec<u32>, pub left: f32, pub right: f32, pub bottom: f32 }
+
+/// What there is room for. The middle never gets smaller than `mid_w` by `mid_h` if the window allows it.
+/// `head` is how high the strip with the tabs is, `least` how small a panel may get in its dock. `no_left` and `no_right` leave a side out for now.
+@derive(Copy) pub struct Room { pub area: Area, pub mid_w: f32 = 240.0, pub mid_h: f32 = 140.0, pub head: f32 = 26.0, pub least: f32 = 110.0, pub no_right: bool = false, pub no_left: bool = false
+    /// The bottom dock goes under the side docks, as wide as the window. Otherwise it is only under the middle.
+    pub wide_bottom: bool = false
+    /// How high the bottom dock is while `Layout.bottom` is 0, which means: as high as it needs.
+    pub bottom: f32 = 0.0
+    /// How narrow the left and the right dock may get, if that is more than `least`.
+    pub slim_left: f32 = 0.0, pub slim_right: f32 = 0.0
+}
+fn Room.slim_of(r: Room, side: Side) -> f32 { most_of(r.least, if side == .Left { r.slim_left } else { r.slim_right }) }
+/// Is this side left out?
+fn Room.without(r: Room, side: Side) -> bool { side == .Left && r.no_left || side == .Right && r.no_right }
+
+/// A stack as it stands now: which one it is in the list, and its open panels.
+pub struct Placed { pub stack: u64, pub side: Side, pub folded: bool, pub area: Area, pub ids: Vec<u32>, pub front: u32 }
+
+/// Where something would go if it were let go: at a place in a dock, or as a tab of another panel.
+@derive(Copy, Eq, Show) pub enum Landing { Dock { side: Side, at: u64 }, Tab { with: u32 } }
+
+/// A line that can be pulled: the inner edge of a dock, or between two neighbours in one. `upright` ones move sideways.
+@derive(Copy, Eq, Show) pub enum Edge { Dock(Side), Between { above: u32, below: u32 } }
+@derive(Copy) pub struct Line { pub edge: Edge, pub area: Area, pub upright: bool }
+
+priv fn least_of(a: f32, b: f32) -> f32 { std.num.min(a, b) }
+priv fn most_of(a: f32, b: f32) -> f32 { std.num.max(a, b) }
+
+pub fn stack(id: u32, side: Side, share: f32, place: Area) -> Stack { Stack { ids: [id], front: id, side, share, place } }
+
+pub fn Layout.is_closed(l: Layout, id: u32) -> bool { l.closed.contains(id) }
+/// Which stack a panel is in, or the number of stacks if it is in none.
+pub fn Layout.stack_of(l: Layout, id: u32) -> u64 { for i in 0..l.stacks.len() { if l.stacks[i].ids.contains(id) { return i } }; l.stacks.len() }
+/// The open panels of a stack.
+pub fn Layout.open_in(l: Layout, i: u64) -> Vec<u32> { let out: Vec<u32> = []; for id in l.stacks[i].ids { if !l.closed.contains(id) { out.push(id) } }; out }
+/// Whether a panel can be seen: open, in front of its tabs, and not folded away.
+pub fn Layout.shows(l: Layout, id: u32) -> bool { let i = l.stack_of(id); i < l.stacks.len() && !l.closed.contains(id) && l.front_of(i) == id && !l.stacks[i].folded }
+priv fn Layout.front_of(l: Layout, i: u64) -> u32 { let open = l.open_in(i); if open.contains(l.stacks[i].front) { l.stacks[i].front } else if open.is_empty() { 0 } else { open[0] } }
+
+pub fn Layout.close(mut l: Layout, id: u32) { if !l.closed.contains(id) { l.closed.push(id) } }
+/// Opens a panel where it was last, in front of its tabs and unfolded.
+pub fn Layout.open(mut l: Layout, id: u32) {
+    l.closed.retain { x => x != id }
+    let i = l.stack_of(id)
+    if i >= l.stacks.len() { return }
+    l.stacks[i].front = id
+    l.stacks[i].folded = false
+    l.raise(id)
+}
+pub fn Layout.fold(mut l: Layout, id: u32, folded: bool) { let i = l.stack_of(id); if i < l.stacks.len() { l.stacks[i].folded = folded } }
+/// Brings a loose panel in front of the others.
+pub fn Layout.raise(mut l: Layout, id: u32) {
+    let i = l.stack_of(id)
+    if i + 1 >= l.stacks.len() || l.stacks[i].side != .Loose { return }
+    if (try { l.stacks.remove(i)? }) is .Ok(s) { l.stacks.push(s) }
+}
+
+// ---- where everything is
+
+/// The stacks with something open in a dock, in their order.
+priv fn Layout.along(l: Layout, side: Side) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..l.stacks.len() { if l.stacks[i].side == side && !l.open_in(i).is_empty() { out.push(i) } }; out }
+
+/// How much the docks take: left, right, bottom.
+pub fn Layout.docks(l: Layout, r: Room) -> (f32, f32, f32) {
+    let (has_left, has_right) = (!r.no_left && !l.along(.Left).is_empty(), !r.no_right && !l.along(.Right).is_empty())
+    let (slim_l, slim_r) = (r.slim_of(.Left), r.slim_of(.Right))
+    let (left, right) = (if has_left { most_of(l.left, slim_l) } else { 0.0 }, if has_right { most_of(l.right, slim_r) } else { 0.0 })
+    // Both give way alike when the middle needs it, but neither gets narrower than it may while the other still can.
+    let most = most_of(r.area.w - r.mid_w, 0.0)
+    if left + right > most {
+        let k = most / (left + right)
+        left *= k
+        right *= k
+        if has_left && has_right && most >= slim_l + slim_r { if left < slim_l { left = slim_l; right = most - left } else if right < slim_r { right = slim_r; left = most - right } }
+    }
+    let under = l.along(.Bottom)
+    let all_folded = true
+    for i in under { if !l.stacks[i].folded { all_folded = false } }
+    let high = if l.bottom > 0.0 { l.bottom } else { r.bottom }
+    (left, right, if under.is_empty() { 0.0 } else if all_folded { r.head } else { most_of(least_of(most_of(high, r.least), r.area.h - r.mid_h), r.head) })
+}
+/// What is left in the middle.
+pub fn Layout.middle(l: Layout, r: Room) -> Area { let (left, right, bottom) = l.docks(r); Area { x: r.area.x + left, y: r.area.y, w: most_of(r.area.w - left - right, 0.0), h: most_of(r.area.h - bottom, 0.0) } }
+
+/// Shares a length out. Folded ones need only `small`, and nobody gets less than `least` if there is enough.
+priv fn Layout.lengths(l: Layout, list: [u64], total: f32, small: f32, least: f32) -> Vec<f32> {
+    let out = Vec.filled<f32>(list.len(), 0.0)
+    let set = Vec.filled<bool>(list.len(), false)
+    let rest = total
+    for i in 0..list.len() { if l.stacks[list[i]].folded { out[i] = least_of(small, total / list.len().to_f32()); set[i] = true; rest -= out[i] } }
+    loop {
+        let (sum, n) = (0.0f32, 0u64)
+        for i in 0..list.len() { if !set[i] { sum += most_of(l.stacks[list[i]].share, 1.0); n += 1 } }
+        if n == 0 { return out }
+        let again = false
+        for i in 0..list.len() { if !set[i] && !again && rest > least * n.to_f32() && rest * most_of(l.stacks[list[i]].share, 1.0) / sum < least { out[i] = least; set[i] = true; rest -= least; again = true } }
+        if again { continue }
+        for i in 0..list.len() { if !set[i] { out[i] = most_of(rest * most_of(l.stacks[list[i]].share, 1.0) / sum, 0.0) } }
+        return out
+    }
+}
+
+/// Every stack that has something open: the docked ones first, then the loose ones from back to front.
+pub fn Layout.arrange(l: Layout, r: Room) -> Vec<Placed> {
+    let (left, right, bottom) = l.docks(r)
+    let a = r.area
+    let out: Vec<Placed> = []
+    for side in [Side.Left, .Right] {
+        if r.without(side) { continue }
+        let list = l.along(side)
+        let high = l.lengths(list, if r.wide_bottom { a.h - bottom } else { a.h }, r.head, r.least)
+        let (x, w) = if side == .Left { (a.x, left) } else { (a.x + a.w - right, right) }
+        let y = a.y
+        for k in 0..list.len() { out.push(l.placed(list[k], Area { x, y, w, h: high[k] })); y += high[k] }
+    }
+    let list = l.along(.Bottom)
+    let flat = bottom <= r.head
+    let (x, long) = if r.wide_bottom { (a.x, a.w) } else { (a.x + left, a.w - left - right) }
+    let wide = if flat { Vec.filled<f32>(list.len(), long / most_of(list.len().to_f32(), 1.0)) } else { l.lengths(list, long, 150.0, r.least) }
+    for k in 0..list.len() { out.push(l.placed(list[k], Area { x, y: a.y + a.h - bottom, w: wide[k], h: bottom })); x += wide[k] }
+    for i in l.along(.Loose) {
+        // All of it stays in reach, also after the window got smaller.
+        let p = l.stacks[i].place
+        let (w, h) = (least_of(p.w, a.w), if l.stacks[i].folded { r.head } else { least_of(p.h, a.h) })
+        out.push(l.placed(i, Area { x: std.num.clamp(p.x, a.x, a.x + a.w - w), y: std.num.clamp(p.y, a.y, a.y + a.h - h), w, h }))
+    }
+    out
+}
+priv fn Layout.placed(l: Layout, i: u64, area: Area) -> Placed { Placed { stack: i, side: l.stacks[i].side, folded: l.stacks[i].folded, area, ids: l.open_in(i), front: l.front_of(i) } }
+
+// ---- moving panels
+
+/// Takes a panel out as a loose one in front, with its corner at a place. `whole` takes the tabs beside it along.
+pub fn Layout.lift(mut l: Layout, id: u32, whole: bool, x: f32, y: f32) {
+    let i = l.stack_of(id)
+    if i >= l.stacks.len() { return }
+    if whole || l.open_in(i).len() < 2 {
+        // Closed tabs stay behind where they were, if the open one goes alone.
+        let place = Area { x, y, ..l.stacks[i].place }
+        l.stacks[i].side = .Loose
+        l.stacks[i].place = place
+        l.raise(id)
+        return
+    }
+    let s = Stack { ids: [id], front: id, side: .Loose, share: l.stacks[i].share, place: Area { x, y, ..l.stacks[i].place } }
+    l.stacks[i].ids.retain { q => q != id }
+    l.stacks.push(move s)
+}
+
+/// Where the stack of `id` would go if it were let go at a place. Nowhere leaves it loose.
+pub fn Layout.landing(l: Layout, r: Room, id: u32, x: f32, y: f32) -> Option<Landing> {
+    let mine = l.stack_of(id)
+    if mine >= l.stacks.len() { return .None }
+    let a = r.area
+    let rest = l.clone()
+    for q in l.stacks[mine].ids { rest.close(q) }
+    let all = rest.arrange(r)
+    // The one in front gets it: on its tabs, or not at all if it is loose.
+    let i = all.len()
+    while i > 0 { i -= 1; if all[i].area.has(x, y) { if y < all[i].area.y + r.head { return .Some(.Tab { with: all[i].front }) }; if all[i].side == .Loose { return .None } } }
+    let (left, right, bottom) = rest.docks(r)
+    // An edge with nothing on it still has a strip to let go on.
+    let strip: f32 = 44.0
+    let side = if r.wide_bottom && y >= a.y + a.h - most_of(bottom, strip) { Side.Bottom } else if x < a.x + most_of(left, strip) && !r.no_left { Side.Left } else if x >= a.x + a.w - most_of(right, strip) && !r.no_right { Side.Right } else if y >= a.y + a.h - most_of(bottom, strip) { Side.Bottom } else { return .None }
+    let at: u64 = 0
+    for q in all { if q.side == side && (if side == .Bottom { x > q.area.x + q.area.w * 0.5 } else { y > q.area.y + q.area.h * 0.5 }) { at += 1 } }
+    .Some(.Dock { side, at })
+}
+/// Puts the stack of `id` there.
+pub fn Layout.land(mut l: Layout, id: u32, to: Landing) {
+    let i = l.stack_of(id)
+    if i >= l.stacks.len() { return }
+    match to {
+        .Tab { with } => {
+            let k = l.stack_of(with)
+            if k >= l.stacks.len() || k == i { return }
+            let ids = l.stacks[i].ids.clone()
+            let front = l.stacks[i].front
+            l.stacks[k].ids.append_copy(ids)
+            l.stacks[k].front = front
+            l.stacks[k].folded = false
+            let _ = try l.stacks.remove(i)
+        }
+        .Dock { side, at } => {
+            let .Ok(s) = (try { l.stacks.remove(i)? }) else { return }
+            let list = l.along(side)
+            // It gets as much as the others there have on average.
+            let (sum, n) = (0.0f32, 0.0f32)
+            for k in list { if !l.stacks[k].folded { sum += l.stacks[k].share; n += 1.0 } }
+            s.share = if n > 0.0 { sum / n } else { 300.0 }
+            s.side = side
+            let _ = try l.stacks.insert(if at < list.len() { list[at] } else { l.stacks.len() }, s)
+        }
+    }
+}
+/// The place it would get, to be shown before it is let go.
+pub fn Layout.preview(l: Layout, r: Room, id: u32, to: Landing) -> Area {
+    let t = l.clone()
+    t.land(id, to)
+    for p in t.arrange(r) { if p.ids.contains(id) { return p.area } }
+    Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+// ---- pulling lines
+
+/// Every line that can be pulled, `thick` across and centred on the edge.
+pub fn Layout.lines(l: Layout, r: Room, thick: f32) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let all = l.arrange(r)
+    let (m, a, half) = (l.middle(r), r.area, thick * 0.5)
+    let high = if r.wide_bottom { m.h } else { a.h }
+    if m.x > a.x { out.push(Line { edge: .Dock(.Left), area: Area { x: m.x - half, y: a.y, w: thick, h: high }, upright: true }) }
+    if m.x + m.w < a.x + a.w - 0.5 { out.push(Line { edge: .Dock(.Right), area: Area { x: m.x + m.w - half, y: a.y, w: thick, h: high }, upright: true }) }
+    if a.h - m.h > r.head + 0.5 { out.push(Line { edge: .Dock(.Bottom), area: Area { x: if r.wide_bottom { a.x } else { m.x }, y: m.y + m.h - half, w: if r.wide_bottom { a.w } else { m.w }, h: thick }, upright: false }) }
+    for i in 1..most_of(all.len().to_f32(), 1.0).to_u64() {
+        let (side, above, below, area) = (all[i].side, all[i - 1].front, all[i].front, all[i].area)
+        if all[i - 1].side != side || side == .Loose || all[i - 1].folded || all[i].folded { continue }
+        let edge = Edge.Between { above, below }
+        out.push(if side == .Bottom { Line { edge, area: Area { x: area.x - half, y: area.y, w: thick, h: area.h }, upright: true } } else { Line { edge, area: Area { x: area.x, y: area.y - half, w: area.w, h: thick }, upright: false } })
+    }
+    out
+}
+/// Pulls a line to a place: x for an upright one, y for the others.
+pub fn Layout.pull(mut l: Layout, r: Room, edge: Edge, to: f32) {
+    let a = r.area
+    match edge {
+        .Dock(side) => match side {
+            .Left => l.left = std.num.clamp(to - a.x, r.slim_of(.Left), most_of(a.w - r.mid_w - l.docks(r).1, r.slim_of(.Left)))
+            .Right => l.right = std.num.clamp(a.x + a.w - to, r.slim_of(.Right), most_of(a.w - r.mid_w - l.docks(r).0, r.slim_of(.Right)))
+            .Bottom => l.bottom = std.num.clamp(a.y + a.h - to, r.least, most_of(a.h - r.mid_h, r.least))
+            .Loose => {}
+        }
+        .Between { above, below } => {
+            let (i, k) = (l.stack_of(above), l.stack_of(below))
+            if i >= l.stacks.len() || k >= l.stacks.len() { return }
+            let side = l.stacks[i].side
+            let (start, both) = (0.0f32, 0.0f32)
+            // Every share becomes the size it has now, so that only these two change.
+            for p in l.arrange(r) { if p.side == side {
+                let long = if side == .Bottom { p.area.w } else { p.area.h }
+                if !p.folded { l.stacks[p.stack].share = long }
+                if p.stack == i { start = if side == .Bottom { p.area.x } else { p.area.y } }
+                if p.stack == i || p.stack == k { both += long }
+            } }
+            let small = least_of(r.least, both * 0.5)
+            l.stacks[i].share = std.num.clamp(to - start, small, both - small)
+            l.stacks[k].share = both - l.stacks[i].share
+        }
+    }
+}
+/// Gives a line the place it usually has.
+pub fn Layout.pull_back(mut l: Layout, r: Room, edge: Edge, usual: Layout) {
+    match edge {
+        .Dock(side) => match side { .Left => l.left = usual.left, .Right => l.right = usual.right, .Bottom => l.bottom = usual.bottom, .Loose => {} }
+        .Between { above, below } => {
+            let (i, k, m, n) = (l.stack_of(above), l.stack_of(below), usual.stack_of(above), usual.stack_of(below))
+            if i >= l.stacks.len() || k >= l.stacks.len() { return }
+            let part: f32 = if m < usual.stacks.len() && n < usual.stacks.len() { usual.stacks[m].share / most_of(usual.stacks[m].share + usual.stacks[n].share, 1.0) } else { 0.5 }
+            let (start, both) = (0.0f32, 0.0f32)
+            let flat = l.stacks[i].side == .Bottom
+            for p in l.arrange(r) { if p.stack == i { start = if flat { p.area.x } else { p.area.y } }; if p.stack == i || p.stack == k { both += if flat { p.area.w } else { p.area.h } } }
+            l.pull(r, edge, start + both * part)
+        }
+    }
+}
+/// Gives a loose stack a new place and size.
+pub fn Layout.resize(mut l: Layout, r: Room, id: u32, to: Area) {
+    let i = l.stack_of(id)
+    if i < l.stacks.len() { l.stacks[i].place = Area { w: std.num.clamp(to.w, least_of(r.least * 1.6, r.area.w), r.area.w), h: std.num.clamp(to.h, least_of(r.least, r.area.h), r.area.h), ..to } }
+}
+
+// ---- as text
+
+priv fn number(v: f32) -> str { "${std.f32.round(std.num.clamp(v, 0.0, 99999.0)).to_u64()}" }
+priv fn read_number(t: str) -> Option<f32> {
+    if t.is_empty() || t.len() > 5 { return .None }
+    let n: u32 = 0
+    for i in 0..t.len() { let b = t.byte(i); if b < 48 || b > 57 { return .None }; n = n * 10 + (b - 48).to_u32() }
+    .Some(n.to_f32())
+}
+/// One line that a person can read: "288 288 326; Right 318 90 90 288 318: *Colour, Layers; …". A star is the tab in front, a minus one that is closed, and a stack in brackets is folded.
+/// `names` are pairs of a panel and its name, without , ; : * or -.
+pub fn Layout.write(l: Layout, names: [(u32, str)]) -> str {
+    let out = "${number(l.left)} ${number(l.right)} ${number(l.bottom)}"
+    for s in l.stacks {
+        let list: Vec<str> = []
+        for id in s.ids { for n in names { if n.0 == id { list.push("${if id == s.front { "*" } else { "" }}${if l.closed.contains(id) { "-" } else { "" }}${n.1}") } } }
+        if list.is_empty() { continue }
+        let p = s.place
+        out = "$out; ${s.side}${if s.folded { " folded" } else { "" }} ${number(s.share)} ${number(p.x)} ${number(p.y)} ${number(p.w)} ${number(p.h)}: ${std.text.join(list, ", ")}"
+    }
+    out
+}
+/// Reads it back. What makes no sense or isn't known is left out, and a panel that isn't mentioned stands where `usual` has it.
+pub fn read(text: str, names: [(u32, str)], usual: Layout) -> Layout {
+    let l = Layout { stacks: [], closed: [], left: usual.left, right: usual.right, bottom: usual.bottom }
+    let seen: Vec<u32> = []
+    let parts = std.text.split(text, ";")
+    for i in 0..parts.len() {
+        let half = std.text.split(parts[i], ":")
+        let n: Vec<f32> = []
+        let (side, folded): (Option<Side>, bool) = (.None, false)
+        for w in std.text.split(half[0], " ") {
+            if read_number(w) is .Some(v) { n.push(v) }
+            if w == "folded" { folded = true }
+            for s in [Side.Left, .Right, .Bottom, .Loose] { if "$s" == w { side = .Some(s) } }
+        }
+        if i == 0 { if n.len() == 3 && half.len() == 1 { l.left = n[0]; l.right = n[1]; l.bottom = n[2] }; continue }
+        let .Some(side) = side else { continue }
+        if half.len() != 2 || n.len() != 5 || n[3] < 40.0 || n[4] < 40.0 { continue }
+        let (ids, front): (Vec<u32>, u32) = ([], 0)
+        for w in std.text.split(half[1], ",") {
+            let name = w.replace("*", "").replace("-", "").trim().clone()
+            for q in names { if q.1 == name && !seen.contains(q.0) {
+                seen.push(q.0)
+                ids.push(q.0)
+                if w.contains("*") { front = q.0 }
+                if w.contains("-") { l.closed.push(q.0) }
+            } }
+        }
+        if ids.is_empty() { continue }
+        if front == 0 { front = ids[0] }
+        l.stacks.push(Stack { ids, front, side, share: most_of(n[0], 1.0), place: Area { x: n[1], y: n[2], w: n[3], h: n[4] }, folded })
+    }
+    for s in usual.stacks { for id in s.ids { if !seen.contains(id) {
+        // Beside what it usually shares its place with, if that is known.
+        let home = l.stacks.len()
+        for other in s.ids { if seen.contains(other) && home == l.stacks.len() { home = l.stack_of(other) } }
+        if home < l.stacks.len() { l.stacks[home].ids.push(id) } else { l.stacks.push(Stack { ids: [id], front: id, ..s.clone() }) }
+        seen.push(id)
+        if usual.closed.contains(id) { l.closed.push(id) }
+    } } }
+    l
+}

@@ -1,4 +1,4 @@
-/// Auto speed: its button beside the speed, its settings in the sidebar, and the speed on the picture while it works.
+/// Auto speed: its button beside the speed, its settings in the details, and the speed on the picture while it works.
 namespace app
 
 /// The speed being set right now, or None while auto speed has nothing to do.
@@ -23,12 +23,12 @@ priv fn speedometer(mut v: ui.View<Msg>, at: f64, ink: ui.Color) {
 }
 
 /// On or off. Its needle shows the speed while it works.
-priv fn drive_button(a: App, mut v: ui.View<Msg>) {
+priv fn drive_button(a: App, mut v: ui.View<Msg>, wide: f64) {
     let on = a.settings.drive
     let ink = grey(if on { 250u8 } else { SOFT })
-    v.row("drive", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..face(on) }), w: .Fixed { pt: 104.0 }, h: .Fixed { pt: 25.0 }, align: .Center, gap: 6.0 }) { mut v =>
+    v.row("drive", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..face(on) }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center, gap: 6.0 }) { mut v =>
         speedometer(mut v, if a.paced() is .Some(rate) { a.on_dial(rate) } else if on { 1.0 } else { 0.0 }, ink)
-        v.text("name", "Auto speed", v.style(ui.Style { color: .Some(ink), font: small() }))
+        if wide > 90.0 { v.text("name", "Auto speed", v.style(ui.Style { color: .Some(ink), font: small() })) }
     }
     v.on_click(.Drive)
 }

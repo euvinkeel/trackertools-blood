@@ -41,7 +41,7 @@ fn App.showing(a: App) -> core.View { let (x, y) = a.inside(a.wide_at() / 2.0, a
 /// The place for the picture, in the window: its left edge and its size, the picture's corner and zoom when all of it fits, and the zoom inside `within`.
 @derive(Copy, Eq) struct Laid { vw: f64 = 0.0, vh: f64 = 0.0, left: f64 = 0.0, wide: f64 = 0.0, room: f64 = 0.0, l: f64 = 0.0, t: f64 = 0.0, fit: f64 = 0.0, deep: f64 = 0.0, within: Option<u64> = .None }
 
-/// When a sidebar or the timeline takes room from the picture, or gives some back, what is on screen stays where it is. Only all of the picture is fitted again. When the window itself changes, its middle stays in the middle.
+/// When a pane takes room from the picture, or gives some back, what is on screen stays where it is. Only all of the picture is fitted again. When the window itself changes, its middle stays in the middle.
 fn App.hold_view(mut a: App) {
     if a.w == 0 { return }
     let was = a.laid

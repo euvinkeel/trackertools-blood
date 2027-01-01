@@ -1,11 +1,11 @@
-/// Subjects: anything an agent is to track, by a name. The objects that show where it is and the notes about it belong to it. They are listed under the tree, and the open one has the sidebar on the right.
+/// Subjects: anything an agent is to track, by a name. The objects that show where it is and the notes about it belong to it. They have a pane of their own, and the open one shows in the details.
 ///
 /// The open subject stays open while the owner works, and everything new joins it. `App.do` sees to that.
 namespace app
 
 pub enum Subjected {
-    /// The mouse on the section under the tree, in points from its corner.
-    Down { x: f64, y: f64, clicks: u32 }, Roll { by: f64 }
+    /// The mouse on the list, in points from its corner.
+    Down { x: f64, y: f64, clicks: u32 }, At { x: f64, y: f64 }, Gone, Roll { by: f64 }
     /// A new one: its name is typed in the list; it is kept, or not.
     New, Typed { change: ui.FieldChange }, Named, Unnamed
     Open { id: u64 }, Shut, Drop { id: u64 }
@@ -14,7 +14,7 @@ pub enum Subjected {
     /// Nobody is at it any more, and it isn't done.
     Free { id: u64 }
     Name { id: u64, text: str }, About { id: u64, text: str }
-    /// Enter in the sidebar.
+    /// Enter in the details.
     Said
     /// `id` belongs to `of`, or not any more. Shows or hides all that could.
     Put { of: u64, id: u64, on: bool }, More
@@ -24,28 +24,29 @@ pub enum Subjected {
 
 pub struct Annotating {
     pub open: Option<u64> = .None
-    /// How far the section is scrolled down, in points.
+    /// How far the list is scrolled down, in points.
     from: f64 = 0.0
+    mouse: Option<(f64, f64)> = .None
     typing: Option<Calling> = .None
     /// All that could be put in is shown.
     more: bool = false
-    /// Turns when Enter is pressed in the sidebar: the words there are new fields then, which gives the keys back to the app.
+    /// Turns when Enter is pressed in the details: the words there are new fields then, which gives the keys back to the app.
     turned: bool = false
 }
 /// A new subject's name. `fresh`: the keys don't go there yet.
 struct Calling { field: ui.TextField, fresh: bool = true }
 
-/// What is in the section: its rows, and what can be pressed.
-@derive(Copy, Eq, Show) enum Bit { Plus, Subject { id: u64 }, Copy { id: u64 }, Thing { id: u64 }, Note { id: u64 }, Typing, Hint }
+/// What is in the list: its rows, and what can be pressed.
+@derive(Copy, Eq, Show) enum Bit { Subject { id: u64 }, Copy { id: u64 }, Thing { id: u64 }, Note { id: u64 }, Typing, Hint }
 fn Bit.tall(b: Bit) -> f64 { match b { .Thing { .. } | .Note { .. } => 22.0, _ => 26.0 } }
 
-/// The section's heading.
-priv const SUBS: f64 = 32.0
+/// Left free above the first row.
+priv const SUBS: f64 = 4.0
 
 /// Where the open subject is in the project.
 pub fn App.subject_open(a: App) -> Option<u64> { if a.sub.open is .Some(id) { a.h_.now.subject(id) } else { .None } }
 
-/// Every row of the section, also those that are scrolled away.
+/// Every row of the list, also those that are scrolled away.
 fn App.sub_bits(a: App) -> Vec<Bit> {
     let out: Vec<Bit> = []
     for s in a.h_.now.subjects {
@@ -58,23 +59,10 @@ fn App.sub_bits(a: App) -> Vec<Bit> {
     out
 }
 
-/// How much of the sidebar is the tree's. The section follows right under it, and doesn't move for the first few objects.
-fn App.list_tall(a: App) -> f64 {
-    let room = a.room()
-    let each = a.rows().each
-    let want = a.list_top() + std.num.max(a.open_rows().len() + 1, 4).to_f64() * each
-    let full = SUBS + 8.0
-    for b in a.sub_bits() { full += b.tall() }
-    if want + full <= room { return want }
-    let tall = room - std.num.min(full, std.num.max(std.f64.floor(room * 0.5), room - want))
-    let least = a.list_top() + 2.0 * each
-    if tall >= least { tall } else if room - least >= SUBS + 26.0 { least } else { room }
-}
-
-/// The rows that show: what, how far down from the section's top, and how high.
+/// The rows that show: what, how far down from the top, and how high. At least one, even if it is cut.
 fn App.sub_rows(a: App) -> Vec<(Bit, f64, f64)> {
     let out: Vec<(Bit, f64, f64)> = []
-    let room = a.room() - a.list_tall() - SUBS
+    let room = a.spot(SUBJECTS).h - SUBS
     if room < 20.0 { return out }
     let all = a.sub_bits()
     // It scrolls by whole rows, and no further than it has to.
@@ -85,15 +73,14 @@ fn App.sub_rows(a: App) -> Vec<(Bit, f64, f64)> {
     let gone: f64 = 0.0
     while first < last && gone < a.sub.from { gone += all[first].tall(); first += 1 }
     let y = SUBS
-    for b in all[first..all.len()] { if y + b.tall() > SUBS + room + 1.0 { break }; out.push((b, y, b.tall())); y += b.tall() }
+    for b in all[first..all.len()] { if !out.is_empty() && y + b.tall() > SUBS + room + 1.0 { break }; out.push((b, y, b.tall())); y += b.tall() }
     out
 }
 
-/// What is at `x`, `y` in the section.
+/// What is at `x`, `y` in the list.
 fn App.sub_hit(a: App, x: f64, y: f64) -> Option<Bit> {
-    let wide = a.left_() - EDGE
+    let wide = a.spot(SUBJECTS).w
     if x < 0.0 || x > wide || y < 0.0 { return .None }
-    if y < SUBS { return if x > wide - RIM - 26.0 && y > 4.0 { .Some(.Plus) } else { .None } }
     for r in a.sub_rows() {
         if y < r.1 || y >= r.1 + r.2 { continue }
         if r.0 is .Subject { id } && x > wide - RIM - PRESS - 2.0 { return .Some(.Copy { id }) }
@@ -102,11 +89,17 @@ fn App.sub_hit(a: App, x: f64, y: f64) -> Option<Bit> {
     .None
 }
 
+/// What of this list is under a place given from the corner of the list of objects.
+fn App.over_subjects(a: App, x: f64, y: f64) -> Option<Bit> {
+    let (from, to) = (a.spot(OBJECTS), a.spot(SUBJECTS))
+    if to.id == 0 { .None } else { a.sub_hit(x + from.x - to.x, y + from.y - to.y) }
+}
+
 /// The subject the dragged row would go into.
 fn App.sub_aim(a: App) -> Option<u64> {
     let .Row { id, up: true, .. } = a.grab else { return .None }
     let .Some(m) = a.list.mouse else { return .None }
-    let .Some(b) = a.sub_hit(m.0, m.1 - a.list_tall()) else { return .None }
+    let .Some(b) = a.over_subjects(m.0, m.1) else { return .None }
     let to: Option<u64> = match b { .Subject { id: s } => .Some(s), .Copy { id: s } => .Some(s), .Thing { .. } | .Note { .. } => a.sub.open, _ => .None }
     if to is .Some(s) && a.h_.now.subject(s) is .Some(k) && !a.h_.now.subjects[k].uses.contains(id) { to } else { .None }
 }
@@ -114,12 +107,14 @@ fn App.sub_aim(a: App) -> Option<u64> {
 pub fn App.subject_on(mut a: App, move what: Subjected) {
     match move what {
         .Down { x, y, clicks } => a.sub_down(x, y, clicks)
+        .At { x, y } => { a.sub.mouse = .Some((x, y)) }
+        .Gone => { a.sub.mouse = .None }
         .Roll { by } => {
             let most: f64 = 0.0
             for b in a.sub_bits() { most += b.tall() }
-            a.sub.from = std.num.clamp(a.sub.from + by, 0.0, std.num.max(most - (a.room() - a.list_tall() - SUBS), 0.0) + 25.0)
+            a.sub.from = std.num.clamp(a.sub.from + by, 0.0, std.num.max(most - (a.spot(SUBJECTS).h - SUBS), 0.0) + 25.0)
         }
-        .New => { a.sub.typing = .Some(Calling { field: ui.TextField {} }); a.sub.from = 1_000_000.0 }
+        .New => { if !a.sees(SUBJECTS) { a.pane_show(SUBJECTS); a.asks.push(.Panes) }; a.sub.typing = .Some(Calling { field: ui.TextField {} }); a.sub.from = 1_000_000.0 }
         .Typed { change } => if move std.mem.take(mut a.sub.typing) is .Some(t) { let q = move t; let _ = q.field.apply_change(change); a.sub.typing = .Some(move q) }
         .Named => if move std.mem.take(mut a.sub.typing) is .Some(t) {
             let name = t.field.value.trim().clone()
@@ -148,7 +143,6 @@ priv fn App.sub_down(mut a: App, x: f64, y: f64, clicks: u32) {
     a.note = ""
     let .Some(b) = a.sub_hit(x, y) else { a.on = .None; a.subject_on(.Shut); return }
     match b {
-        .Plus => a.subject_on(.New)
         .Copy { id } => a.subject_on(.Copy { id })
         .Subject { id } => a.subject_on(.Open { id })
         .Thing { id } => if a.h_.now.subject(id) is .Some(_) { a.subject_on(.Open { id }) } else if clicks == 2u32 { a.enter(.Some(id)) } else { a.on = .Some(id) }
@@ -193,7 +187,7 @@ fn App.subject_after(mut a: App) {
 fn App.subject_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     if move std.mem.take(mut a.sub.typing) is .Some(t) {
         let q = move t
-        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("tree").child("list").child("subjects").child("typing").child("name")) }
+        if q.fresh { q.fresh = false; c.focus(in_pane(SUBJECTS).child("subjects").child("typing").child("name")) }
         a.sub.typing = .Some(move q)
     }
 }
@@ -238,22 +232,11 @@ priv fn cross_button(mut v: ui.View<Msg>, key: str, move msg: Msg) {
     v.on_click(move msg)
 }
 
-/// The section under the tree. Its mouse is the tree's.
-priv fn subjects(a: App, mut v: ui.View<Msg>, wide: f64) {
-    let top = a.list_tall()
-    let tall = a.room() - top
-    if tall < SUBS { return }
-    let over: Option<Bit> = if a.grab is .Nothing && a.list.mouse is .Some(m) { a.sub_hit(m.0, m.1 - top) } else { .None }
+/// The subjects, and what is in the open one.
+priv fn subjects(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
+    let over: Option<Bit> = if a.grab is .Nothing && a.sub.mouse is .Some(m) { a.sub_hit(m.0, m.1) } else { .None }
     let aim = a.sub_aim()
-    let back = v.style(ui.Style { bg: .Some(grey(22u8)) })
-    v.stack("under", ui.Box { pad: at_pad(0.0, top), w: .Hug, h: .Hug }) { mut v => v.rect("back", ui.Box { style: back, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) }
-    v.stack("subjects", ui.Box { pad: at_pad(0.0, top), w: .Hug, h: .Hug }) { mut v =>
-        v.stack("rule", ui.Box { pad: at_pad(12.0, 3.0), w: .Hug, h: .Hug }) { mut v => v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(42u8)) }), w: .Fixed { pt: (wide - 24.0).to_f32() }, h: .Fixed { pt: 1.0 } }) }
-        v.stack("head", ui.Box { pad: at_pad(12.0, 11.0), w: .Hug, h: .Hug }) { mut v => v.text("text", "Subjects", v.style(ui.Style { color: .Some(grey(128u8)), font: ui.Font.sized(11.0, 2u8) })) }
-        v.stack("plus", ui.Box { pad: at_pad(wide - RIM - 23.0, 7.0), w: .Hug, h: .Hug }) { mut v =>
-            let st = v.style(ui.Style { bg: .Some(if over == .Some(Bit.Plus) { grey(52u8) } else { ui.Color.clear() }), radius: 5.0 })
-            v.stack("back", ui.Box { style: st, w: .Fixed { pt: 21.0 }, h: .Fixed { pt: 21.0 } }) { mut v => v.canvas("mark", ui.Size { w: 21.0, h: 21.0 }) { mut c, _ => let st = pen(1.5, grey(if over == .Some(Bit.Plus) { 245u8 } else { 165u8 })); c.line(pt(6.0, 10.5), pt(15.0, 10.5), st); c.line(pt(10.5, 6.0), pt(10.5, 15.0), st) } }
-        }
+    v.stack("subjects", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
         for r in a.sub_rows() {
             let y = r.1
             match r.0 {
@@ -279,14 +262,25 @@ priv fn subjects(a: App, mut v: ui.View<Msg>, wide: f64) {
         let shown = a.sub_rows()
         for b in a.sub_bits() { if !shown.is_empty() && b == shown[0].0 { gone = all }; all += b.tall() }
         let fits = tall - SUBS
-        if all > fits + 1.0 && fits > 20.0 {
+        if all > fits + 1.0 && fits > 20.0 && !a.h_.now.subjects.is_empty() {
             let long = std.num.max((fits - 4.0) * fits / all, 20.0)
             v.stack("scrolled", ui.Box { pad: at_pad(wide - 4.0, SUBS + std.num.min(gone / all * fits, fits - 4.0 - long)), w: .Hug, h: .Hug }) { mut v => v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(grey(70u8)), radius: 1.5 }), w: .Fixed { pt: 3.0 }, h: .Fixed { pt: long.to_f32() } }) }
         }
     }
+    v.on_input { move e =>
+        let x = e.x.to_f64()
+        let y = e.y.to_f64()
+        match e.kind {
+            .Down { button: .Left, clicks } => if a.on_calling(x, y) { .Pass } else { .Send(.Subject { what: .Down { x, y, clicks } }) }
+            .Move => .Send(.Subject { what: .At { x, y } })
+            .Leave => .Send(.Subject { what: .Gone })
+            .Wheel { dy, .. } => .Send(.Subject { what: .Roll { by: dy.to_f64() } })
+            _ => .Pass
+        }
+    }
 }
 
-/// Is the new subject's name being typed under `x`, `y` of the section?
+/// Is the new subject's name being typed under `x`, `y`?
 fn App.on_calling(a: App, x: f64, y: f64) -> bool { x > 28.0 && a.sub_hit(x, y) == .Some(Bit.Typing) }
 
 /// One subject: its name, who is at it or that it is done, and the button that copies what to tell an agent.
@@ -330,7 +324,7 @@ priv fn note_row(a: App, mut v: ui.View<Msg>, n: core.Note, wide: f64, each: f64
     title(mut v, "words", n.text, 40.0 + long, each, wide - 48.0 - long, grey(SOFT))
 }
 
-/// On the picture: what everything new joins. A press shows it in the sidebar, the cross ends it.
+/// On the picture: what everything new joins. A press shows it in the details, the cross ends it.
 priv fn annotating(a: App, mut v: ui.View<Msg>) {
     let .Some(k) = a.subject_open() else { return }
     let s = a.h_.now.subjects[k].clone()
@@ -356,7 +350,7 @@ priv fn annotating(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// The open subject, in the sidebar on the right.
+/// The open subject, in the details.
 priv fn subject_panel(a: App, mut v: ui.View<Msg>, k: u64, long: f64) {
     let s = a.h_.now.subjects[k].clone()
     let id = s.id

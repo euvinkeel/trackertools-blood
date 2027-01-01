@@ -1,0 +1,219 @@
+namespace app
+
+/// A video with a thing that goes from 500, 350 to 1490, 350 and turns by a quarter on the way, and the export pane open for it.
+priv fn going() -> App {
+    let a = opened()
+    a.paned = Paned {}
+    a.vw = 1400.0
+    a.vh = 900.0
+    a.h_.now.video = "C:/v/clip.mp4"
+    a.info = video.Info { width: 1920, height: 1080, sound: true, fps: (50, 1) }
+    let _ = a.add(core.Object { id: 0, name: "Eye", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 500.0, y: 350.0 } }, core.Pin { frame: 99, at: core.Pose { x: 1490.0, y: 350.0, turn: 1.5707963 } }], kind: .Point })
+    a.on(.Out_ { what: .Open })
+    a.out_along(1)
+    a
+}
+priv fn out(mut a: App, move what: Outing) { a.on(.Out_ { what: move what }); a.out_along(1) }
+/// Where a place of the video is in the finished one, in whole pixels.
+priv fn to(a: App, x: f64, y: f64) -> (i64, i64) { let p = a.out_shift().of(x, y); (std.f64.round(p.0).to_i64(), std.f64.round(p.1).to_i64()) }
+priv fn thing(a: App) -> (f64, f64) { let s = a.h_.now.place(a.paths, a.on ?? 0, a.seen()) ?? core.Seen { at: core.Pose { x: -1.0, y: -1.0 } }; (s.at.x, s.at.y) }
+
+test "the thing is in the middle of the result on every frame, and its turn is undone" {
+    let a = going()
+    assert a.results()
+    for f in [0u64, 30, 77, 99] {
+        a.player.shown = .Some(f)
+        let p = thing(a)
+        let q = to(a, p.0, p.1)
+        assert "$f: ${q.0} ${q.1}" == "$f: 960 540"
+    }
+    // Locked, it is turned back by as much as the thing turned.
+    out(mut a, .Hold { to: .Middle })
+    a.settings.wish.look.smooth_turn = 0.0
+    a.out_along(1)
+    assert std.f64.abs(a.out_turn() + 1.5707963) < 0.01
+    out(mut a, .Turn)
+    assert a.out_turn() == 0.0
+}
+
+test "held in its place, this frame stays as it is" {
+    let a = going()
+    a.player.scrub(a.frames, 40)
+    a.player.release()
+    a.player.shown = .Some(40)
+    let p = thing(a)
+    out(mut a, .Turn)
+    out(mut a, .Hold { to: .Place })
+    assert a.out.at == 40
+    let q = to(a, p.0, p.1)
+    assert "${q.0} ${q.1}" == "${std.f64.round(p.0).to_i64()} ${std.f64.round(p.1).to_i64()}"
+}
+
+test "nothing selected: the camera is still, and the last thing stays the one it is about" {
+    let a = going()
+    a.on(.Escape)
+    assert a.on is .None
+    assert a.look_out().hold is .Middle
+    a.on(.Pick { id: a.out.of ?? 0 })
+    a.on(.Delete)
+    a.out_along(1)
+    assert a.look_out().hold is .Free
+    assert a.out_wrong() is .None
+}
+
+test "the mouse moves and zooms the result, not the objects, Escape gives that up, and a double click puts it back" {
+    let a = going()
+    let was = a.h_.now.objects.clone()
+    let (_, _, k) = a.out_place()
+    a.on(.Press { x: 300.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods {} })
+    a.on(.Move { x: 300.0 + 192.0 * k, y: 200.0, mods: ui.Mods {} })
+    assert std.f64.abs(a.settings.wish.look.x - 0.1) < 0.001
+    a.on(.Escape)
+    assert a.settings.wish.look.x == 0.0
+    a.on(.Press { x: 300.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods {} })
+    a.on(.Move { x: 300.0, y: 200.0 + 108.0 * k, mods: ui.Mods {} })
+    a.on(.Let)
+    a.on(.Look { x: 300.0, y: 200.0, by: 1.2, mods: ui.Mods {} })
+    assert std.f64.abs(a.settings.wish.look.y - 0.1) < 0.001
+    assert a.settings.wish.look.zoom > 1.0
+    a.on(.Press { x: 300.0, y: 200.0, button: .Left, clicks: 2, mods: ui.Mods {} })
+    assert a.settings.wish.look.zoom == 1.0
+    assert a.settings.wish.look.y == 0.0
+    assert a.h_.now.objects == was
+    // With the video in the picture it is as ever.
+    a.on(.Out_ { what: .Live { on: false } })
+    assert !a.results()
+}
+
+test "see-through takes a format that can be, and a marker if there is nothing else to see" {
+    let a = going()
+    out(mut a, .Ground { to: .Clear })
+    assert a.settings.wish.format is .ProRes4444
+    assert a.settings.wish.marker is .Target
+    out(mut a, .Marker { to: .None })
+    assert a.out_wrong() is .Some(_)
+    out(mut a, .Format { to: .H264 })
+    assert a.settings.wish.ground is .Video
+    assert a.out_wrong() is .None
+}
+
+test "where it goes: beside the video, or where the owner said, with each range's name" {
+    let a = going()
+    assert a.out_path("") { _ => false } == "C:/v/clip - Eye held still.mp4"
+    assert a.out_path("") { s => !s.contains(" 2") } == "C:/v/clip - Eye held still 2.mp4"
+    assert a.out_path("In: 1") { _ => false } == "C:/v/clip - Eye held still - In_ 1.mp4"
+    out(mut a, .Hold { to: .Free })
+    assert a.out_path("") { _ => false } == "C:/v/clip - export.mp4"
+    a.out.path = "D:/out/short.mov"
+    assert a.out_path("") { _ => false } == "D:/out/short.mp4"
+    assert a.out_path("Two") { _ => false } == "D:/out/short - Two.mp4"
+}
+
+test "what goes out: In to Out, everything, or each range" {
+    let a = going()
+    assert a.pieces().len() == 1
+    assert a.pieces()[0].0 == (0u64, 99u64)
+    let _ = a.do(.Clip { clip: core.Clip { id: 0, name: "One", first: 10, last: 20 } })
+    let _ = a.do(.Clip { clip: core.Clip { id: 0, name: "Two", first: 50, last: 60 } })
+    let _ = a.do(.Between { at: .Some((30u64, 40u64)) })
+    a.on(.Cover { to: .InOut })
+    assert a.pieces()[0].0 == (30u64, 40u64)
+    a.on(.Cover { to: .Each })
+    assert a.pieces().len() == 2
+    // The result is that of the range this frame is in. Between them it is that of the whole video.
+    a.player.shown = .Some(55)
+    assert a.piece_here() == (50u64, 60u64)
+    a.player.shown = .Some(25)
+    assert a.piece_here() == (0u64, 99u64)
+    assert a.left_out()
+}
+
+test "the plan has every frame's place, the marker and the pictures that show" {
+    let a = going()
+    out(mut a, .Marker { to: .Ring })
+    let id = a.on ?? 0
+    a.add_media("C:/v/hat.png", 200.0, 100.0, 0)
+    let hat = a.on ?? 0
+    a.on(.Pick { id })
+    a.out_along(1)
+    let p = a.out_plan((10, 19), "C:/v/x.mp4", false, video.Films {})
+    assert p.poses.len() == 100
+    assert p.marks.len() == 10
+    assert p.marks[0].len() == 2
+    assert p.films.len() == 1
+    assert p.marks[0][0].form is .Picture { .. }
+    assert p.marks[0][1].form is .Ring
+    a.on(.Hide { id: hat })
+    assert a.out_plan((10, 19), "C:/v/x.mp4", false, video.Films {}).films.len() == 0
+}
+
+test "the choices come back as they were, and nonsense is the default" {
+    let s = Settings {}
+    s.wish.look.hold = .Place
+    s.wish.look.smooth = 0.35
+    s.wish.shape = .Tall
+    s.wish.format = .Gif
+    s.wish.ink = 0xFF3B30
+    assert Settings.parse(s.text()).wish == s.wish
+    assert Settings.parse("export {nonsense").wish == (Wish {})
+    assert Settings.parse("").wish == (Wish {})
+}
+
+test "a typed size counts once it is one" {
+    let size: fn(str) -> str = { t => if sides(t) is .Some(s) { "${s.0} ${s.1}" } else { "none" } }
+    assert size("1280 x 720") == "1280 720"
+    assert size("1280x720") == "1280 720"
+    assert size("1280 ×720 ") == "1280 720"
+    assert size("1280") == "none"
+    assert size("2 x 2") == "none"
+    assert size("99999 x 99999") == "none"
+}
+
+test "the right button: a menu for what is under it, which any choice shuts, and the thing is selected" {
+    let d = desked(going())
+    let id = d.s.a.on ?? 0
+    d.s.a.on(.Pane { what: .Close { id: EXPORT } })
+    d.s.a.on(.Escape)
+    d.shows()
+    let s = d.s.a.spot(OBJECTS)
+    let (x, y) = ((s.x + 90.0).to_f32(), (s.y + d.s.a.list_top() + 8.0).to_f32())
+    let hit = d.s.a.list_hit((x - s.x.to_f32()).to_f64(), (y - s.y.to_f32()).to_f64()) ?? (0, Part.Name)
+    d.s.a.on(.Menu { to: .Some(Menu { x: x.to_f64(), y: y.to_f64(), id: .Some(hit.0) }) })
+    d.shows()
+    let .Some(m) = d.s.a.menu else { assert false; return }
+    assert m.id == .Some(id)
+    assert d.s.a.on == .Some(id)
+    // The first line is the export.
+    d.drags(m.x + 40.0, m.y + 18.0, m.x + 40.0, m.y + 18.0)
+    assert d.s.a.menu is .None
+    assert d.s.a.sees(EXPORT)
+    // On nothing it is about the video, and a click beside it only shuts it.
+    d.s.a.menu_at(500.0, 300.0, .None)
+    d.shows()
+    assert d.s.a.menu is .Some(_)
+    d.drags(20.0, 20.0, 20.0, 20.0)
+    assert d.s.a.menu is .None
+    assert !d.s.a.home
+    d.s.a.menu_at(1390.0, 890.0, .Some(id))
+    d.key(.Escape)
+    assert d.s.a.menu is .None
+    assert d.s.a.on == .Some(id)
+}
+
+test "an export on its way: how far it is, cancelled, done and failed" {
+    let a = going()
+    a.out.jobs = [Job { id: 1, path: "C:/v/a.mp4", stand: .Working, done: 50, of: 100, left: .Some(13.6) }, Job { id: 2, path: "C:/v/b.mp4" }]
+    assert a.sending()
+    assert a.sent().1 == "Exporting 2 files, 25%"
+    let till = std.sync.Mutex.new(Till { over: [(1u64, render.End.Saved { path: "C:/v/a 2.mp4" }), (2u64, render.End.Failed { why: "The disk is full.", log: "" })] })
+    let run = std.sync.Mutex.new(render.Run {})
+    a.jobs_along(till, run, 1)
+    assert a.out.jobs[0].stand is .Saved
+    assert a.wrote == "C:/v/a 2.mp4"
+    assert a.trouble == .Some("b.mp4: The disk is full.")
+    assert !a.sending()
+    a.on(.Out_ { what: .Forget })
+    assert a.out.jobs.is_empty()
+    let _ = std.sync.Mutex.into_inner(move till)
+    let _ = std.sync.Mutex.into_inner(move run)
+}

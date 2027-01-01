@@ -32,10 +32,8 @@ pub enum Msg {
     Install, Retry
     /// Tracks the selected paint back, on from it, or both; and stops all tracking.
     Along { back: bool, on: bool }, Halt
-    /// Shows or hides the sidebars. Drags the edge of one of the window's parts to `to`, in points from the window's corner.
-    Tree, Panel, Part { edge: Edge, to: f64 }
-    /// The mouse on an edge that can be dragged, or off it again; and a double click on one.
-    Over { edge: Option<Edge> }, Fit { edge: Edge }
+    /// Where the panes stand.
+    Pane { what: Paning }
     /// A slider is set, or let go. `Grip`, `Slide` and `Undial` are the mouse on it: pressed, moving, and pressed twice.
     Dial { what: Dial, to: f64 }, Dialled, Grip { what: Dial, to: f64, slip: f64 }, Slide { what: Dial, to: f64 }, Undial { what: Dial }
     /// The trouble shown has been read.
@@ -57,6 +55,8 @@ pub enum Msg {
     Copy, Save, Premiere
     /// Which frames of it.
     Cover { to: Cover }
+    /// Something in the export pane, and the menu of the right mouse button.
+    Out_ { what: Outing }, Menu { to: Option<Menu> }
     /// Opens the folder with the file written last, or with the video.
     Reveal
     /// Something in Jev's settings.
@@ -68,10 +68,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
-
-/// An edge between two parts of the window that can be dragged.
-@derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
+@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -102,6 +99,8 @@ pub enum Msg {
     Brush
     /// A box is being drawn round a look, from here.
     Box { x: f64, y: f64 }
+    /// The finished picture is moved, held here.
+    Framing { x: f64, y: f64 }
 }
 
 pub struct App {
@@ -134,6 +133,7 @@ pub struct App {
     pub tall: u64 = 0
     /// The rate the file states, as a fraction, or 0 of 1.
     pub fps: (u64, u64) = core.NO_RATE
+    pub info: video.Info = video.Info {}
     pub built: f64 = 0.0
     /// No more of it is built for now: there is no room.
     pub full: bool = false
@@ -182,9 +182,9 @@ pub struct App {
     /// The settings when it was taken, and how far the mouse is from its middle, of its length.
     pub was: Settings = Settings {}
     pub slip: f64 = 0.0
-    /// The edge under the mouse, and the one being dragged.
-    pub over: Option<Edge> = .None
-    pub tugged: Option<Edge> = .None
+    pub paned: Paned = Paned {}
+    pub out: Out = Out {}
+    pub menu: Option<Menu> = .None
     /// Objects whose insides are folded away, in the list and on the timeline.
     pub folded: Vec<u64> = []
     pub list: Listing = Listing {}
@@ -227,10 +227,11 @@ pub struct App {
 /// Half the size shown round something that has none of its own.
 pub const SPAN: (f64, f64) = (90.0, 90.0)
 
-/// The toolbar at the top, and the row under the picture that plays it.
+/// The toolbar at the top, the row under the picture that plays it, and the status line at the bottom.
 pub const TOP: f64 = 44.0
-pub const PLAY: f64 = 38.0
-/// The width of the names in front of the tracks.
+pub const PLAY: f64 = 34.0
+pub const STATUS: f64 = 22.0
+/// The width of the names in front of the tracks, unless the timeline is narrow. `App.ahead` always says.
 pub const NAMES: f64 = 200.0
 /// Left free before the names and after the tracks, and under the last track.
 pub const SIDE: f64 = 14.0
@@ -264,7 +265,8 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.grab = .Nothing
     a.landing = .Nowhere
     a.turning = .None
-    a.tugged = .None
+    a.paned.held = .Nothing
+    a.paned.land = .None
     a.rolled = 0.0
     a.folded = []
     a.list = Listing {}
@@ -273,6 +275,8 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.mend = Mending {}
     a.noting = Noting {}
     a.clips = Clips {}
+    a.out = Out { live: a.out.live, jobs: std.mem.take(mut a.out.jobs), next: a.out.next, drop: std.mem.take(mut a.out.drop) }
+    a.menu = .None
     a.sub = Annotating {}
     a.note = ""
 }
@@ -302,32 +306,20 @@ priv fn App.stuck(a: App, msg: Msg) -> bool {
 pub fn App.rows(a: App) -> core.Rows {
     let all = a.open_rows()
     let n = std.num.max(all.len(), 1).to_f64()
-    let each = std.f64.floor(std.num.clamp(a.rows_most() / n, THIN, ROW))
+    let each = std.f64.floor(std.num.clamp(a.rows_tall() / n, THIN, ROW))
     core.Rows { top: a.tracks_y(), each, from: std.f64.round(std.num.clamp(a.rolled, 0.0, std.num.max(n * each - a.rows_tall(), 0.0))), all: move all }
 }
 
 /// The height set aside for the objects' tracks.
-pub fn App.rows_tall(a: App) -> f64 {
-    if a.settings.low > 0.0 { return a.rows_most() }
+pub fn App.rows_tall(a: App) -> f64 { std.num.max(a.time_tall() - a.tracks_y() - FOOT, ROW) }
+
+/// How high the timeline is while nobody has pulled it: as high as its tracks, up to a third of the window.
+fn App.time_want(a: App) -> f64 {
     let n = a.h_.now.objects.len()
+    let most = std.num.max(std.f64.round(a.vh * 0.32), ROW)
     // Room for a few from the start, so the first ones don't make the picture smaller.
-    std.num.clamp((n - std.num.min(a.tracks.shut, n)).to_f64() * ROW, std.num.min(3.0 * ROW, a.rows_most()), a.rows_most())
+    a.tracks_y() + std.num.clamp((n - std.num.min(a.tracks.shut, n)).to_f64() * ROW, std.num.min(3.0 * ROW, most), most) + FOOT
 }
-priv fn App.rows_most(a: App) -> f64 { if a.settings.low > 0.0 { std.num.clamp(a.settings.low, ROW, std.num.max(a.vh - TOP - PLAY - a.tracks_y() - FOOT - 80.0, ROW)) } else { std.num.max(std.f64.round(a.vh * 0.32), ROW) } }
-
-/// The timeline's height, and what is left for the picture.
-pub fn App.time_tall(a: App) -> f64 { a.tracks_y() + a.rows_tall() + FOOT }
-pub fn App.room(a: App) -> f64 { std.num.max(a.vh - TOP - PLAY - a.time_tall(), 10.0) }
-
-/// The sidebars' widths. In a small window the picture comes first, then the settings.
-pub fn App.right(a: App) -> f64 { fits(a.settings.panel, a.settings.right, 200.0, a.vw - LEFT_OVER) }
-pub fn App.left_(a: App) -> f64 { fits(a.settings.tree, a.settings.left, 140.0, a.vw - a.right() - LEFT_OVER) }
-/// What a sidebar leaves the picture, at least. It gets narrower for that, and then goes away.
-priv const LEFT_OVER: f64 = 360.0
-priv fn fits(on: bool, want: f64, least: f64, most: f64) -> f64 { if on && most >= least { std.num.min(want, most) } else { 0.0 } }
-/// The picture's width, and the timeline's after the names.
-pub fn App.wide_at(a: App) -> f64 { std.num.max(a.vw - a.left_() - a.right(), 10.0) }
-pub fn App.lanes(a: App) -> f64 { std.num.max(a.vw - NAMES - SIDE, 10.0) }
 
 /// The place the picture fits in: left, top, width, height.
 pub fn App.place(a: App) -> (f64, f64, f64, f64) {
@@ -355,9 +347,10 @@ pub fn App.corner_at(a: App) -> (f64, f64) {
 pub fn App.inside(a: App, x: f64, y: f64) -> (f64, f64) { let (l, t) = a.corner_at(); let k = a.zoom(); ((x - l) / k, (y - t) / k) }
 pub fn App.outside(a: App, x: f64, y: f64) -> (f64, f64) { let (l, t) = a.corner_at(); let k = a.zoom(); (x * k + l, y * k + t) }
 
-/// Fits the timeline to the window, unless it was zoomed by hand.
+/// Works out where everything is, and fits the timeline to its pane, unless it was zoomed by hand.
 pub fn App.fit(mut a: App) {
     a.tracks.shut = if a.folded.is_empty() { 0 } else { a.h_.now.objects.len() - a.open_rows().len() }
+    a.lay()
     let n = a.frames.len()
     if n == 0 { return }
     a.lens = if a.near { a.lens.settle(n, a.lanes()) } else { core.Lens.fit(n, a.lanes()) }
@@ -373,8 +366,10 @@ priv fn App.frame_at(a: App, x: f64) -> u64 { std.num.max(a.lens.frame(std.num.c
 
 /// Does `c` as one step. What is made while a subject is open joins it.
 pub fn App.do(mut a: App, c: core.Command) -> bool {
-    if c is .Add { object } && a.subject_open() is .Some(k) { return a.h_.do(.Into { object: object.clone(), of: a.h_.now.subjects[k].id }, a.frames.len()) }
-    a.h_.do(c, a.frames.len())
+    let ok = if c is .Add { object } && a.subject_open() is .Some(k) { a.h_.do(.Into { object: object.clone(), of: a.h_.now.subjects[k].id }, a.frames.len()) } else { a.h_.do(c, a.frames.len()) }
+    // One more track may need more room.
+    if a.time_want() != a.paned.want { a.lay() }
+    ok
 }
 
 /// `Manual 3`: the first number no object of that name has.
@@ -413,12 +408,20 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64, long: i64) {
     a.note = ""
 }
 
+/// Does what a message says. Afterwards everything has its place, and the picture stays where it was.
 pub fn App.on(mut a: App, move msg: Msg) {
+    a.act(move msg)
+    a.fit()
+    a.hold_view()
+}
+
+priv fn App.act(mut a: App, move msg: Msg) {
+    // Whatever is done from the menu, or beside it, shuts it.
+    if a.menu is .Some(_) { match msg { .Menu { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .List { .. } | .Track { .. } | .Pane { .. } => {}, .Escape => { a.menu = .None; return }, _ => { a.menu = .None } } }
     if a.setup { match msg { .Kit { what } => a.fit_on(what), .Into | .Escape => a.fit_on(.Done), _ => {} }; return }
-    // So do the palette and the settings, but for what is set there.
-    let setting = a.find.open is .Settings && from_settings(msg)
     if msg is .Find { what } { a.find_on(what.clone()); return }
-    if !(a.find.open is .Shut) && !setting { if msg is .Escape { a.find_on(.Shut) }; return }
+    // So does the palette.
+    if a.find.open { if msg is .Escape { a.find_on(.Shut) }; return }
     // The card about the app holds everything else back.
     match msg {
         .About { to } => { if a.idle() { a.about = to }; return }
@@ -426,11 +429,12 @@ pub fn App.on(mut a: App, move msg: Msg) {
         _ => if !(a.about is .Shut) { return }
     }
     // Under the start screen nothing is changed that can't be seen.
-    if a.home && !setting {
+    if a.home && !(a.sees(SETTINGS) && from_settings(msg)) {
         match msg {
             .Home | .GoOn { .. } | .Open | .Kit { .. } => {}
+            .Pane { what } => match what { .Side { .. } | .Only | .Usual => return, .Toggle { id } => if id != SETTINGS { return }, _ => {} }
             .Into => { a.go_on(0); return }
-            .Escape => { a.home = a.name.is_empty(); return }
+            .Escape => { if !a.pane_back() { if a.sees(SETTINGS) { a.pane_on(.Close { id: SETTINGS }) } else { a.home = a.name.is_empty() } }; return }
             .Use { .. } => { if a.name.is_empty() { return }; a.home = false }
             _ => return
         }
@@ -438,7 +442,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     let ready = a.frames.len() > 0
     a.note_before(msg)
     a.card_before(msg)
-    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Subject { what: .Roll { .. } } | .Reveal => {}, _ => a.note = "" }
+    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Pane { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Subject { what: .Roll { .. } } | .Subject { what: .At { .. } } | .Subject { what: .Gone } | .Reveal => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
     if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete | .Mend { .. } => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
     if a.stuck(msg) { a.note = "It is locked."; return }
@@ -454,17 +458,12 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Size { to } => if to != a.settings.size { a.settings.size = to; a.asks.push(.Settings); if !a.name.is_empty() { a.asks.push(.Reopen) } }
         .Pace { to } => { a.settings.pace = to; a.player.pace = to; a.asks.push(.Settings) }
         .Slices => { a.settings.slices = !a.settings.slices; a.asks.push(.Settings) }
-        // In a small window only one of them fits, so asking for the list puts the settings away.
-        .Tree => { a.settings.tree = a.left_() == 0.0; if a.settings.tree && a.left_() == 0.0 { a.settings.panel = false }; a.asks.push(.Settings) }
-        .Panel => { a.settings.panel = a.right() == 0.0; a.asks.push(.Settings) }
-        .Part { edge, to } => a.part(edge, to)
+        .Pane { what } => a.pane_on(what)
         .Dial { what, to } => a.dial(what, to)
         .Dialled => a.dial_end()
         .Grip { what, to, slip } => a.grip(what, to, slip)
         .Slide { what, to } => a.slide(what, to)
         .Undial { what } => a.undial(what)
-        .Over { edge } => { a.over = edge }
-        .Fit { edge } => { let s = Settings {}; match edge { .Tree => { a.settings.left = s.left }, .Panel => { a.settings.right = s.right }, .Timeline => { a.settings.low = s.low } }; a.asks.push(.Settings) }
         .Hush => { a.trouble = .None }
         .Pick { id } => if a.h_.now.index(id) is .Some(_) { a.on = .Some(id) }
         .Fold { id } => { let left: Vec<u64> = []; for x in a.folded { if x != id { left.push(x) } }; if left.len() == a.folded.len() { left.push(id) }; a.folded = move left }
@@ -489,10 +488,10 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Pan { by } => { a.lens = core.Lens { from: a.lens.from + by * a.lens.each, each: a.lens.each }.settle(a.frames.len(), a.lanes()) }
         .Roll { by } => { let r = a.rows(); a.rolled = std.num.max(r.from + by, 0.0); a.rolled = a.rows().from }
         // While something is followed the picture holds still.
-        .Look { x, y, by, mods } => if a.grab is .Dot { .. } { a.mend_by(by) } else if a.pulling() is .Some(_) { a.reach_by(by) } else if a.live.on { return } else if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else if a.within is .Some(_) { a.lean_in(x, y, by) } else { let at = a.place(); a.look = a.look.zoom(x - at.0, y - at.1, by).settle(at, a.wide_at(), a.room()) }
-        .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
-        .Move { x, y, mods } => a.move_to(x, y, mods)
-        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else if was is .Box { x, y } { a.box_end(x, y) } else if was is .Dot { id, frame, moved, .. } { a.dot_end(id, frame, moved) } else { let _ = a.h_.let_go(); if was is .Tug { .. } { a.work() } } }
+        .Look { x, y, by, mods } => if a.results() { a.frame_zoom(by) } else if a.grab is .Dot { .. } { a.mend_by(by) } else if a.pulling() is .Some(_) { a.reach_by(by) } else if a.live.on { return } else if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else if a.within is .Some(_) { a.lean_in(x, y, by) } else { let at = a.place(); a.look = a.look.zoom(x - at.0, y - at.1, by).settle(at, a.wide_at(), a.room()) }
+        .Press { x, y, button, clicks, mods } => if a.results() { a.frame_press(x, y, button, clicks) } else if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
+        .Move { x, y, mods } => if a.grab is .Framing { .. } { a.frame_move(x, y) } else if !a.results() { a.move_to(x, y, mods) }
+        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Framing { .. } { a.asks.push(.Settings) } else if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else if was is .Box { x, y } { a.box_end(x, y) } else if was is .Dot { id, frame, moved, .. } { a.dot_end(id, frame, moved) } else { let _ = a.h_.let_go(); if was is .Tug { .. } { a.work() } } }
         .Hold { x, y, button } => if ready { a.hold(x, y, button) }
         .Drag { x, y } => a.drag(x, y)
         .Drop => a.drop()
@@ -528,22 +527,23 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .In => if ready { a.clips.on = .None; let f = a.player.head(); let _ = a.do(.In { at: if a.h_.now.in_ == .Some(f) { .None } else { .Some(f) } }) }
         .Out => if ready { a.clips.on = .None; let f = a.player.head(); let _ = a.do(.Out { at: if a.h_.now.out == .Some(f) { .None } else { .Some(f) } }) }
         .Clip { what } => if ready { a.clip_on(move what) }
+        .Out_ { what } => a.out_on(move what)
+        .Menu { to } => if to is .Some(m) { a.menu_at(m.x, m.y, m.id) } else { a.menu = .None }
         .Cover { to } => { a.settings.cover = to; a.asks.push(.Settings) }
         .Escape => {
-            if a.dial_back() { return }
+            if a.dial_back() || a.pane_back() { return }
+            // Loose settings are in front of everything else.
+            if a.grab is .Nothing && a.paned.set.stacks[a.paned.set.stack_of(SETTINGS)].side == .Loose && a.sees(SETTINGS) { a.pane_on(.Close { id: SETTINGS }); return }
             // One thing at a time: the tool, then what is selected, then one level up.
             if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.mend.dot is .Some(_) { a.mend.dot = .None } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else if a.clips.on is .Some(_) { a.clips.on = .None } else if a.within is .Some(_) { a.leave() } else { a.subject_on(.Shut) } }
             // A drag given up leaves everything as it was.
-            else { a.h_.cancel(); a.own_pace(); a.live = Live {}; a.paint.stroke = .None; a.grab = .Nothing; a.landing = .Nowhere; a.player.release(); a.work() }
+            else { if a.grab is .Framing { .. } { a.settings = a.was }; a.h_.cancel(); a.own_pace(); a.live = Live {}; a.paint.stroke = .None; a.grab = .Nothing; a.landing = .Nowhere; a.player.release(); a.work() }
         }
     }
     a.note_after()
     a.clip_after()
     a.mend_after()
     a.subject_after()
-    // What was just folded, or taken away from there, has no row from now on.
-    if !a.folded.is_empty() || a.tracks.shut > 0 { a.fit() }
-    a.hold_view()
 }
 
 priv fn App.check_on(mut a: App) {
@@ -588,6 +588,7 @@ priv fn next_speed(now: f64, up: bool) -> f64 {
 priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mods: ui.Mods) {
     let (px, py) = a.inside(x, y)
     if button is .Middle { let l = if a.within is .Some(_) { a.lean } else { a.look }; a.grab = .Pan { x: x - l.x, y: y - l.y }; return }
+    if button is .Right { a.menu_at(x + a.left_(), y + TOP, if a.tool is .Select { a.under(px, py) } else { .None }); return }
     if !(button is .Left) { return }
     let again = a.placed && clicks == 2
     a.placed = false
@@ -758,16 +759,6 @@ pub fn App.out_of(mut a: App, id: u64) {
     let c = a.h_.now.follow(a.paths, id, .None, a.seen())
     if c is .None { c = a.h_.now.follow(a.paths, id, .None, a.h_.now.objects[i].first) }
     match c { .Some(k) => { let _ = a.do(k) }, .None => { a.trouble = .Some("It isn't there on this frame.") } }
-}
-
-/// Drags an edge between two parts of the window: its left or top side goes to `to`. It stops where the parts beside it are as small as they get.
-priv fn App.part(mut a: App, edge: Edge, to: f64) {
-    a.tugged = .Some(edge)
-    match edge {
-        .Tree => { a.settings.left = std.num.clamp(to + EDGE, 140.0, std.num.clamp(a.vw - a.right() - LEFT_OVER, 140.0, 480.0)) }
-        .Panel => { a.settings.right = std.num.clamp(a.vw - to, 200.0, std.num.clamp(a.vw - a.left_() - LEFT_OVER, 200.0, 480.0)) }
-        .Timeline => { a.settings.low = std.num.clamp(a.vh - to - EDGE - a.tracks_y() - FOOT, ROW, std.num.max(a.vh - TOP - PLAY - a.tracks_y() - FOOT - 80.0, ROW)) }
-    }
 }
 
 priv fn last(s: str, b: u8) -> Option<u64> {

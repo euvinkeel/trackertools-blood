@@ -95,7 +95,7 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, wide: f64, mov
 }
 
 /// Everything that is set with a slider.
-@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Glow, Sure }
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Glow, Sure, Hold, HoldTurn, Zoom, MoveX, MoveY, Quality, Mark }
 
 /// A slider `wide` points long. `at`: from 0 to 1. A press beside the knob moves it there, a press on it only takes hold of it, and a double click puts the default back.
 pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
@@ -121,7 +121,7 @@ pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
     }
 }
 
-/// A name, a slider and its value on one line, or on two where the sidebar is narrow. `long`: the width of it all.
+/// A name, a slider and its value on one line, or on two where the pane is narrow. `long`: the width of it all.
 pub fn setting(a: App, mut v: ui.View<Msg>, key: str, name: str, value: str, what: Dial, long: f64) {
     let last = v.style(ui.Style { color: .Some(grey(BRIGHT)), font: small(), text_align: .Some(.Right) })
     if long >= 200.0 {
@@ -136,31 +136,6 @@ pub fn setting(a: App, mut v: ui.View<Msg>, key: str, name: str, value: str, wha
             slider(mut v, "slider", long, a.slid(what), what)
         }
     }
-}
-
-/// How thick an edge is.
-pub const EDGE: f64 = 4.0
-
-/// An edge between two parts of the window: grab it to make one bigger. A double click puts it back where it was at first.
-pub fn edge(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, which: Edge) {
-    // Not blue: the cache's line lies right under the timeline's edge.
-    let st = v.style(ui.Style { bg: .Some(grey(14u8)), hover_bg: .Some(grey(150u8)), pressed_bg: .Some(grey(205u8)) })
-    v.stack(key, ui.Box { style: st, w, h }) { mut _ => }
-    v.on_drag { e => match e.kind { .End | .Cancel => .Some(.Dialled), .Start => .None, .Move => .Some(.Part { edge: which, to: (if which is .Timeline { e.rect.y + e.dy } else { e.rect.x + e.dx }).to_f64() }) } }
-    v.on_input_masked(ui.InputMask.pointer()) { move e =>
-        match e.kind {
-            .Down { clicks, .. } => if clicks == 2 { .Send(.Fit { edge: which }) } else { .Pass }
-            .Move => .Send(.Over { edge: .Some(which) })
-            .Leave => .Send(.Over { edge: .None })
-            _ => .Pass
-        }
-    }
-}
-
-/// The mouse's shape: over an edge, or while one is dragged, it shows which way.
-pub fn App.pointer(a: App) -> ui.PointerCursor {
-    if a.on_end() { return .ResizeEW }
-    match if a.tugged is .Some(_) { a.tugged } else { a.over } { .Some(e) => if e is .Timeline { .ResizeNS } else { .ResizeEW }, .None => .Default }
 }
 
 /// The most padding a sketch can have. The slider counts in its square root, so little ones can still be set to the pixel.
@@ -183,6 +158,13 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         .Keen => (a.settings.pacing.keen, 0.5, 2.0, true)
         .Reach => (a.settings.reach, 0.0, REACH, false)
         .Glow => (a.settings.glow, 0.0, 1.0, false)
+        .Hold => (a.settings.wish.look.smooth, 0.0, 2.0, false)
+        .HoldTurn => (a.settings.wish.look.smooth_turn, 0.0, 2.0, false)
+        .Zoom => (a.settings.wish.look.zoom, 0.25, render.MOST, true)
+        .MoveX => (a.settings.wish.look.x, -0.5, 0.5, false)
+        .MoveY => (a.settings.wish.look.y, -0.5, 0.5, false)
+        .Quality => (a.settings.wish.quality, 0.0, 1.0, false)
+        .Mark => (a.settings.wish.reach, 0.003, 0.3, true)
         .Sure => (if a.jevved() is .Some(p) { p.2.sure } else { core.Asking {}.sure }, 0.0, 1.0, false)
     }
 }
@@ -214,6 +196,13 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .Keen => { a.settings.pacing.keen = std.f64.round(at * 20.0) / 20.0; return }
         .Glow => { a.settings.glow = std.f64.round(at * 20.0) / 20.0; return }
         .Reach => { a.settings.reach = std.f64.round(at * 20.0) / 20.0; return }
+        .Hold => { a.settings.wish.look.smooth = std.f64.round(at * 20.0) / 20.0; return }
+        .HoldTurn => { a.settings.wish.look.smooth_turn = std.f64.round(at * 20.0) / 20.0; return }
+        .Zoom => { a.settings.wish.look.zoom = std.f64.round(at * 100.0) / 100.0; return }
+        .MoveX => { a.settings.wish.look.x = std.f64.round(at * 200.0) / 200.0; return }
+        .MoveY => { a.settings.wish.look.y = std.f64.round(at * 200.0) / 200.0; return }
+        .Quality => { a.settings.wish.quality = std.f64.round(at * 100.0) / 100.0; return }
+        .Mark => { a.settings.wish.reach = at; return }
         .Sure => { a.sure_at(std.f64.round(at * 100.0) / 100.0); return }
     }
     a.settings.feel = f
@@ -255,14 +244,13 @@ pub fn App.dial_back(mut a: App) -> bool {
     true
 }
 
-/// The slider, or the edge, is let go. Dots are tracked again only now.
+/// The slider is let go. Dots are tracked again only now.
 pub fn App.dial_end(mut a: App) {
     if a.turning == .Some(Dial.Dots) && a.painted() is .Some(p) && a.h_.now.index(p.id) is .Some(i) {
         let _ = a.do(.Remake { id: p.id, kind: .Paint { strokes: p.strokes.clone(), dots: a.settings.dots }, first: a.h_.now.objects[i].first, last: a.h_.now.objects[i].last, pins: a.h_.now.objects[i].pins.clone() })
     }
     a.turning = .None
     a.slip = 0.0
-    a.tugged = .None
     let _ = a.h_.let_go()
     a.work()
     a.asks.push(.Settings)

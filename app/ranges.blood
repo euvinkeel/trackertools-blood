@@ -41,7 +41,7 @@ pub fn App.clip_on(mut a: App, move what: Clipped) {
         .Type { id } => if a.h_.now.range(id) is .Some(i) {
             a.on = .None
             a.clips.on = .Some(id)
-            if a.right() == 0.0 { a.settings.panel = true; a.asks.push(.Settings) }
+            if !a.sees(DETAILS) { a.pane_show(DETAILS); a.asks.push(.Panes) }
             let field = ui.TextField {}
             field.set(a.h_.now.ranges[i].name)
             field.select_all()
@@ -105,7 +105,7 @@ fn App.clip_after(mut a: App) {
 fn App.clip_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     if move std.mem.take(mut a.clips.typing) is .Some(t) {
         let q = move t
-        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("panel").child(a.sheet()).child("ranges").child("open").child("name")) }
+        if q.fresh { q.fresh = false; c.focus(in_pane(DETAILS).child(a.sheet()).child("ranges").child("open").child("name")) }
         a.clips.typing = .Some(move q)
     }
 }
@@ -220,8 +220,6 @@ priv fn ranges(a: App, mut v: ui.View<Msg>) {
     let now = a.h_.now.range_now()
     let top = CACHE + RULER
     let said = false
-    // While the list on the left is there, F2 is its key.
-    if a.left_() == 0.0 && a.clips.on is .Some(id) { v.key(.F { n: 2u8 }, ui.Mods {}, .Clip { what: .Type { id } }) }
     v.stack("lane", ui.Box { w: .Hug, h: .Hug }) { mut v =>
         for i in 0..n {
             let (l, r) = a.range_ends(i)
@@ -268,7 +266,7 @@ priv fn ranges(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// In the sidebar: In to Out, and every range. Nothing while there are none and In and Out aren't set.
+/// In the details: In to Out, and every range. Nothing while there are none and In and Out aren't set.
 priv fn ranges_list(a: App, mut v: ui.View<Msg>, long: f64) {
     if a.h_.now.ranges.is_empty() && a.in_to_out() is .None { return }
     v.col("ranges", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 4.0 }) { mut v =>

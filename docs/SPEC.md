@@ -115,31 +115,43 @@ This is the part that has to feel great, so it comes first. DaVinci Resolve is t
 ┌──────────────────────────────────────────────────────────────────┐
 │ ▣ Open │ Select Sketch Paint Pattern Manual Media │ a hint      ▣ │
 ├────────────┬──────────────────────────────────────┬──────────────┤
-│ Video      │                                      │ Sketch 1     │
-│ ├ Sketch 1 │               video                  │ Delay    ──●─│
-│ │ ├ Hand   │     (objects drawn on top)           │ Steady   ─●──│
-│ │ └ Hat    │                                      │ Auto speed   │
+│ Objects    │                                      │ Details      │
+│ Video      │               video                  │ Sketch 1     │
+│ ├ Sketch 1 │     (objects drawn on top)           │ Delay    ──●─│
+│ │ └ Hand   │                                      │ Steady   ─●──│
 │ └ Logo     │                                      │ Motion       │
-├────────────┴──────────────────────────────────────┴──────────────┤
-│ 0:04.30  frame 270 of 297    |◀ ◀ ▶ ▶ ▶|  − 100% +   Auto speed  │
-├──────────────┬───────────────────────────────────────────────────┤
-│              │ |....|....|..▼.|....|....|....|....|....|....|    │
+├────────────┤                                      │              │
+│ Subjects + ├──────────────────────────────────────┤              │
+│ The plane  │ 0:04.30   |◀ ◀ ▶ ▶ ▶|  − 100% +  Auto │              │
+├────────────┴─┬────────────────────────────────────┴──────────────┤
+│ Timeline     │ |....|....|..▼.|....|....|....|....|....|....|    │
 │ Video        │ bunny.mp4                                         │
 │ Sound  ♪ ──● │ ▁▂▅▇▅▂▁▁▂▃▅▇▇▅▃▂▁▁▁▂▅▇▅▂▁▁▂▃▅▇▇▅▃▂▁               │
 │ ▾ Sketch 1   │     ███████████████████                           │
 │   └ Hand     │        ██████████                                 │
-└──────────────┴───────────────────────────────────────────────────┘
+├──────────────┴───────────────────────────────────────────────────┤
+│ Saved Sketch 1   [Show in folder]                Cached at 1080p │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
-Five parts, always in the same places:
+The picture is always in the middle, with **playing** under it. The **tools** are along the top, with their keys. The **status line** along the bottom says what just happened, what is being tracked and what the cache does. Everything else is a pane:
 
-- **Tools** along the top, with their keys.
-- **The list** on the left: everything, under what it is inside of, with lines that show it. Click selects, double click goes inside, F2 renames. Drag a row onto another to put it inside, between rows to move it, onto "Video" to take it out. An eye hides something on the picture, a lock keeps the mouse off it.
-- **Settings** on the right: for what is selected, else for the tool in hand and the video. Sliders; one drag is one undo; a double click puts the default back.
-- **Playing** under the picture.
-- **Tracks**: one for the video, the sound and every object, with its name in front. A tracked bar glows where the thing moves fast, against its own fastest moments. How much is Contrast, in the video's settings. Dark, on a red foot, is lost. Folding in the list folds here too.
+- **Objects**: everything, under what it is inside of, with lines that show it. Click selects, double click goes inside, F2 renames. Drag a row onto another to put it inside, between rows to move it, onto "Video" to take it out. An eye hides something on the picture, a lock keeps the mouse off it.
+- **Subjects**: what agents are to track. Drag an object onto one to put it in.
+- **Details**: for what is selected, else for the tool in hand and the video. Sliders; one drag is one undo; a double click puts the default back.
+- **Timeline**: a track for the video, the sound and every object, with its name in front. A tracked bar glows where the thing moves fast, against its own fastest moments. How much is Contrast, in the video's settings. Dark, on a red foot, is lost. Folding in the list folds here too.
+- **Settings**: all settings and keys. Closed at first; opens loose, in the middle.
 
-The edges between the parts can be dragged, and both sidebars can be hidden. In a small window they give way to the picture. When the picture gets more or less room, because a track is added or a sidebar opens, what you see stays exactly where it is. Only a picture that is shown whole is fitted again.
+### Panes
+
+- **Move** one by its name: to the left, the right or the bottom, between others, or onto another's name to share its place as a tab. A blue area shows exactly what it would get. Let go over the picture, it stays loose on top. Escape puts it back. The free part of the head takes all its tabs along.
+- **Pull** the lines between panes, and the sides and corners of a loose one. A double click on a line puts it back.
+- **Fold** with a double click on the name, and **close** with the cross that appears there. Ctrl+K has "Show or hide" for each pane, and "Put all panes back". F leaves only the picture and what is at the bottom, and F again brings exactly the rest back. The two buttons in the toolbar do that for one side.
+- Alone at the bottom, the timeline has no head: its name is in the corner beside the ruler. Until somebody pulls its line, it is as high as its tracks need.
+- In a small window the picture keeps at least 360 points. The sides get narrower, then only one is left: the one that was asked for last.
+- When the picture gets more or less room, what you see stays exactly where it is. Only a picture that is shown whole is fitted again.
+
+The package `panes` works all of this out with plain numbers; `app/panes.blood` draws it and has the mouse. One more pane takes a number, a line in `PANES`, its place in `usual_panes`, and what draws it in `inside_pane`. Where everything stands is one readable line in `panes.txt`.
 
 The thin bright line at the top of the timeline is the cache: grey is not ready, blue is ready, white is in memory.
 
@@ -161,6 +173,7 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | R | Keep In to Out as a named range |
 | Up / Down | The range before / the next one |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+E, or a right click and Export a video | The Export pane |
 | Ctrl+C | Copy the selected object's motion for Blender |
 | Ctrl+S / Ctrl+Shift+S | Save the project file / save as another one |
 | Delete | Delete the selected object or range |
@@ -168,6 +181,7 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | A picture dropped on the window | Puts it on the open video, as Media does |
 | Ctrl+K or F1 | Find anything: every command and setting, by any word for it |
 | Ctrl+, | The settings, and all the keys |
+| F | Only the picture and the timeline, and all of it back |
 | A click on the version at the top right | What's new |
 
 What's new comes from `CHANGELOG.md`. `tools/news` puts it into the app, and its newest version into the exe.
@@ -212,7 +226,7 @@ One function answers "where is this object on this frame?" The viewport, timelin
 
 - A click makes a range the current one: In and Out are set to it, and the playhead goes to its start. So new paint and patterns are tracked on it, and an export has its frames. A double click also fits the timeline to it.
 - Its ends can be dragged. If it is the current one, In and Out go along.
-- With nothing selected, the sidebar lists all ranges. Going from one to the next is one step of undo, however many there were.
+- With nothing selected, the details list all ranges. Going from one to the next is one step of undo, however many there were.
 - Agents are told the ranges, as what matters in the video, and can add one if you ask for it.
 
 ---
@@ -233,7 +247,7 @@ The mouse is read once per screen refresh. Tests showed that is enough even at 6
 
 **Sketches inside sketches.** Follow something roughly, then press Tab to go inside. The picture now rides along with it and zooms in, so the thing stands nearly still and your hand only has to follow what is left. Sketch again in there for the fine part, as deep as you like.
 
-- Only its own box is shown, not those of what it is inside of itself. With nothing selected, the sidebar has its settings. `Video › Runner › Hand` at the top left shows where you are, and each name is a way back.
+- Only its own box is shown, not those of what it is inside of itself. With nothing selected, the details have its settings. `Video › Runner › Hand` at the top left shows where you are, and each name is a way back.
 - Going in and out glides for 0.3 seconds. The zoom stays the same while you are inside: a zoom that breathes would change what your hand means.
 - Every tool works in there, and what you make belongs there.
 - A hand movement counts by its size on screen, so the settings feel the same at every depth.
@@ -367,7 +381,25 @@ The likely split: the model says **what and roughly where** on a few frames, and
 
 **[measured]** A tracked cursor was copied from the window, pasted with your add-on in Blender 5.3, and stood in the middle of the picture in all four frames that were rendered.
 
-After Effects, Resolve and rendered video with media burned in come later, if you miss them.
+After Effects and Resolve come later, if you miss them.
+
+### Exporting a video
+
+The Export pane (Ctrl+E, a right click on anything, or Export in the toolbar) makes a finished video. While it is open, the picture shows the result itself, frame by frame, with the choices above it: Result or Video. Nothing in the pane is a guess about how it will look.
+
+- **Camera.** What is selected stays in the middle, or in its place as on one frame, or nothing is held. Smoothing lets slow movement through. Turning and growing can be taken out too. Where the thing wasn't seen, the camera goes straight on to where it is next.
+- **Picture.** As the video, smaller, tall for phones, square, or any size. Zoom and place with the sliders, or right on the picture with the mouse and the wheel. Past the video's edge: black, zoomed in until nothing is empty, or the camera stops at the edge.
+- **On it.** A dot, ring, cross, box or target on the thing, and the pictures that were put on the video. Behind them: the video, black, or nothing (see-through, in formats that can).
+- **File.** H.264, H.265, ProRes 422, DNxHR HQX, ProRes 4444, WebM, GIF, or a folder of PNGs. Quality, frames a second, sound, and the graphics card's encoder. It lands beside the video with a name of its own, or where you say. It never writes over a file by itself.
+- **Frames.** In to Out, everything, or a file for each range.
+
+Exports wait in line and run while you work on, also when you open another video. Each can be stopped, and a stopped one leaves nothing behind. Closing the window while one runs asks first.
+
+The package `render` reads the original video with FFmpeg, draws each frame on the processor, and writes with FFmpeg. `app/wish.blood` holds the choices (saved as one line in `settings.txt`), `app/preview.blood` draws the result with the same numbers, `app/deliver.blood` has the line of exports on a thread of its own. Windows can't draw turned pictures in Blood yet, so the preview turns the frame on the processor first.
+
+**[measured]** 297 frames at 1920 x 1080 took about 2 seconds. Finished frames and the preview were compared by eye in two shapes, turned and zoomed: the same picture. An hour at 60 frames a second can be chosen, smoothed and stopped; each step of the smoothing slider takes about 0.1 seconds there.
+
+**Right click** on the picture, the objects or the timeline opens a short menu with what can be done to that thing.
 
 ---
 
@@ -401,7 +433,7 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 One list (`app/commands.blood`, `app/options.blood`) has every command and setting: its name, other words for it, one to three tags, and its keys. The palette, the settings, the keys and the hints on buttons all read that list, so nothing can be missing from one of them.
 
 - **Palette** (Ctrl+K): type, Enter. It lists what was done lately first, and says why something can't be done right now.
-- **Settings** (Ctrl+,): one search for settings and keys. Without a search, everything stands under its first tag. The tags on the left count what is left. "Changed" shows what differs from how the app came.
+- **Settings** (Ctrl+,): a pane with one search for settings and keys. The window's keys go on working beside it, except while something is typed there or a key is being given. Without a search, everything stands under its first tag. The tags on the left count what is left. "Changed" shows what differs from how the app came.
 - **Searching** forgives typing slips, knows other words ("shortcuts", "opacity"), first letters, and keys ("ctrl+s"). Results stand in the order of how well they fit, never in groups.
 - **Keys** are changed right in the row. If another command has the key, it says which one, and you take it, swap, or leave it. Two commands never share a key.
 - **Changes work at once.** There is no Apply. Every changed row has a button that puts it back. Only the differences are saved, in `settings.txt` and `keys.txt`.
@@ -416,13 +448,15 @@ One list (`app/commands.blood`, `app/options.blood`) has every command and setti
 | `track` | Talks to the CoTracker program, searches for patterns, works out paths | Yes |
 | `jev` | Cuts the crops, asks Jev, and keeps the key | Yes |
 | `kit` | Downloads and installs what the app needs, unpacks the one file, connects AI agents | Yes |
+| `render` | Makes finished videos: where the picture lies on each frame, the marks, the formats | Yes |
 | `store` | The project's folder and the project file, shared by the window and AI agents | Yes |
+| `panes` | Where the panes stand: docks, tabs, loose ones, lines, and all of it as one line of text | No |
 | `find` | Searching the list of commands and settings, and who has which key | No |
 | `app` | The window and the timeline. Also runs without a window | Yes |
 | `agent` | The MCP server | Yes |
 | `bench` | Measures the workers on a real clip | Yes |
 
-**Without a window.** `trackertools CLIP --headless` is the whole app with no window and no sound, driven by lines of text: `down 300 200`, `key Enter`, `state`, `shot picture.png`. Everything is tested that way, so tests don't take over the screen, the mouse or the speakers.
+**Without a window.** `trackertools CLIP --headless` is the whole app with no window and no sound, driven by lines of text: `down 300 200`, `key Enter`, `state`, `shot picture.png`. `state` also tells where every pane is. Everything is tested that way, so tests don't take over the screen, the mouse or the speakers.
 
 **Long videos.** Everything the window does between two refreshes stays under 1 ms for an hour at 60 frames a second with 20 objects **[measured without the graphics card]**. Longer work, such as a paint's path, has threads of its own.
 

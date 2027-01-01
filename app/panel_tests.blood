@@ -3,11 +3,9 @@ namespace app
 /// A sketch, selected, in a window with both sidebars.
 fn drawn() -> Bare {
     let s = Bare { a: opened() }
-    s.a.settings.tree = true
-    s.a.settings.panel = true
     s.a.vw = 1280.0
     s.a.vh = 800.0
-    s.a.fit()
+    s.a.stand(true, true)
     s.a.on(.Use { tool: .Sketch })
     s.a.player.shown = .Some(20)
     hold(mut s.a, 400.0, 0.0, 0.5, ui.Mods {})
@@ -22,9 +20,9 @@ test "a slider held outside of itself goes on, and is one step of undo" {
     let s = drawn()
     let w = ui.Scene.open<Msg>(4096, 1280.0, 800.0)
     let was = delay(s)
-    // The first slider's knob, in the sidebar 250 points wide.
+    // The first slider's knob, in the details 250 points wide.
     let x = 1280.0 - 250.0 + 4.0 + 12.0 + 68.0 + 6.0 + s.a.slid(.Delay) * 90.0
-    let y: f32 = 200.0
+    let y: f32 = 220.0
     mouse(mut w, mut s, .Down { x: x.to_f32() + 2.0, y })
     // Only taken hold of.
     assert s.a.turning == .Some(Dial.Delay) && delay(s) == was
@@ -70,49 +68,6 @@ test "taking hold of a paint's dots without moving them changes nothing" {
     a.on(.Grip { what: .Dots, to: 0.0, slip: 0.01 })
     a.on(.Dialled)
     assert a.h_.now == was
-}
-
-test "the parts always fill the window, and stop where the others are smallest" (seed: u64, mut t: std.Tape) {
-    let a = opened()
-    a.settings.tree = true
-    a.settings.panel = true
-    for _ in 0..20u64 {
-        a.vw = 640.0 + t.pick(2000).to_f64()
-        a.vh = 440.0 + t.pick(1200).to_f64()
-        for e in [Edge.Tree, Edge.Panel, Edge.Timeline] { a.on(.Part { edge: e, to: t.pick(2600).to_f64() }); assert a.tugged == .Some(e); a.on(.Dialled) }
-        assert std.f64.abs(TOP + a.room() + PLAY + a.time_tall() - a.vh) < 0.001 && a.room() >= 79.0
-        assert std.f64.abs(a.left_() + a.wide_at() + a.right() - a.vw) < 0.001 && a.wide_at() >= 360.0
-        assert a.right() >= 200.0 && a.play_at() >= 92.0 && a.play_at() + 156.0 + 380.0 <= a.vw
-    }
-    a.on(.Fit { edge: .Timeline })
-    a.on(.Fit { edge: .Panel })
-    assert a.settings.low == 0.0 && a.settings.right == Settings {}.right
-}
-
-test "in a small window the list's switch shows the list in place of the settings" {
-    let a = opened()
-    a.settings.tree = true
-    a.settings.panel = true
-    a.vw = 700.0
-    assert a.right() == 250.0 && a.left_() == 0.0
-    a.on(.Tree)
-    assert a.left_() == 210.0 && a.right() == 0.0
-    a.on(.Panel)
-    assert a.right() == 250.0
-    a.on(.Panel)
-    assert a.right() == 0.0
-}
-
-test "the mouse shows which way an edge goes, also while it is dragged off it" {
-    let a = opened()
-    assert a.pointer() is .Default
-    a.on(.Over { edge: .Some(.Panel) })
-    assert a.pointer() is .ResizeEW
-    a.on(.Part { edge: .Timeline, to: 500.0 })
-    a.on(.Over { edge: .None })
-    assert a.pointer() is .ResizeNS
-    a.on(.Dialled)
-    assert a.pointer() is .Default
 }
 
 test "choosing a proxy opens the video again, but only if it is another" {

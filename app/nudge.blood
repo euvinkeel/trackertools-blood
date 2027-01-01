@@ -1,7 +1,7 @@
 /// Putting a sketch right by hand: a frame of it is dragged, or held again with the Sketch tool, and the frames around it come along. The mouse's own movement is what is changed, so the box and the smoothing are worked out again from it.
 namespace app
 
-/// The sketch whose settings the sidebar shows: the selected one, or, with nothing selected and no sketch about to be made, the one it is inside of.
+/// The sketch whose settings the details show: the selected one, or, with nothing selected and no sketch about to be made, the one it is inside of.
 pub fn App.tuned(a: App) -> Option<(u64, Vec<u64>, core.Feel)> {
     if a.on is .Some(_) || a.tool is .Sketch { return a.sketch() }
     let .Some(id) = a.within else { return .None }

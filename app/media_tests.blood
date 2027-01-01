@@ -4,9 +4,8 @@ namespace app
 priv fn filmed() -> (App, video.Film) {
     let at: Vec<i64> = []
     for i in 0..100i64 { at.push(i * 20_000) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES + SIDE, vh: TOP + PLAY + HEAD + 3.0 * ROW + FOOT + 540.0 }
-    a.settings.tree = false
-    a.settings.panel = false
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES + SIDE, vh: TOP + PLAY + GAP + HEAD + 3.0 * ROW + FOOT + STATUS + 540.0 }
+    a.stand(false, false)
     let f = video.Film.new("c:/a.mov")
     f.ready = .Yes
     for i in 0..12i64 { f.reel.frames.at.push(i * 41_708) }

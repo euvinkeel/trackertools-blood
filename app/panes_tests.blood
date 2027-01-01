@@ -1,0 +1,226 @@
+namespace app
+
+/// Where the name of a pane is in the window, or its tab.
+fn Desked.tab(d: Desked, id: u32) -> ui.Rect { d.w.rect_of(ui.key("window").child("page").child("tab").index(id.to_u64()).child("grip")) ?? ui.Rect.zero() }
+/// The mouse takes a pane by its name and goes somewhere with it, without letting go.
+priv fn Desked.takes(mut d: Desked, id: u32, x: f64, y: f64, whole: bool = false) {
+    let t = d.tab(id)
+    let s = d.s.a.spot(id)
+    let (fx, fy) = (if whole { s.x + s.w - 40.0 } else { (t.x + 10.0).to_f64() }, (t.y + 10.0).to_f64())
+    d.goes(fx, fy)
+    d.sends(.Down { x: fx.to_f32(), y: fy.to_f32() })
+    d.goes(fx + 9.0, fy)
+    d.goes(x, y)
+}
+priv fn Desked.goes(mut d: Desked, x: f64, y: f64) { d.sends(.Move { x: x.to_f32(), y: y.to_f32() }) }
+priv fn Desked.lets(mut d: Desked, x: f64, y: f64) { d.sends(.Up { x: x.to_f32(), y: y.to_f32() }) }
+priv fn Desked.puts(mut d: Desked, id: u32, x: f64, y: f64, whole: bool = false) { d.takes(id, x, y, whole); d.lets(x, y) }
+priv fn Desked.twice(mut d: Desked, x: f64, y: f64) { for _ in 0..2u64 { d.drags(x, y, x, y) } }
+
+/// The window as it is at first.
+priv fn sized_to(vw: f64, vh: f64) -> Desked {
+    let a = opened()
+    a.paned = Paned {}
+    a.vw = vw
+    a.vh = vh
+    a.fit()
+    desked(move a)
+}
+priv fn side_of(a: App, id: u32) -> panes.Side { a.paned.set.stacks[a.paned.set.stack_of(id)].side }
+priv fn mates(a: App, id: u32) -> Vec<u32> { a.paned.set.stacks[a.paned.set.stack_of(id)].ids.clone() }
+/// Docked panes don't lie on each other, on the middle or outside the window.
+priv fn tidy(a: App) -> bool {
+    let all: Vec<panes.Area> = [a.paned.mid]
+    for p in a.paned.all { if p.side != .Loose { all.push(p.area) } }
+    for i in 0..all.len() {
+        let p = all[i]
+        if p.x < 0.0 || p.y.to_f64() < TOP || (p.x + p.w).to_f64() > a.vw + 0.01 || (p.y + p.h).to_f64() > a.vh - STATUS + 0.01 { return false }
+        for q in all[i + 1..] { if p.x + 0.01 < q.x + q.w && q.x + 0.01 < p.x + p.w && p.y + 0.01 < q.y + q.h && q.y + 0.01 < p.y + p.h { return false } }
+    }
+    true
+}
+
+test "at first the lists are on the left, the details on the right, and the timeline is under all of it" {
+    let d = sized_to(1280.0, 800.0)
+    let a = d.s.a.clone()
+    let (o, s, t, n) = (a.spot(OBJECTS), a.spot(SUBJECTS), a.spot(TIMELINE), a.spot(DETAILS))
+    assert o.x == 0.0 && o.y == TOP + TAB && s.x == 0.0 && s.y > o.y + o.h && n.x + n.w == 1280.0
+    assert t.x == 0.0 && t.w == 1280.0 && t.y + t.h == 800.0 - STATUS && !a.sees(SETTINGS) && tidy(a)
+    assert a.left_() == 210.0 && a.wide_at() == 1280.0 - 210.0 - 250.0
+}
+
+test "a pane goes where its name is let go, and the blue place tells where that is" {
+    let d = sized_to(1280.0, 800.0)
+    d.takes(DETAILS, 4.0, 200.0)
+    let blue = d.w.rect_of(ui.key("window").child("page").child("landing").child("place")) ?? ui.Rect.zero()
+    assert side_of(d.s.a, DETAILS) == .Loose && blue.w > 50.0
+    d.lets(4.0, 200.0)
+    let s = d.s.a.spot(DETAILS)
+    assert side_of(d.s.a, DETAILS) == .Left && blue.w.to_f64() == s.w && blue.y.to_f64() == s.y - TAB && blue.h.to_f64() == s.h + TAB
+    assert d.s.a.asks.contains(Ask.Panes) && d.s.a.wide_at() > 1000.0 && tidy(d.s.a)
+    // Over the picture it stays loose, under the mouse.
+    d.puts(SUBJECTS, 700.0, 300.0)
+    let s = d.s.a.spot(SUBJECTS)
+    assert side_of(d.s.a, SUBJECTS) == .Loose && s.x > 650.0 && s.x < 700.0 && std.f64.abs(s.y - TAB - 290.0) < 2.0 && tidy(d.s.a)
+    // To the bottom, beside the timeline.
+    d.puts(SUBJECTS, 1275.0, 700.0)
+    assert side_of(d.s.a, SUBJECTS) != .Loose && tidy(d.s.a)
+}
+
+test "dropped on a name panes share a place, the tabs change which shows, and the free part of the head takes both" {
+    let d = sized_to(1280.0, 800.0)
+    let t = d.tab(OBJECTS)
+    d.puts(SUBJECTS, (t.x + 30.0).to_f64(), (t.y + 12.0).to_f64())
+    assert mates(d.s.a, OBJECTS) == [OBJECTS, SUBJECTS] && d.s.a.sees(SUBJECTS) && !d.s.a.sees(OBJECTS) && tidy(d.s.a)
+    let t = d.tab(OBJECTS)
+    d.clicks(((t.x + 8.0).to_f64(), (t.y + 12.0).to_f64()))
+    assert d.s.a.sees(OBJECTS) && !d.s.a.sees(SUBJECTS)
+    d.puts(OBJECTS, 1278.0, 200.0, true)
+    assert side_of(d.s.a, SUBJECTS) == .Right && mates(d.s.a, SUBJECTS).len() == 2 && d.s.a.left_() == 0.0 && tidy(d.s.a)
+    // One of them alone.
+    d.puts(SUBJECTS, 2.0, 200.0)
+    assert side_of(d.s.a, SUBJECTS) == .Left && mates(d.s.a, OBJECTS) == [OBJECTS] && side_of(d.s.a, OBJECTS) == .Right
+    d.s.a.on(.Pane { what: .Usual })
+    assert d.s.a.paned.set == usual_panes()
+}
+
+test "Escape gives a pane in hand up, and a click on a name moves nothing" {
+    let d = sized_to(1280.0, 800.0)
+    d.takes(OBJECTS, 800.0, 300.0)
+    assert side_of(d.s.a, OBJECTS) == .Loose
+    d.key(.Escape)
+    d.goes(900.0, 300.0)
+    d.lets(900.0, 300.0)
+    assert d.s.a.paned.set == usual_panes()
+    let t = d.tab(OBJECTS)
+    d.clicks(((t.x + 30.0).to_f64(), (t.y + 12.0).to_f64()))
+    assert d.s.a.paned.set == usual_panes()
+}
+
+test "lines are pulled and a double click puts them back; a loose pane grows at its corner" {
+    let d = sized_to(1280.0, 800.0)
+    let was = d.s.a.paned.mid
+    d.drags(208.0, 300.0, 308.0, 300.0)
+    assert d.s.a.left_() == 310.0 && d.s.a.spot(OBJECTS).w == 310.0 - GAP
+    d.twice(308.0, 300.0)
+    assert d.s.a.paned.mid == was
+    // The timeline is as high as it needs until somebody pulls it.
+    let y = d.s.a.time_y() - 2.0
+    d.drags(600.0, y, 600.0, y - 80.0)
+    assert d.s.a.time_y() == y + 2.0 - 80.0 && tidy(d.s.a)
+    d.twice(600.0, y - 80.0)
+    assert d.s.a.paned.mid == was
+    d.puts(DETAILS, 600.0, 200.0)
+    let s = d.s.a.spot(DETAILS)
+    d.drags(s.x + s.w, s.y + s.h, s.x + s.w + 50.0, s.y + s.h - 60.0)
+    let t = d.s.a.spot(DETAILS)
+    assert t.x == s.x && t.y == s.y && t.w == s.w + 50.0 && t.h == s.h - 60.0
+}
+
+test "a cross closes, a double click folds, and a command brings back" {
+    let d = sized_to(1280.0, 800.0)
+    let s = d.s.a.spot(DETAILS)
+    d.clicks((s.x + s.w - 12.0, s.y - 12.0))
+    assert !d.s.a.sees(DETAILS) && d.s.a.wide_at() == 1280.0 - 210.0
+    d.s.a.on(.Pane { what: .Toggle { id: DETAILS } })
+    assert d.s.a.spot(DETAILS) == s
+    d.shows()
+    d.twice(100.0, TOP + 12.0)
+    assert !d.s.a.sees(OBJECTS) && d.s.a.spot(SUBJECTS).h > 400.0
+    d.twice(100.0, TOP + 12.0)
+    assert d.s.a.sees(OBJECTS)
+    // The timeline's name is beside its ruler.
+    let y = d.s.a.time_y() + 12.0
+    d.twice(150.0, y)
+    assert !d.s.a.sees(TIMELINE) && d.s.a.room() > 600.0 && tidy(d.s.a)
+    d.twice(150.0, d.s.a.vh - STATUS - 12.0)
+    assert d.s.a.time_y() + 12.0 == y
+}
+
+test "only the picture, and exactly what was there back" {
+    let d = sized_to(1280.0, 800.0)
+    d.s.a.on(.Pane { what: .Close { id: SUBJECTS } })
+    d.puts(DETAILS, 600.0, 200.0)
+    let was = d.s.a.paned.set.clone()
+    d.key(.Char { ch: 102u32 })
+    assert d.s.a.wide_at() == 1280.0 && d.s.a.sees(TIMELINE) && !d.s.a.sees(DETAILS)
+    d.key(.Char { ch: 102u32 })
+    assert d.s.a.paned.set == was
+    // The toolbar's buttons: one side.
+    d.s.a.on(.Pane { what: .Side { left: true } })
+    assert !d.s.a.sees(OBJECTS) && d.s.a.left_() == 0.0
+    d.s.a.on(.Pane { what: .Side { left: true } })
+    assert d.s.a.sees(OBJECTS) && !d.s.a.sees(SUBJECTS)
+}
+
+test "a loose pane keeps the mouse off what it covers" {
+    let d = sized_to(1280.0, 800.0)
+    d.puts(SUBJECTS, 600.0, 200.0)
+    let s = d.s.a.spot(SUBJECTS)
+    d.s.a.on(.Use { tool: .Point })
+    d.shows()
+    let (x, y) = (s.x + 60.0, s.y + s.h - 30.0)
+    d.clicks((x, y))
+    d.clicks((s.x + s.w / 2.0, s.y - 12.0))
+    assert d.s.a.h_.now.objects.is_empty() && d.s.a.tool is .Point
+    d.s.a.on(.Pane { what: .Close { id: SUBJECTS } })
+    d.shows()
+    d.clicks((x, y))
+    assert d.s.a.h_.now.objects.len() == 1
+}
+
+test "the settings let the window's keys work, but not while something is typed in them" {
+    let d = sized_to(1280.0, 800.0)
+    d.ctrl(44)
+    assert d.s.a.sees(SETTINGS) && side_of(d.s.a, SETTINGS) == .Loose
+    d.types("s")
+    assert d.s.a.tool is .Select && d.s.a.find.seek.value == "s"
+    // A click on the picture takes the keys back.
+    d.clicks((215.0, TOP + 6.0))
+    d.types("s")
+    assert d.s.a.tool is .Sketch && d.s.a.sees(SETTINGS)
+    // Docked they are a pane like any other.
+    d.puts(SETTINGS, 1279.0, 200.0)
+    assert side_of(d.s.a, SETTINGS) == .Right && tidy(d.s.a)
+    d.key(.Escape)
+    assert d.s.a.sees(SETTINGS)
+}
+
+test "where the panes are is kept between visits, and nonsense is not" {
+    let d = sized_to(1280.0, 800.0)
+    d.puts(DETAILS, 2.0, 200.0)
+    d.puts(SUBJECTS, 800.0, 300.0)
+    d.s.a.on(.Pane { what: .Close { id: OBJECTS } })
+    let text = d.s.a.paned.text()
+    assert !text.contains("\n") && Paned.parse(text).text() == text
+    for id in [SUBJECTS, DETAILS, OBJECTS] { let q = Paned.parse(text).set; assert q.stacks[q.stack_of(id)].side == side_of(d.s.a, id) }
+    for bad in ["", "x", "210 250", "1 2 3; Side.Left 9 9", "-5 1e99 nan; : : ;"] {
+        let a = opened()
+        a.paned = Paned.parse(bad)
+        a.fit()
+        assert a.paned.all.len() > 0 && a.wide_at() > 100.0 && tidy(a)
+    }
+    // Loose settings are closed when the app starts.
+    d.ctrl(44)
+    assert d.s.a.sees(SETTINGS) && Paned.parse(d.s.a.paned.text()).set.is_closed(SETTINGS)
+}
+
+test "in every window the picture keeps its room, and wherever the mouse pulls, nothing lies on anything" {
+    for size in [(640.0f64, 440.0f64), (700.0, 440.0), (800.0, 500.0), (900.0, 600.0), (2560.0, 1440.0)] {
+        let d = sized_to(size.0, size.1)
+        assert d.s.a.wide_at() >= 360.0 && d.s.a.room() >= 100.0 && tidy(d.s.a)
+        // What is asked for shows, and the other side makes room.
+        for id in [DETAILS, OBJECTS] { if !d.s.a.sees(id) { d.s.a.on(.Pane { what: .Toggle { id } }) }; assert d.s.a.sees(id) && d.s.a.wide_at() >= 360.0 }
+        let seed: u64 = 7
+        for n in 0..60u64 {
+            let at: fn(u64, f64) -> f64 = { seed, most => (seed / 65536 % 1000).to_f64() / 1000.0 * most }
+            let all: Vec<f64> = []
+            for k in 0..3u64 { seed = (seed * 1103515245 + 12345) % 2147483648; all.push(at(seed, if k == 1 { size.1 } else { size.0 })) }
+            let ids = [OBJECTS, SUBJECTS, DETAILS, TIMELINE, SETTINGS]
+            let id = ids[n % 5]
+            if !d.s.a.sees(id) { d.s.a.on(.Pane { what: .Toggle { id } }); d.shows() }
+            if d.tab(id).w > 0.0 { d.puts(id, all[0], all[1], n % 2 == 0) }
+            assert tidy(d.s.a) && d.s.a.wide_at() > 100.0 && d.s.a.room() > 40.0
+        }
+    }
+}

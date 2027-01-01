@@ -1,4 +1,4 @@
-/// The list on the left: every object, under what it is inside of.
+/// The list of objects: every one, under what it is inside of.
 ///
 /// It finds what the mouse is on by itself, as the timeline does, so a row can be dragged anywhere and all of it works without a window.
 namespace app
@@ -64,6 +64,8 @@ pub fn App.holds_any(a: App, id: u64) -> bool {
 }
 
 /// Rows are as high as the tracks.
+fn App.list_wide(a: App) -> f64 { a.spot(OBJECTS).w }
+fn App.list_tall(a: App) -> f64 { a.spot(OBJECTS).h }
 fn App.list_top(a: App) -> f64 { LIST + a.rows().each + 2.0 }
 fn App.list_fits(a: App) -> u64 { std.num.max(std.f64.floor((a.list_tall() - a.list_top() + 0.5) / a.rows().each), 1.0).to_u64() }
 
@@ -101,19 +103,19 @@ pub fn branch(mut c: ui.canvas.Ctx, x: f64, each: f64, more: bool, to: Option<f6
 fn App.list_step(a: App) -> f64 {
     let most: u64 = 1
     for o in a.h_.now.objects { most = std.num.max(most, a.h_.now.above(o.id).len()) }
-    std.num.clamp((a.left_() - 162.0) / most.to_f64(), 3.0, STEP)
+    std.num.clamp((a.list_wide() - 158.0) / most.to_f64(), 3.0, STEP)
 }
 fn App.list_in(a: App, deep: u64) -> f64 { LEFT + deep.to_f64() * a.list_step() }
 
 /// The object under the mouse, and what of its row.
 fn App.list_hit(a: App, x: f64, y: f64) -> Option<(u64, Part)> {
-    if x < 0.0 || x > (a.left_() - EDGE) || y < a.list_top() || y >= a.list_tall() { return .None }
+    if x < 0.0 || x > a.list_wide() || y < a.list_top() || y >= a.list_tall() { return .None }
     let open = a.open_rows()
     let r = a.list_first(open.len()) + std.f64.floor((y - a.list_top()) / a.rows().each).to_u64()
     if r >= open.len() { return .None }
     let id = a.h_.now.objects[open[r]].id
     let l = a.list_in(a.h_.now.above(id).len())
-    let back = (a.left_() - EDGE) - RIM - x
+    let back = a.list_wide() - RIM - x
     .Some((id, if back < PRESS { Part.Eye } else if back < 2.0 * PRESS { Part.Lock } else if back < 3.0 * PRESS { Part.In } else if x < l + 14.0 && a.holds_any(id) { Part.Fold } else { Part.Name }))
 }
 
@@ -183,6 +185,7 @@ fn App.list_down(mut a: App, x: f64, y: f64, clicks: u32) {
 priv fn App.name_start(mut a: App) {
     let .Some(id) = a.on else { return }
     let .Some(i) = a.h_.now.index(id) else { return }
+    if !a.sees(OBJECTS) { a.pane_show(OBJECTS); a.asks.push(.Panes) }
     a.list_show(id)
     let field = ui.TextField {}
     field.set(a.h_.now.objects[i].name)
@@ -195,7 +198,7 @@ pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     if a.list.slow && a.grab is .Nothing && a.on is .Some(id) { a.list.slow = false; c.after(std.time.millis(450), .List { what: .Slow { id, click: a.list.clicks } }) }
     if move std.mem.take(mut a.list.typing) is .Some(t) {
         let q = move t
-        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("tree").child("list").child("typing").child("name")) }
+        if q.fresh { q.fresh = false; c.focus(in_pane(OBJECTS).child("list").child("typing").child("name")) }
         a.list.typing = .Some(move q)
     }
     a.note_cmds(mut c)
@@ -212,7 +215,7 @@ pub fn App.list_along(mut a: App, dt: f64) {
     }
     if a.list.typing is .Some(t) && a.h_.now.index(t.id) is .None { a.list.typing = .None }
     if a.grab is .Row { id, x, up: true, .. } && a.list.mouse is .Some(m) {
-        let by = if m.1 < a.list_top() + 14.0 { -240.0 * dt } else if m.1 > a.list_tall() - 14.0 && a.sub_hit(m.0, m.1 - a.list_tall()) is .None { 240.0 * dt } else { 0.0 }
+        let by = if m.1 < a.list_top() + 14.0 { -240.0 * dt } else if m.1 > a.list_tall() - 14.0 && a.over_subjects(m.0, m.1) is .None { 240.0 * dt } else { 0.0 }
         if by != 0.0 { a.list_on(.Roll { by }); a.list.aim = a.aiming(id, m.0 - x, m.0, m.1) }
     }
 }
@@ -234,10 +237,10 @@ fn App.aiming(a: App, id: u64, dx: f64, x: f64, y: f64) -> Option<Aim> {
     let p = a.h_.now
     let .Some(me) = p.index(id) else { return .None }
     let up = p.objects[me].up()
-    if x < -40.0 || x > a.left_() + 20.0 || y < -20.0 || y > a.room() + 20.0 { return .None }
+    // Over the subjects it goes into one.
+    if a.over_subjects(x, y) is .Some(_) { return .None }
+    if x < -40.0 || x > a.list_wide() + 20.0 || y < -20.0 || y > a.list_tall() + 20.0 { return .None }
     if y < a.list_top() { return if up is .None { .None } else { .Some(Aim {}) } }
-    // Over the subjects it goes into one, and beside them to the end.
-    if a.sub_hit(x, y - a.list_tall()) is .Some(_) { return .None }
     let open = a.open_rows()
     let at = if y >= a.list_tall() { open.len().to_f64() } else { (y - a.list_top()) / a.rows().each + a.list_first(open.len()).to_f64() }
     let r = std.f64.floor(at).to_u64()
@@ -282,27 +285,21 @@ priv fn App.on_name(a: App, x: f64, y: f64) -> bool {
     if a.list_hit(x, y) is .Some(h) { h.0 == t.id && x > a.list_in(a.h_.now.above(t.id).len()) + 30.0 } else { false }
 }
 
-priv fn tree(a: App, mut v: ui.View<Msg>) {
-    let wide = a.left_()
-    if wide <= 0.0 { return }
-    let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true })
-    v.row("tree", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
-        v.stack("list", ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill }) { mut v => list(a, mut v, wide - EDGE); subjects(a, mut v, wide - EDGE); held_row(a, mut v, wide - EDGE) }
-        v.on_input { move e =>
-            let x = e.x.to_f64()
-            let y = e.y.to_f64()
-            match e.kind {
-                .Down { button: .Left, clicks } => if a.on_name(x, y) || a.on_calling(x, y - a.list_tall()) { .Pass } else if y >= a.list_tall() { .Send(.Subject { what: .Down { x, y: y - a.list_tall(), clicks } }) } else { .Send(.List { what: .Down { x, y, clicks } }) }
-                .Move => .Send(.List { what: .Move { x, y } })
-                .Up { .. } | .Cancel => .Send(.List { what: .Up })
-                .Leave => .Send(.List { what: .Gone })
-                .Wheel { dy, .. } => if y >= a.list_tall() { .Send(.Subject { what: .Roll { by: dy.to_f64() } }) } else { .Send(.List { what: .Roll { by: dy.to_f64() } }) }
-                _ => .Pass
-            }
+priv fn tree(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
+    v.stack("list", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v => list(a, mut v, wide) }
+    v.on_input { move e =>
+        let x = e.x.to_f64()
+        let y = e.y.to_f64()
+        match e.kind {
+            .Down { button: .Left, clicks } => if a.on_name(x, y) { .Pass } else { .Send(.List { what: .Down { x, y, clicks } }) }
+            .Down { button: .Right, .. } => .Send(.Menu { to: .Some(Menu { x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64(), id: if a.list_hit(x, y) is .Some(h) { .Some(h.0) } else { .None } }) })
+            .Move => .Send(.List { what: .Move { x, y } })
+            .Up { .. } | .Cancel => .Send(.List { what: .Up })
+            .Leave => .Send(.List { what: .Gone })
+            .Wheel { dy, .. } => .Send(.List { what: .Roll { by: dy.to_f64() } })
+            _ => .Pass
         }
-        edge(mut v, "edge", .Fixed { pt: EDGE.to_f32() }, .Fill, .Tree)
     }
-    v.key(.F { n: 2u8 }, ui.Mods {}, .List { what: .Rename })
 }
 
 priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
@@ -324,7 +321,7 @@ priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
         v.canvas("shape", ui.Size { w: 28.0, h: each.to_f32() }) { mut c, _ => reel_mark(mut c, 16.0, each / 2.0, ink) }
         title(mut v, "name", "Video", 30.0, each, wide - 36.0, ink)
     }
-    if open.is_empty() && a.frames.len() > 0 {
+    if open.is_empty() && a.frames.len() > 0 && a.list_tall() >= top + 24.0 {
         v.stack("empty", ui.Box { pad: at_pad(16.0, top + 4.0), w: .Hug, h: .Hug }) { mut v => v.text("hint", "Press S to sketch something.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
     }
 
@@ -362,7 +359,7 @@ priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
         }
     }
     if aim is .Some(q) && q.gap is .Some(g) && g >= first {
-        v.canvas("landing", ui.Size { w: wide.to_f32(), h: a.room().to_f32() }) { mut c, _ =>
+        v.canvas("landing", ui.Size { w: wide.to_f32(), h: a.list_tall().to_f32() }) { mut c, _ =>
             let y = top + (g - first).to_f64() * each
             let x = a.list_in(q.deep) + 14.0
             let st = ui.canvas.StrokeStyle { width: 2.0, ink: grey(250u8) }
@@ -378,14 +375,15 @@ priv fn list(a: App, mut v: ui.View<Msg>, wide: f64) {
     }
 }
 
-/// The dragged row's name goes along with the mouse.
-priv fn held_row(a: App, mut v: ui.View<Msg>, wide: f64) {
-    let held: Option<u64> = if a.grab is .Row { id, up: true, .. } { .Some(id) } else { .None }
-    if held is .Some(id) && a.list.mouse is .Some(m) && a.h_.now.index(id) is .Some(i) {
-        v.stack("held", ui.Box { pad: at_pad(std.num.clamp(m.0 + 12.0, 0.0, wide - 40.0), std.num.clamp(m.1 + 10.0, 0.0, std.num.max(a.room() - 22.0, 0.0))), w: .Hug, h: .Hug }) { mut v =>
-            let st = v.style(ui.Style { bg: .Some(grey(48u8)), radius: 4.0, pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0, specified: true } })
-            v.row("chip", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v => v.text("name", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: small() })) }
-        }
+/// The dragged row's name goes along with the mouse, also over other panes.
+priv fn held_row(a: App, mut v: ui.View<Msg>) {
+    let .Row { id, up: true, .. } = a.grab else { return }
+    let .Some(m) = a.list.mouse else { return }
+    let .Some(i) = a.h_.now.index(id) else { return }
+    let s = a.spot(OBJECTS)
+    v.stack("held", ui.Box { pad: at_pad(std.num.clamp(s.x + m.0 + 12.0, 0.0, std.num.max(a.vw - 60.0, 0.0)), std.num.clamp(s.y + m.1 + 10.0, 0.0, std.num.max(a.vh - 24.0, 0.0))), w: .Hug, h: .Hug }) { mut v =>
+        let st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(grey(48u8)), radius: 4.0, pad: ui.Insets { left: 6.0, top: 2.0, right: 6.0, bottom: 2.0, specified: true } })
+        v.row("chip", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v => v.text("name", a.h_.now.objects[i].name, v.style(ui.Style { color: .Some(tint(id)), font: small() })) }
     }
 }
 

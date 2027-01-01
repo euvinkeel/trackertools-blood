@@ -1,7 +1,7 @@
 /// Small pictures for buttons, drawn with lines, because fonts on Windows lack most symbols.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Note, Media, Open, Save, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
+@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Note, Media, Open, Save, Export, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
 
 /// The picture of what an object is.
 pub fn Icon.of(k: core.Kind) -> Icon { match k { .Sketch { .. } => .Sketch, .Paint { .. } => .Paint, .Pattern { .. } => .Pattern, .Jev { .. } => .Jev, .Point => .Point, .Media { .. } => .Media } }
@@ -36,6 +36,7 @@ pub fn icon(mut v: ui.View<Msg>, key: str, what: Icon, ink: ui.Color) {
                 way(mut c, [(5.2, 2.8), (5.2, 6.0), (9.8, 6.0), (9.8, 2.8)], thin)
                 way(mut c, [(5.0, 13.2), (5.0, 9.4), (11.0, 9.4), (11.0, 13.2)], thin)
             }
+            .Export => { c.line(pt(8.0, 10.0), pt(8.0, 2.6), thin); c.line(pt(8.0, 2.6), pt(5.0, 5.6), thin); c.line(pt(8.0, 2.6), pt(11.0, 5.6), thin); c.line(pt(2.8, 8.6), pt(2.8, 13.2), thin); c.line(pt(2.8, 13.2), pt(13.2, 13.2), thin); c.line(pt(13.2, 13.2), pt(13.2, 8.6), thin) }
             .Left | .Right => { frame(mut c, thin); let x = if what is .Left { 4.4 } else { 11.6 }; c.line(pt(x, 4.8), pt(x, 11.2), ui.canvas.StrokeStyle { width: 3.2, ink: ink.with_alpha(0.55) }) }
             .Play => c.tri_solid(pt(4.5, 2.6), pt(13.2, 8.0), pt(4.5, 13.4), ink, 0u32)
             .Pause => { let st = ui.canvas.StrokeStyle { width: 3.0, ink }; c.line(pt(5.4, 3.0), pt(5.4, 13.0), st); c.line(pt(10.6, 3.0), pt(10.6, 13.0), st) }

@@ -58,6 +58,7 @@ pub fn commands() -> Vec<Command> {
     com(mut all, "time.next", "Next range", "clip after", "Timeline", "Down", .Clip { what: .Beside { back: false } })
     com(mut all, "time.before", "Range before", "previous range", "Timeline", "Up", .Clip { what: .Beside { back: true } })
 
+    com(mut all, "out.video", "Export a video", "render, save video, stabilize, lock on, deliver, mp4, gif", "Export", "Ctrl+E", .Out_ { what: .Open })
     com(mut all, "out.blender", "Copy the motion for Blender", "export, clipboard", "Export", "Ctrl+C", .Copy)
     com(mut all, "out.premiere", "Save the motion for Premiere", "export, adobe, after effects", "Export", "", .Premiere)
     com(mut all, "out.json", "Save the motion as JSON", "export, data, file", "Export", "", .Save)
@@ -74,9 +75,9 @@ pub fn commands() -> Vec<Command> {
 
     com(mut all, "window.find", "Find anything", "command palette, search, commands", "Window", "Ctrl+K F1", .Find { what: .Palette })
     com(mut all, "window.settings", "Settings", "preferences, options, shortcuts, keys", "Window", "Ctrl+,", .Find { what: .Settings })
-    com(mut all, "window.list", "List of objects", "left sidebar, tree, outliner, hide", "Window", "", .Tree)
-    com(mut all, "window.panel", "Sidebar on the right", "inspector, properties, hide", "Window", "", .Panel)
-    com(mut all, "window.only", "Only the picture", "hide panels, full screen, focus, distraction free", "Window", "F", .Find { what: .Only })
+    for p in PANES { if p.0 != SETTINGS && p.0 != EXPORT { com(mut all, "pane.${p.1.lower()}", "Show or hide ${p.1}", "${p.2}, panel, pane", "Window", "", .Pane { what: .Toggle { id: p.0 } }) } }
+    com(mut all, "window.only", "Only the picture", "hide panels, full screen, focus, distraction free", "Window", "F", .Pane { what: .Only })
+    com(mut all, "window.usual", "Put all panes back", "reset layout, default layout, docks, panels, workspace", "Window", "", .Pane { what: .Usual })
     com(mut all, "window.setup", "Set up FFmpeg, CoTracker and agents", "install, download, mcp, connect, claude", "Window Files", "", .Kit { what: .Show })
     com(mut all, "window.news", "What's new", "about, version, changelog", "Window", "", .About { to: .News })
     all
@@ -88,7 +89,7 @@ pub fn gestures() -> Vec<find.Row> {
     for g in [
         ("mouse.zoom", "Zoom the picture", "magnify", "Window", "Wheel"), ("mouse.pan", "Move the picture", "pan, hand", "Window", "Middle drag"), ("mouse.another", "Start another one with the same tool", "new sketch, new paint", "Tools", "Shift+draw")
         ("mouse.reach", "More or fewer frames come along while correcting", "reach", "Tracking", "Wheel while dragging"), ("mouse.scrub", "Scrub", "seek, go to a frame", "Timeline Play", "Drag the ruler"), ("mouse.timezoom", "Zoom the timeline", "", "Timeline", "Wheel"), ("mouse.along", "Move along the timeline", "scroll", "Timeline", "Shift+wheel")
-        ("mouse.rows", "Move through the tracks", "scroll", "Timeline", "Ctrl+wheel"), ("mouse.fit", "Fit a range", "zoom to", "Timeline", "Click it twice"), ("key.rename", "Rename", "name", "Objects Timeline", "F2"), ("key.escape", "Put the tool away, then select nothing, then go out", "cancel, deselect", "Tools Objects", "Escape")
+        ("mouse.rows", "Move through the tracks", "scroll", "Timeline", "Ctrl+wheel"), ("mouse.dock", "Move a pane", "dock, undock, tab, panel, layout", "Window", "Drag its name"), ("mouse.fold", "Fold a pane", "collapse", "Window", "Click its name twice"), ("mouse.fit", "Fit a range", "zoom to", "Timeline", "Click it twice"), ("key.rename", "Rename", "name", "Objects Timeline", "F2"), ("key.escape", "Put the tool away, then select nothing, then go out", "cancel, deselect", "Tools Objects", "Escape")
     ] { all.push(find.Row { id: g.0.clone(), name: g.1.clone(), also: g.2.clone(), tags: apart(g.3), about: g.4.clone() }) }
     all
 }
@@ -137,7 +138,7 @@ pub fn App.key_of(a: App, id: str) -> str { let all = a.keys.of(id); if all.is_e
 pub fn App.lacks(a: App, msg: Msg) -> str {
     let none = a.on is .None
     match msg {
-        .Open | .Home | .About { .. } | .Kit { .. } | .Tree | .Panel | .Mute | .Drive | .Speed { .. } | .Find { .. } => ""
+        .Open | .Home | .About { .. } | .Kit { .. } | .Pane { .. } | .Mute | .Drive | .Speed { .. } | .Find { .. } => ""
         _ => if a.frames.len() == 0 { "Open a video first" } else { match msg {
             .Copy | .Save | .Premiere | .Into | .Free | .Unpin => if none { "Select something first" } else { "" }
             .Along { .. } => if a.painted() is .None { "Select something painted first" } else { "" }

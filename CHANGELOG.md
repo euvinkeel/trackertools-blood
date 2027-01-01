@@ -3,6 +3,15 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.20, 2027-01-01
+
+- Export a finished video: right-click what you tracked, or press Ctrl+E. It stays in the middle of the picture, and you see the result before you export.
+- Many choices: smoothing, turning, zoom, black edges or none, tall and square, a marker on it, see-through, eight formats, sound, and a file for each range.
+- Place the picture with the mouse, right in the result.
+- Exports run while you work on. You can stop them at any time.
+- Every pane can be moved: drag it by its name to another side, onto another one as a tab, or let it float. Pull the lines between them. Double-click a name to fold it.
+- Right-click anything for a short menu.
+
 ## 0.19, 2027-01-01
 
 - Ctrl+K finds anything: type what you want to do in any words, and press Enter.

@@ -5,16 +5,16 @@ namespace render
 @derive(Copy, Eq, Show) pub struct Pose { pub x: f64 = 0.0, pub y: f64 = 0.0, pub turn: f64 = 0.0, pub scale: f64 = 1.0, pub seen: bool = true }
 
 /// What is held still. Free: nothing, the picture stays as it is. Middle: the thing, in the middle. Place: the thing, where it is on the frame `Look.at`.
-@derive(Copy, Eq, Show) pub enum Hold { Free, Middle, Place }
+@derive(Copy, Eq, Show, std.Json) pub enum Hold { Free, Middle, Place }
 
 /// Where the picture doesn't reach. Show: black edges. Zoom: closer, just enough that there are none. Stop: the picture goes no further than its own edge, so near it the thing leaves its place.
-@derive(Copy, Eq, Show) pub enum Edges { Show, Zoom, Stop }
+@derive(Copy, Eq, Show, std.Json) pub enum Edges { Show, Zoom, Stop }
 
 /// Source: as the video. Tall: 1080 x 1920, for phones. Square: 1080 x 1080.
-@derive(Copy, Eq, Show) pub enum Size { Source, Tall, Square, Own { w: u64, h: u64 } }
+@derive(Copy, Eq, Show, std.Json) pub enum Size { Source, Tall, Square, Own { w: u64, h: u64 } }
 
 /// How the picture lies in the finished video.
-@derive(Copy, Eq, Show) pub struct Look {
+@derive(Copy, Eq, Show, std.Json) pub struct Look {
     pub hold: Hold = .Free
     /// The frame that looks as it did: with `.Place` the thing stays where it is there, and there the picture isn't turned or resized.
     pub at: u64 = 0
@@ -38,9 +38,9 @@ pub const LEAST: f64 = 0.1
 pub const MOST: f64 = 8.0
 
 /// What the marks are drawn on. Clear only works in formats that can be see-through.
-@derive(Copy, Eq, Show) pub enum Ground { Video, Black, Clear }
+@derive(Copy, Eq, Show, std.Json) pub enum Ground { Video, Black, Clear }
 
-@derive(Copy, Eq, Show) pub enum Format { H264, H265, ProRes, Dnxhr, ProRes4444, Webm, Gif, Png }
+@derive(Copy, Eq, Show, std.Json) pub enum Format { H264, H265, ProRes, Dnxhr, ProRes4444, Webm, Gif, Png }
 
 /// Quality goes from 0 to 100. These are the plain choices.
 pub const SMALL: u64 = 35

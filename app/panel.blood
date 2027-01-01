@@ -1,35 +1,30 @@
-/// The sidebar on the right: the selected object and its settings, or those of the tool in hand and the video.
+/// The details: the selected object and its settings, or those of the tool in hand and the video.
 namespace app
 
-priv fn panel(a: App, mut v: ui.View<Msg>) {
-    let wide = a.right()
-    if wide <= 0.0 { return }
-    let back = v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true, pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 12.0, specified: true } })
-    let long = wide - EDGE - 24.0
-    v.row("panel", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: a.room().to_f32() } }) { mut v =>
-        edge(mut v, "edge", .Fixed { pt: EDGE.to_f32() }, .Fill, .Panel)
-        // A list of its own for each thing shown, so a new one starts at the top.
-        v.scroll(a.sheet(), ui.Box { style: back, w: .Fixed { pt: (wide - EDGE).to_f32() }, h: .Fill, gap: 5.0 }) { mut v =>
-            if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) }
-            else if a.subject_open() is .Some(k) { if a.clips.on is .Some(_) { ranges_list(a, mut v, long) }; if in_hand(a, mut v, long) { rule(mut v, "r1", long) }; subject_panel(a, mut v, k, long) }
-            else {
-                ranges_list(a, mut v, long)
-                if in_hand(a, mut v, long) { rule(mut v, "r1", long) }
-                // Inside a sketch, its own settings are at hand without selecting it.
-                else if a.tuned() is .Some(s) && a.h_.now.index(s.0) is .Some(i) {
-                    group(mut v, "round", a.h_.now.objects[i].name)
-                    feel(a, mut v, long)
-                    rule(mut v, "r5", long)
-                    drive_settings(a, mut v, long)
-                    rule(mut v, "r1", long)
-                }
-                video_settings(a, mut v, long)
+priv fn panel(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
+    let st = v.style(ui.Style { clip_children: true, pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 12.0, specified: true } })
+    let long = wide - 24.0
+    // A list of its own for each thing shown, so a new one starts at the top.
+    v.scroll(a.sheet(), ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() }, gap: 5.0 }) { mut v =>
+        if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) }
+        else if a.subject_open() is .Some(k) { if a.clips.on is .Some(_) { ranges_list(a, mut v, long) }; if in_hand(a, mut v, long) { rule(mut v, "r1", long) }; subject_panel(a, mut v, k, long) }
+        else {
+            ranges_list(a, mut v, long)
+            if in_hand(a, mut v, long) { rule(mut v, "r1", long) }
+            // Inside a sketch, its own settings are at hand without selecting it.
+            else if a.tuned() is .Some(s) && a.h_.now.index(s.0) is .Some(i) {
+                group(mut v, "round", a.h_.now.objects[i].name)
+                feel(a, mut v, long)
+                rule(mut v, "r5", long)
+                drive_settings(a, mut v, long)
+                rule(mut v, "r1", long)
             }
+            video_settings(a, mut v, long)
         }
     }
 }
 
-/// What the sidebar shows, as the name of its list.
+/// What the details show, as the name of its list.
 fn App.sheet(a: App) -> str { if a.on is .Some(id) { "of $id" } else if a.sub.open is .Some(id) { "subject $id" } else { "all" } }
 
 /// What the tool in hand will make. False if it has no settings.
@@ -54,6 +49,7 @@ priv fn video_settings(a: App, mut v: ui.View<Msg>, long: f64) {
     named(mut v, "bars", "Movement on the timeline's bars", "", long)
     setting(a, mut v, "glow", "Contrast", percent(a.settings.glow), .Glow, long)
     rule(mut v, "r20", long)
+    action(mut v, "export", "Export a video…", a.key_of("out.video"), long, .Out_ { what: .Open })
     action(mut v, "more", "All settings and keys", a.key_of("window.settings"), long, .Find { what: .Settings })
 }
 
@@ -114,6 +110,8 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     if (a.tool is .Sketch && !(kind is .Sketch { .. })) || (a.tool is .Paint && !(kind is .Paint { .. })) || (a.tool is .Jev && !(kind is .Jev { .. })) { rule(mut v, "r2", long); let _ = in_hand(a, mut v, long) }
     rule(mut v, "r3", long)
 
+    action(mut v, "export", "Export a video…", a.key_of("out.video"), long, .Out_ { what: .Open })
+    rule(mut v, "r15", long)
     group(mut v, "motion", "Motion")
     cover_choice(a, mut v, long)
     action(mut v, "copy", "Copy for Blender", a.key_of("out.blender"), long, .Copy)

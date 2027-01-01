@@ -9,7 +9,7 @@ pub enum Noted {
     Go { id: u64 }, Drop { id: u64 }
     /// What a new subject is called, and a new note's words: a key was typed; on to the other one of the two; it is kept; it is kept if it says anything; it isn't kept.
     Called { change: ui.FieldChange }, Words { change: ui.FieldChange }, Other, Enter, Typed, Away
-    /// Enter in the sidebar.
+    /// Enter in the details.
     Said
     /// A key that does nothing here, and nothing elsewhere either.
     Still
@@ -24,7 +24,7 @@ pub struct Noting {
     draft: Option<Draft> = .None
     /// Where on the ruler a flag was pressed. Until the mouse leaves that place it is a click.
     flag: Option<f64> = .None
-    /// Turns when Enter is pressed in the sidebar: the words there are a new field then, which gives the keys back to the app.
+    /// Turns when Enter is pressed in the details: the words there are a new field then, which gives the keys back to the app.
     turned: bool = false
 }
 
@@ -92,9 +92,9 @@ fn App.note_keep(mut a: App, sure: bool) {
 fn App.note_before(mut a: App, msg: Msg) {
     if a.noting.draft is .None { return }
     match msg {
-        .Note { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } => {}
+        .Note { .. } | .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Pane { .. } | .Slide { .. } => {}
         .List { what } => if what is .Down { .. } { a.note_keep(false) }
-        .Subject { what } => if !(what is .Roll { .. }) { a.note_keep(false) }
+        .Subject { what } => if !(what is .Roll { .. } || what is .At { .. } || what is .Gone) { a.note_keep(false) }
         .Track { what } => if what is .Down { .. } { a.note_keep(false) }
         _ => { a.note_keep(false) }
     }
@@ -114,7 +114,7 @@ fn App.note_gone(mut a: App) -> bool {
 fn App.note_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     if move std.mem.take(mut a.noting.draft) is .Some(d) {
         let q = move d
-        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("middle").child("picture").child("stage").child("note-new").child("card").child(if q.second { "words" } else { "name" })) }
+        if q.fresh { q.fresh = false; c.focus(ui.key("window").child("page").child("picture").child("area").child("stage").child("note-new").child("card").child(if q.second { "words" } else { "name" })) }
         a.noting.draft = .Some(move q)
     }
 }

@@ -1,4 +1,4 @@
-/// The toolbar along the top: the list's switch, the tools and how to use the one in hand, and the settings' switch.
+/// The toolbar along the top: the switch for what is on the left, the tools and how to use the one in hand, and the switch for what is on the right.
 namespace app
 
 priv fn top(a: App, mut v: ui.View<Msg>) {
@@ -16,11 +16,12 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     let open = take(mut left, wide(v.measure_text("Open", small())), 0.0)
     let names = take(mut left, names_wide, 0.0)
     let save = take(mut left, wide(v.measure_text("Save", small())), 0.0)
+    let out = a.frames.len() > 0 && !a.home && take(mut left, wide(v.measure_text("Export", small())) + 34.0, 0.0)
     let age = take(mut left, 54.0, 0.0)
     let keys = take(mut left, keys_wide, 190.0)
     let other = take(mut left, 48.0, 330.0)
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
-        icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Tree)
+        icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Pane { what: .Side { left: true } })
         tool(mut v, "open", .Open, if open { "Open" } else { "" }, "", a.home, .Home)
         tool(mut v, "save", .Save, if save { "Save" } else { "" }, "", false, .Keep)
         if other { quiet(mut v, "as", "As…", 42.0, false, .KeepAs) }
@@ -32,8 +33,9 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
         }
         v.text_box("how", two_lines(mut v, a.how(), left - 20.0), .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
         guest_badge(a, mut v)
+        if out { tool(mut v, "export", .Export, "Export", "", a.sees(EXPORT), if a.sees(EXPORT) { Msg.Pane { what: .Close { id: EXPORT } } } else { Msg.Out_ { what: .Open } }) }
         if age { quiet(mut v, "version", version(), 48.0, false, .About { to: .News }) }
-        icon_button(mut v, "panel", .Right, 30.0, a.right() > 0.0, .Panel)
+        icon_button(mut v, "panel", .Right, 30.0, a.left_() + a.wide_at() < a.vw - 1.0, .Pane { what: .Side { left: false } })
     }
 }
 
@@ -85,6 +87,7 @@ priv fn tool(mut v: ui.View<Msg>, key: str, what: Icon, name: str, hint: str, li
 
 /// What the mouse does with the tool in hand.
 pub fn App.how(a: App) -> str {
+    if a.results() { return "Drag the picture to place it. The wheel zooms. A double click puts it back." }
     match a.tool {
         .Sketch => if a.sketch() is .Some(s) && a.within != .Some(s.0) && a.loose(s.0) { "Follow it again to redo a part. Shift starts another. Q and E change the speed." } else { "Hold the mouse on something and follow it. Space plays, Q and E change the speed." }
         .Paint => if a.painted() is .Some(p) && a.loose(p.id) { "Paint again where it drifts. Shift starts another." } else { "Paint over something to track it." }

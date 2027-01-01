@@ -14,13 +14,13 @@ namespace app
     pub glow: f64 = 0.7
     /// Which frames go out.
     pub cover: Cover = .InOut
-    /// Which sidebars are open, their widths, and the height of the tracks, 0 for as high as they need.
-    pub tree: bool = true, pub panel: bool = true, pub left: f64 = 210.0, pub right: f64 = 250.0, pub low: f64 = 0.0
+    /// What exported videos are like.
+    pub wish: Wish = Wish {}
 }
 
 pub fn Settings.text(s: Settings) -> str {
     let size = match s.size { .Auto => "auto", .P720 => "720", .P1080 => "1080", .Original => "original" }
-    "proxy $size\nframes ${match s.cover { .InOut => "in-out", .All => "all", .Each => "each" }}\nroom ${s.room}\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nglow ${s.glow}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}${if s.tree { "" } else { "\nlist off" }}${if s.panel { "" } else { "\npanel off" }}\nleft ${s.left}\nright ${s.right}\ntracks ${s.low}\n"
+    "proxy $size\nframes ${match s.cover { .InOut => "in-out", .All => "all", .Each => "each" }}\nroom ${s.room}\npictures ${if s.pace is .Fast { "fast" } else { "every" }}\nscrub-sound ${if s.slices { "on" } else { "off" }}\nslow-down ${if s.drive { "on" } else { "off" }}\nslowest ${s.pacing.slowest}\nfastest ${s.pacing.fastest}\nsensitivity ${s.pacing.keen}\nreach ${s.reach}\nglow ${s.glow}\nexport ${std.json.encode(s.wish)}\nfeel ${std.json.encode(s.feel)}\nbrush ${s.brush}\ndots ${s.dots}\nvolume ${s.loud}${if s.mute { "\nmute on" } else { "" }}\n"
 }
 
 /// Reads what `text` wrote. Anything it doesn't know keeps its default.
@@ -37,8 +37,6 @@ pub fn Settings.parse(text: str) -> Settings {
             "scrub-sound off" => { s.slices = false }
             "slow-down off" => { s.drive = false }
             "mute on" => { s.mute = true }
-            "list off" => { s.tree = false }
-            "panel off" => { s.panel = false }
             _ => {
                 if line.starts_with("brush ") { s.brush = std.num.clamp(std.num.parse_f64(line[6..line.len()].trim()) ?? s.brush, 0.001, 0.5) }
                 if line.starts_with("room ") { s.room = std.num.clamp(line[5..line.len()].trim().parse_u64() ?? s.room, 1, 10_000) }
@@ -49,9 +47,7 @@ pub fn Settings.parse(text: str) -> Settings {
                 s.pacing.keen = std.num.clamp(after(line, "sensitivity ") ?? s.pacing.keen, 0.5, 2.0)
                 s.reach = std.num.clamp(after(line, "reach ") ?? s.reach, 0.0, REACH)
                 s.glow = std.num.clamp(after(line, "glow ") ?? s.glow, 0.0, 1.0)
-                s.left = std.num.clamp(after(line, "left ") ?? s.left, 140.0, 480.0)
-                s.right = std.num.clamp(after(line, "right ") ?? s.right, 200.0, 480.0)
-                s.low = std.num.clamp(after(line, "tracks ") ?? s.low, 0.0, 2000.0)
+                if line.starts_with("export ") { s.wish = std.json.decode<Wish>(line[7..line.len()].trim()) catch { std.json.Bad { .. } => Wish {} } }
                 if line.starts_with("feel ") { s.feel = std.json.decode<core.Feel>(line[5..line.len()].trim()) catch { std.json.Bad { .. } => core.Feel {} } }
             }
         }

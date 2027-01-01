@@ -7,8 +7,7 @@ priv fn close(a: [f64; 3], b: [f64; 3]) -> bool { std.f64.abs(a[0] - b[0]) + std
 test "what is on screen stays where it is when objects are added or a sidebar opens" {
     let s = drawn()
     let a = s.a
-    a.settings.tree = false
-    a.settings.panel = false
+    a.stand(false, false)
     a.look_along(1.0)
     for _ in 0..12u64 { a.on(.Look { x: 700.0, y: 200.0, by: 1.25, mods: ui.Mods {} }) }
     let was = view_of(a)
@@ -23,12 +22,12 @@ test "what is on screen stays where it is when objects are added or a sidebar op
     a.vw = 1500.0
     a.look_along(0.01)
     was = view_of(a)
-    a.on(.Tree)
-    a.on(.Panel)
-    assert a.left_() > 0.0 && a.right() > 0.0 && close(view_of(a), was)
+    a.on(.Pane { what: .Side { left: true } })
+    a.on(.Pane { what: .Side { left: false } })
+    assert a.sees(OBJECTS) && a.sees(DETAILS) && close(view_of(a), was)
     // All of the picture is fitted again.
     a.look = core.Look {}
-    a.on(.Tree)
+    a.on(.Pane { what: .Side { left: true } })
     assert std.f64.abs(a.zoom() - a.fitted()) < 0.0001
 }
 

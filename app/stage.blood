@@ -7,7 +7,8 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(grey(12u8)), clip_children: true })
     let all = ui.Box { w: .Fixed { pt: a.wide_at().to_f32() }, h: .Fixed { pt: room.to_f32() } }
     v.stack("stage", ui.Box { style: back, ..all }) { mut v =>
-        if a.w > 0 {
+        if a.results() { result(a, mut v); result_switch(a, mut v) }
+        else if a.w > 0 {
             around(a, mut v, room)
             if a.view is .None && a.look == (core.Look {}) { v.stack("video", ui.Box { pad: at_pad(l, t), ..all }) { mut v => v.image("frame", ui.Size { w: w.to_f32(), h: h.to_f32() }, ui.ImageId.external(FRAME)) } } else { riding(a, mut v) }
             images(a, mut v)
@@ -20,6 +21,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             annotating(a, mut v)
             reach_note(a, mut v, room)
             dot_note(a, mut v, room)
+            result_switch(a, mut v)
         } else {
             v.stack("hello", ui.Box { pad: at_pad(24.0, 20.0), ..all }) { mut v =>
                 v.text("hint", if a.trouble is .Some(why) { why.clone() } else if a.name.is_empty() { "Open a video: Ctrl+O" } else { "Opening ${a.name}" }, v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(15.0, 0u8) }))
@@ -33,7 +35,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             .Wheel { dy, .. } => .Send(.Look { x, y, by: if dy < 0.0 { 1.2 } else { 1.0 / 1.2 }, mods: e.mods })
             .Down { .. } | .Move if a.on_draft(x, y) => .Pass
             .Down { button, clicks } => .Send(.Press { x, y, button, clicks, mods: e.mods })
-            .Move => if a.tool is .Select && a.grab is .Nothing && a.lit_at(x, y) == a.mend.lit { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
+            .Move => if a.results() && a.grab is .Nothing { .Pass } else if a.tool is .Select && a.grab is .Nothing && a.lit_at(x, y) == a.mend.lit { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
             .Up { .. } | .Cancel => .Send(.Let)
             // Nothing is near the mouse any more.
             .Leave => if a.mend.lit is .Some(_) { .Send(.Move { x: -999.0, y: -999.0, mods: e.mods }) } else { .Pass }

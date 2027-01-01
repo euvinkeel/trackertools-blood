@@ -1,7 +1,7 @@
 /// The window.
 Package {
     name: "app"
-    version: "0.19.0"
+    version: "0.20.0"
     entry: "app.main"
     caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
     windows: Windows { icon: "trackertools.ico", product: "trackertools", description: "trackertools" }
@@ -11,9 +11,11 @@ Package {
         Dep { name: "core", source: .Workspace }
         Dep { name: "store", source: .Workspace, caps: [.Clock, .Fs, .Env] }
         Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "render", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "jev", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "find", source: .Workspace }
+        Dep { name: "panes", source: .Workspace }
         Dep { name: "kit", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "win", source: .Workspace, allow_ffi: true }
         Dep { name: "image", source: .Blood }

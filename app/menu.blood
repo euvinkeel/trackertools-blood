@@ -1,0 +1,81 @@
+/// The menu of the right mouse button: what can be done with the thing under it, or with the video.
+namespace app
+
+/// `x`, `y`: where in the window. `id`: the object it is about, or none for the video.
+@derive(Copy, Eq, Show) pub struct Menu { pub x: f64, pub y: f64, pub id: Option<u64> = .None }
+
+priv const MENU: f64 = 214.0
+priv const ITEM: f64 = 27.0
+
+/// One line: its key for the layout, its name, its command for the key beside it, and what it does. Without a name it is a line between two groups.
+struct Item { name: str, of: str, does: Option<Msg> }
+priv fn item(name: str, of: str, move does: Msg) -> Item { Item { name: name.clone(), of: of.clone(), does: .Some(move does) } }
+priv fn gap() -> Item { Item { name: "", of: "", does: .None } }
+
+/// What is in the menu.
+fn App.menu_items(a: App, m: Menu) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if m.id is .Some(id) && a.h_.now.index(id) is .Some(i) {
+        let (hidden, locked) = (a.h_.now.objects[i].hidden, a.h_.now.objects[i].locked)
+        out.push(item("Export a video…", "out.video", .Out_ { what: .Open }))
+        out.push(item("Copy for Blender", "out.blender", .Copy))
+        out.push(item("Save for Premiere", "out.premiere", .Premiere))
+        out.push(item("Save JSON", "out.json", .Save))
+        out.push(gap())
+        out.push(if a.within == .Some(id) { item("Go out", "object.out", .Up) } else { item("Go inside", "object.in", .Into) })
+        if a.h_.now.objects[i].up() is .Some(_) { out.push(item("Take out of what it is in", "object.free", .Free)) }
+        if a.painted() is .Some(_) { out.push(item("Track both ways", "track.both", .Along { back: true, on: true })) }
+        out.push(item(if hidden { "Show" } else { "Hide" }, "", .Hide { id }))
+        out.push(item(if locked { "Unlock" } else { "Lock" }, "", .Lock { id }))
+        out.push(gap())
+        out.push(item("Delete", "object.delete", .Delete))
+        return out
+    }
+    out.push(item("Export a video…", "out.video", .Out_ { what: .Open }))
+    out.push(item("Add a picture…", "tool.media", .Media))
+    out.push(gap())
+    out.push(item("In point here", "time.in", .In))
+    out.push(item("Out point here", "time.out", .Out))
+    if a.in_to_out() is .Some(_) { out.push(item("Clear In and Out", "time.clear", .Clip { what: .Clear })) }
+    out.push(gap())
+    out.push(item("Show in folder", "out.folder", .Reveal))
+    out
+}
+
+/// The right button went down at `x`, `y` in the window, on object `id` or on nothing.
+pub fn App.menu_at(mut a: App, x: f64, y: f64, id: Option<u64>) {
+    if a.frames.len() == 0 || a.home || !(a.grab is .Nothing) { return }
+    if id is .Some(_) { a.on = id }
+    a.menu = .Some(Menu { x, y, id })
+}
+
+priv fn menu(a: App, mut v: ui.View<Msg>) {
+    let .Some(m) = a.menu else { return }
+    let all = a.menu_items(m)
+    let tall: f64 = 12.0
+    for q in all { tall += if q.does is .None { 9.0 } else { ITEM } }
+    let (x, y) = (std.num.max(std.num.min(m.x, a.vw - MENU - 6.0), 4.0), std.num.max(if m.y + tall > a.vh - 6.0 { m.y - tall } else { m.y }, 4.0))
+    v.stack("menu", ui.Box { style: v.style(ui.Style { overlay: true }), w: .Fill, h: .Fill }) { mut v =>
+        v.stack("behind", ui.Box { w: .Fill, h: .Fill }) { mut _ => }
+        v.on_input_masked(ui.InputMask.pointer()) { move e => match e.kind { .Down { .. } => .Send(.Menu { to: .None }), _ => .Pass } }
+        v.key(.Escape, ui.Mods {}, .Menu { to: .None })
+        v.stack("place", ui.Box { pad: at_pad(x, y), w: .Hug, h: .Hug }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(grey(34u8)), radius: 8.0, border_w: 1.0, border: .Some(grey(64u8)), shadow_blur: 20.0, shadow_dy: 5.0, shadow_alpha: 0.5, clip_children: true, pad: ui.Insets.all(6.0) })
+            v.col("card", ui.Box { style: card, w: .Fixed { pt: MENU.to_f32() }, h: .Hug }) { mut v =>
+                for k in 0..all.len() {
+                    let long = MENU - 12.0
+                    if all[k].does is .Some(does) {
+                        v.stack_ix(k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                            v.row("item", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(ui.Color.from_rgb(LIT, 1.0)), ..bare() }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: ITEM.to_f32() }, align: .Center }) { mut v =>
+                                v.text_box("name", all[k].name, .Fill, .Hug, words(mut v, BRIGHT))
+                                let key = if all[k].of.is_empty() { "" } else { a.key_of(all[k].of) }
+                                if !key.is_empty() { v.text("key", key, words(mut v, 140u8)) }
+                            }
+                            v.on_click(does.clone())
+                        }
+                    } else { v.stack_ix(k, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 9.0 }, pad: at_pad(0.0, 4.0) }) { mut v => v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(56u8)) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 1.0 } }) } }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,459 @@
+/// The panes round the picture: which there are, where each stands, and the mouse on their heads, on their borders and on the lines between them.
+///
+/// The package `panes` works out the places. One more pane takes a number, a line in `PANES`, its place in `usual_panes`, and what draws it in `inside_pane`.
+namespace app
+
+pub const OBJECTS: u32 = 1
+pub const SUBJECTS: u32 = 2
+pub const DETAILS: u32 = 3
+pub const TIMELINE: u32 = 4
+pub const SETTINGS: u32 = 5
+pub const EXPORT: u32 = 6
+/// Their names, also in the file that keeps the layout, and what else people call them.
+pub const PANES: [(u32, str, str); 6] = [(OBJECTS, "Objects", "list, tree, outliner, left sidebar"), (SUBJECTS, "Subjects", "things to track, agents"), (DETAILS, "Details", "inspector, properties, right sidebar"), (TIMELINE, "Timeline", "tracks, ruler"), (SETTINGS, "Settings", "preferences"), (EXPORT, "Export", "render, deliver, save video")]
+
+/// How high a pane's head is, and the line between two parts of the window.
+pub const TAB: f64 = 24.0
+pub const GAP: f64 = 4.0
+/// What the side panes leave the picture at least.
+priv const MID_W: f64 = 360.0
+priv const MID_H: f64 = 100.0
+/// How narrow a side gets for that: rows with names need less than settings.
+priv const SLIM_ROWS: f64 = 140.0
+priv const SLIM: f64 = 200.0
+/// How wide the cross at the end of a head is, and the plus behind a name.
+priv const CROSS: f64 = 24.0
+priv const ADD: f64 = 20.0
+
+/// What can be pulled: a line between two parts of the window, or the border of a loose pane. `x`: -1 for its left side, 1 for its right one, 0 for neither; `y` the same from the top.
+@derive(Copy, Eq, Show) pub enum Rim { Line { edge: panes.Edge, upright: bool }, Border { id: u32, x: i32, y: i32 } }
+
+/// What the mouse holds. `x`, `y`: where it took a pane, in the window, and, once the pane is `up`, in the pane.
+@derive(Copy, Eq) priv enum Held { Nothing, Head { id: u32, whole: bool, x: f64, y: f64, up: bool }, Rim { rim: Rim, x: f64, y: f64, from: panes.Area } }
+
+/// Places of the mouse are in points from the window's corner.
+pub enum Paning {
+    Toggle { id: u32 }, Close { id: u32 }
+    /// All on one side, as the toolbar's buttons do; all but the picture and what is under it; and everything as it was at first.
+    Side { left: bool }, Only, Usual
+    /// The mouse on a head: `whole` takes the tabs beside it along. Then on a line or a border.
+    Take { id: u32, whole: bool, x: f64, y: f64, clicks: u32 }, Grip { rim: Rim, x: f64, y: f64, clicks: u32 }
+    Pull { x: f64, y: f64 }, Let
+    Near { id: u32 }, Over { rim: Option<Rim> }
+}
+
+/// The room for what is in a pane, in the window.
+@derive(Copy, Eq) struct Inner { id: u32 = 0, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+pub struct Paned {
+    pub set: panes.Layout = usual_panes()
+    /// Where everything is now, worked out by `App.lay`: the heads with their panes, the panes that show, the middle with the play row, and the timeline's size and its names' width. All of it is asked for very often.
+    all: Vec<panes.Placed> = []
+    spots: Vec<Inner> = []
+    mid: panes.Area = panes.Area { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+    time: (f64, f64) = NOWHERE
+    ahead: f64 = NAMES
+    want: f64 = 0.0
+    held: Held = .Nothing
+    /// The layout when it was taken, for Escape, and where the pane in hand would go.
+    was: Option<panes.Layout> = .None
+    land: Option<panes.Landing> = .None
+    /// The head under the mouse, by the pane in front, and the line or border.
+    near: u32 = 0
+    over: Option<Rim> = .None
+    /// What "Only the picture" took away, and the toolbar's buttons.
+    only: Vec<u32> = []
+    hid: Vec<u32> = []
+    /// In a small window there is room for one side. This one was asked for last.
+    first: panes.Side = .Left
+}
+priv const NOWHERE: (f64, f64) = (10.0, 10.0)
+
+/// Where everything stands at first. The timeline is as high as it needs, and the settings find their place when they open.
+pub fn usual_panes() -> panes.Layout {
+    let at: fn(f32, f32, f32, f32) -> panes.Area = { x, y, w, h => panes.Area { x, y, w, h } }
+    panes.Layout {
+        stacks: [panes.stack(OBJECTS, .Left, 330.0, at(80.0, 90.0, 240.0, 360.0)), panes.stack(SUBJECTS, .Left, 170.0, at(110.0, 120.0, 240.0, 260.0)), panes.Stack { ids: [DETAILS, EXPORT], ..panes.stack(DETAILS, .Right, 300.0, at(140.0, 90.0, 260.0, 460.0)) }, panes.stack(TIMELINE, .Bottom, 300.0, at(120.0, 200.0, 900.0, 280.0)), panes.stack(SETTINGS, .Loose, 300.0, at(0.0, 0.0, 800.0, 600.0))]
+        closed: [SETTINGS, EXPORT], left: 210.0, right: 250.0, bottom: 0.0
+    }
+}
+priv fn pane_names() -> Vec<(u32, str)> { [(p.0, p.1.clone()) for p in PANES] }
+fn pane_name(id: u32) -> str { for p in PANES { if p.0 == id { return p.1.clone() } }; "" }
+
+pub fn Paned.text(p: Paned) -> str { p.set.write(pane_names()) }
+pub fn Paned.parse(text: str) -> Paned {
+    let set = panes.read(text, pane_names(), usual_panes())
+    // Loose settings would be in the way of whoever starts the app.
+    let i = set.stack_of(SETTINGS)
+    if i < set.stacks.len() && set.stacks[i].side == .Loose { set.close(SETTINGS) }
+    Paned { set: move set }
+}
+
+// ---- where everything is
+
+/// The room the panes have, between the toolbar and the status line, if they stand as `l` says.
+fn App.room_for(a: App, l: panes.Layout) -> panes.Room {
+    let i = l.stack_of(TIMELINE)
+    let open = if i < l.stacks.len() && l.stacks[i].side == .Bottom { l.open_in(i) } else { [] }
+    let high = if open.contains(TIMELINE) { GAP + a.time_want() + (if open.len() > 1 { TAB } else { 0.0 }) } else { 240.0 }
+    let r = panes.Room { area: panes.Area { x: 0.0, y: TOP.to_f32(), w: a.vw.to_f32(), h: std.num.max(a.vh - TOP - STATUS, 10.0).to_f32() }, mid_w: MID_W.to_f32(), mid_h: (MID_H + PLAY).to_f32(), head: (TAB + GAP).to_f32(), least: 84.0, wide_bottom: true, bottom: high.to_f32(), slim_left: slim(l, .Left).to_f32(), slim_right: slim(l, .Right).to_f32() }
+    // In a small window the picture comes first, then the side that was asked for last.
+    let (left, right, _) = l.docks(r)
+    let spare = r.area.w - r.mid_w
+    let one = left > 0.0 && right > 0.0 && r.slim_left + r.slim_right > spare
+    r.no_left = r.slim_left > spare || one && a.paned.first == .Right
+    r.no_right = r.slim_right > spare || one && a.paned.first != .Right
+    r
+}
+/// How narrow a side may get with what is in it.
+priv fn slim(l: panes.Layout, side: panes.Side) -> f64 { for s in l.stacks { if s.side == side { for id in s.ids { if id > SUBJECTS && !l.is_closed(id) { return SLIM } } } }; SLIM_ROWS }
+
+/// All of it, each without the line beside it.
+priv fn App.arranged(a: App, l: panes.Layout) -> Vec<panes.Placed> {
+    let all = l.arrange(a.room_for(l))
+    let gap = GAP.to_f32()
+    for i in 0..all.len() {
+        let side = all[i].side
+        let more = i + 1 < all.len() && all[i + 1].side == side
+        let p = all[i].area
+        match side {
+            .Left => { p.w -= gap; if more { p.h -= gap } }
+            .Right => { p.x += gap; p.w -= gap; if more { p.h -= gap } }
+            .Bottom => { p.y += gap; p.h -= gap; if more { p.w -= gap } }
+            .Loose => {}
+        }
+        all[i].area = panes.Area { w: std.num.max(p.w, 0.0f32), h: std.num.max(p.h, 0.0f32), ..p }
+    }
+    all
+}
+
+/// Alone at the bottom, the timeline has its name in the empty corner beside its ruler, and no head over it.
+priv fn bare_head(p: panes.Placed) -> bool { p.side == .Bottom && !p.folded && p.ids.len() == 1 && p.ids[0] == TIMELINE }
+
+/// Works out where everything is. Called after every message and whenever the window or what is in it may have changed.
+pub fn App.lay(mut a: App) {
+    let all = if a.home { a.arranged(a.at_home()) } else { a.arranged(a.paned.set) }
+    a.paned.mid = a.paned.set.middle(a.room_for(a.paned.set))
+    a.paned.want = a.time_want()
+    let spots: Vec<Inner> = []
+    for p in all { if !p.folded { let top = if bare_head(p) { 0.0 } else { TAB }; spots.push(Inner { id: p.front, x: p.area.x.to_f64(), y: p.area.y.to_f64() + top, w: p.area.w.to_f64(), h: std.num.max(p.area.h.to_f64() - top, 0.0) }) } }
+    a.paned.all = move all
+    a.paned.spots = move spots
+    let t = a.spot(TIMELINE)
+    a.paned.time = if t.id == 0 { (a.vw, a.paned.want) } else { (t.w, t.h) }
+    a.paned.ahead = std.num.clamp(std.f64.round(a.paned.time.0 * 0.36), 120.0, NAMES)
+}
+
+/// On the start screen there are only the settings, and they are loose.
+priv fn App.at_home(a: App) -> panes.Layout {
+    let l = a.paned.set.clone()
+    for p in PANES { if p.0 != SETTINGS { l.close(p.0) } }
+    let i = l.stack_of(SETTINGS)
+    if i < l.stacks.len() && l.stacks[i].side != .Loose { let at = l.stacks[i].place; l.lift(SETTINGS, false, at.x, at.y) }
+    l
+}
+
+/// The room in a pane. Without `id` if it can't be seen.
+fn App.spot(a: App, id: u32) -> Inner { for s in a.paned.spots { if s.id == id { return s } }; Inner {} }
+pub fn App.sees(a: App, id: u32) -> bool { a.spot(id).id == id }
+
+/// The picture's left edge in the window, its size, and the size of the timeline: the width of the names, the width after them, and its height.
+pub fn App.left_(a: App) -> f64 { a.paned.mid.x.to_f64() }
+pub fn App.wide_at(a: App) -> f64 { std.num.max(a.paned.mid.w.to_f64(), 10.0) }
+pub fn App.room(a: App) -> f64 { std.num.max(a.paned.mid.h.to_f64() - PLAY, 10.0) }
+pub fn App.ahead(a: App) -> f64 { a.paned.ahead }
+pub fn App.lanes(a: App) -> f64 { std.num.max(a.paned.time.0 - a.paned.ahead - SIDE, 10.0) }
+pub fn App.time_tall(a: App) -> f64 { a.paned.time.1 }
+
+// ---- what the owner does
+
+pub fn App.pane_on(mut a: App, what: Paning) {
+    match what {
+        .Toggle { id } => if a.sees(id) { a.paned.set.close(id) } else { a.pane_show(id) }
+        .Close { id } => a.paned.set.close(id)
+        .Side { left } => {
+            let side: panes.Side = if left { .Left } else { .Right }
+            let there = a.standing(side)
+            if there.is_empty() { a.pane_side(side) } else { a.paned.hid.retain { q => !there.contains(q) }; for id in there { a.paned.hid.push(id); a.paned.set.close(id) } }
+        }
+        .Only => {
+            let there: Vec<u32> = []
+            for side in [panes.Side.Left, .Right, .Loose] { there.append_move(a.standing(side)) }
+            if !there.is_empty() { for id in there { a.paned.set.close(id) }; a.paned.only = move there }
+            else if a.paned.only.is_empty() { a.pane_side(.Left); a.pane_side(.Right) }
+            else { let back = std.mem.take(mut a.paned.only); a.paned.set.closed.retain { q => !back.contains(q) } }
+        }
+        .Usual => { let first = a.paned.first; a.paned = Paned { first } }
+        .Take { id, whole, x, y, clicks } => {
+            a.paned.set.raise(id)
+            let i = a.paned.set.stack_of(id)
+            if i >= a.paned.set.stacks.len() { return }
+            if clicks % 2 == 0 { a.paned.set.fold(id, !a.paned.set.stacks[i].folded); a.asks.push(.Panes); return }
+            a.paned.set.stacks[i].front = id
+            a.paned.was = .Some(a.paned.set.clone())
+            a.paned.held = .Head { id, whole, x, y, up: false }
+            return
+        }
+        .Grip { rim, x, y, clicks } => {
+            if clicks % 2 == 0 && rim is .Line { edge, .. } { a.paned.set.pull_back(a.room_for(a.paned.set), edge, usual_panes()); a.asks.push(.Panes); return }
+            // A line is held beside where it is, and a border changes the place the pane has.
+            let from = panes.Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            match rim {
+                .Line { edge, .. } => for q in a.paned.set.lines(a.room_for(a.paned.set), 0.0) { if q.edge == edge { from = q.area } }
+                .Border { id, .. } => { a.paned.set.raise(id); for p in a.paned.all { if p.front == id { from = p.area } } }
+            }
+            a.paned.was = .Some(a.paned.set.clone())
+            a.paned.held = .Rim { rim, x, y, from }
+            return
+        }
+        .Pull { x, y } => { a.pane_pull(x, y); return }
+        .Let => {
+            if a.paned.held is .Nothing { return }
+            if a.paned.held is .Head { id, up: true, .. } && a.paned.land is .Some(to) { a.paned.set.land(id, to) }
+            a.paned.held = .Nothing
+            a.paned.land = .None
+            a.paned.was = .None
+        }
+        .Near { id } => { a.paned.near = id; return }
+        .Over { rim } => { a.paned.over = rim; return }
+    }
+    a.asks.push(.Panes)
+}
+
+/// The panes on one side, also those behind others.
+priv fn App.standing(a: App, side: panes.Side) -> Vec<u32> { let out: Vec<u32> = []; for p in a.paned.all { if p.side == side { for id in p.ids { out.push(id) } } }; out }
+
+/// Brings back what the button took away on one side, or else all that belongs there.
+priv fn App.pane_side(mut a: App, side: panes.Side) {
+    let (back, all): (Vec<u32>, Vec<u32>) = ([], [])
+    for s in a.paned.set.stacks { if s.side == side { for id in s.ids { all.push(id); if a.paned.hid.contains(id) { back.push(id) } } } }
+    if back.is_empty() { back = move all }
+    if back.is_empty() { a.pane_show(if side == .Left { OBJECTS } else { DETAILS }); return }
+    a.paned.set.closed.retain { q => !back.contains(q) }
+    a.paned.hid.retain { q => !back.contains(q) }
+    a.paned.first = side
+}
+
+/// Opens a pane where it was, in front.
+fn App.pane_show(mut a: App, id: u32) {
+    let i = a.paned.set.stack_of(id)
+    if i >= a.paned.set.stacks.len() { return }
+    let side = a.paned.set.stacks[i].side
+    if side == .Left || side == .Right { a.paned.first = side }
+    let p = a.paned.set.stacks[i].place
+    // Without a place of its own yet, in the middle of the window.
+    if side == .Loose && p.x == 0.0 && p.y == 0.0 {
+        let (w, h) = (std.num.min(p.w.to_f64(), a.vw - 40.0), std.num.min(p.h.to_f64(), a.vh - TOP - STATUS - 24.0))
+        a.paned.set.stacks[i].place = panes.Area { x: ((a.vw - w) / 2.0).to_f32(), y: (TOP + (a.vh - TOP - STATUS - h) / 2.0).to_f32(), w: w.to_f32(), h: h.to_f32() }
+    }
+    a.paned.set.open(id)
+    a.lay()
+}
+
+/// The mouse moves with something in hand.
+priv fn App.pane_pull(mut a: App, x: f64, y: f64) {
+    match a.paned.held {
+        .Nothing => {}
+        .Head { id, whole, x: x0, y: y0, up } => {
+            let (dx, dy) = (x0, y0)
+            if !up {
+                // A click is not a move.
+                if std.f64.abs(x - x0) + std.f64.abs(y - y0) < 6.0 { return }
+                let wide = a.paned.set.stacks[a.paned.set.stack_of(id)].place.w.to_f64()
+                for p in a.paned.all { if p.ids.contains(id) { dx = std.num.clamp(x0 - p.area.x.to_f64(), 0.0, wide - CROSS); dy = std.num.clamp(y0 - p.area.y.to_f64(), 0.0, TAB) } }
+                a.paned.held = .Head { id, whole, x: dx, y: dy, up: true }
+            }
+            a.paned.set.lift(id, whole || up, (x - dx).to_f32(), (y - dy).to_f32())
+            let land: Option<panes.Landing> = if a.home { .None } else { a.paned.set.landing(a.room_for(a.paned.set), id, x.to_f32(), y.to_f32()) }
+            if land is .Some(to) && to is .Dock { side, .. } && side != .Bottom { a.paned.first = side }
+            a.paned.land = land
+        }
+        .Rim { rim, x: x0, y: y0, from } => match rim {
+            .Line { edge, upright } => a.paned.set.pull(a.room_for(a.paned.set), edge, if upright { from.x + (x - x0).to_f32() } else { from.y + (y - y0).to_f32() })
+            .Border { id, x: sx, y: sy } => {
+                let (w, h) = (std.num.max(from.w.to_f64() + (x - x0) * sx.to_f64(), SLIM), std.num.max(from.h.to_f64() + (y - y0) * sy.to_f64(), 110.0))
+                // The side across from the one in hand stays.
+                let to = panes.Area { x: if sx < 0 { from.x + from.w - w.to_f32() } else { from.x }, y: if sy < 0 { from.y + from.h - h.to_f32() } else { from.y }, w: w.to_f32(), h: h.to_f32() }
+                a.paned.set.resize(a.room_for(a.paned.set), id, to)
+            }
+        }
+    }
+}
+
+/// Gives the pane or the line in hand up. True if there was one.
+fn App.pane_back(mut a: App) -> bool {
+    if a.paned.held is .Nothing { return false }
+    if move std.mem.take(mut a.paned.was) is .Some(l) { a.paned.set = move l }
+    a.paned.held = .Nothing
+    a.paned.land = .None
+    true
+}
+
+/// The mouse's shape: over something that can be pulled it shows which way.
+pub fn App.pointer(a: App) -> ui.PointerCursor {
+    if a.on_end() { return .ResizeEW }
+    match if a.paned.held is .Rim { rim, .. } { Option.Some(rim) } else { a.paned.over } { .Some(.Line { upright, .. }) => if upright { .ResizeEW } else { .ResizeNS }, .Some(.Border { x, .. }) => if x != 0 { .ResizeEW } else { .ResizeNS }, .None => .Default }
+}
+
+// ---- on screen
+
+/// Where the insides of a pane are, as the window names them.
+fn in_pane(id: u32) -> ui.Id { ui.key("window").child("page").child(pane_name(id)).child("pane").child("in") }
+
+/// What each pane shows, in `wide` by `tall` points.
+priv fn inside_pane(a: App, mut v: ui.View<Msg>, id: u32, wide: f64, tall: f64) {
+    match id {
+        OBJECTS => tree(a, mut v, wide, tall)
+        SUBJECTS => subjects(a, mut v, wide, tall)
+        DETAILS => panel(a, mut v, wide, tall)
+        TIMELINE => time_pane(a, mut v)
+        SETTINGS => settings_pane(a, mut v, wide, tall)
+        EXPORT => export_pane(a, mut v, wide, tall)
+        _ => {}
+    }
+}
+
+/// The docked panes, the lines between them, the loose ones over that, and the place where the one in hand would go.
+priv fn all_panes(a: App, mut v: ui.View<Msg>) {
+    let held: Option<u32> = if a.paned.held is .Head { id, up: true, .. } { .Some(id) } else { .None }
+    for p in a.paned.all { if p.side != .Loose { one_pane(a, mut v, p, false) } }
+    if !a.home { for q in a.paned.set.lines(a.room_for(a.paned.set), 0.0) { line_between(a, mut v, q) } }
+    for p in a.paned.all { if p.side == .Loose { one_pane(a, mut v, p, if held is .Some(id) { p.ids.contains(id) } else { false }) } }
+    if held is .Some(id) && a.paned.land is .Some(to) {
+        let l = a.paned.set.clone()
+        l.land(id, to)
+        for p in a.arranged(l) { if p.ids.contains(id) { landing_place(mut v, p.area) } }
+    }
+}
+
+/// Something at a place in the window.
+priv fn at_area(p: panes.Area) -> ui.Box { ui.Box { pad: at_pad(p.x.to_f64(), p.y.to_f64()), w: .Hug, h: .Hug } }
+priv fn sized(p: panes.Area, style: ui.StyleId) -> ui.Box { ui.Box { style, w: .Fixed { pt: p.w }, h: .Fixed { pt: p.h } } }
+
+priv fn landing_place(mut v: ui.View<Msg>, p: panes.Area) {
+    let blue = ui.Color.from_rgb(LIT, 1.0)
+    let st = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(blue.with_alpha(0.3)), border_w: 1.5, border: .Some(blue), radius: 4.0 })
+    v.stack("landing", at_area(p)) { mut v => v.stack("place", sized(p, st)) { mut _ => } }
+}
+
+priv fn one_pane(a: App, mut v: ui.View<Msg>, p: panes.Placed, held: bool) {
+    let loose = p.side == .Loose
+    let bare = bare_head(p)
+    let (wide, tall) = (p.area.w.to_f64(), p.area.h.to_f64())
+    let st = if loose { v.style(ui.Style { overlay: true, clip_children: true, bg: .Some(grey(22u8)), radius: 8.0, border_w: 1.0, border: .Some(grey(62u8)), shadow_blur: 24.0, shadow_dy: 6.0, shadow_alpha: 0.5, opacity: if held { 0.85 } else { 1.0 } }) } else { v.style(ui.Style { bg: .Some(grey(22u8)), clip_children: true }) }
+    // The head is as wide as the names of the tracks where it stands beside the ruler.
+    let (long, high) = if bare { (a.ahead(), CACHE + RULER) } else { (wide, if p.folded { tall } else { TAB }) }
+    let tabs = tab_widths(mut v, p, long)
+    v.stack(pane_name(p.front), at_area(p.area)) { mut v =>
+        v.stack("pane", sized(p.area, st)) { mut v =>
+            if !p.folded { v.stack("in", ui.Box { pad: at_pad(0.0, if bare { 0.0 } else { TAB }), w: .Hug, h: .Hug }) { mut v => inside_pane(a, mut v, p.front, wide, if bare { tall } else { std.num.max(tall - TAB, 0.0) }) } }
+            head_of(a, mut v, p, tabs, long, high, if bare { SIDE } else { 12.0 })
+        }
+    }
+    // What takes the mouse lies beside the panes, each by its own name, so it keeps hold of it while the pane goes somewhere else.
+    let head = panes.Area { w: long.to_f32(), h: high.to_f32(), ..p.area }
+    let front = p.front
+    let clear = v.style(ui.Style { overlay: loose })
+    v.stack_at("head", front.to_u64(), at_area(head)) { mut v => grip(a, mut v, sized(head, clear), front, { x => if x > long - CROSS { .Some(.Pane { what: .Close { id: front } }) } else { .None } }, front, true) }
+    let x = head.x
+    for i in 0..tabs.len() {
+        let id = p.ids[i]
+        let w = tabs[i]
+        let tab = panes.Area { x, w: w.to_f32(), ..head }
+        v.stack_at("tab", id.to_u64(), at_area(tab)) { mut v => grip(a, mut v, sized(tab, clear), id, { x => if id == SUBJECTS && id == front && x > w - ADD - 4.0 { .Some(.Subject { what: .New }) } else { .None } }, front, false) }
+        x += w.to_f32()
+    }
+    if loose { for q in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] { border(a, mut v, p, q.0, q.1) } }
+}
+
+/// A part of a head that takes the mouse. `does`: what a press at `x` does instead of taking hold of it.
+priv fn grip(a: App, mut v: ui.View<Msg>, area: ui.Box, id: u32, does: |f64| -> Option<Msg>, front: u32, whole: bool) {
+    v.stack("grip", area) { mut _ => }
+    let held = !(a.paned.held is .Nothing)
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        let (x, y) = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+        match e.kind {
+            .Down { button: .Left, clicks } => if does(e.x.to_f64()) is .Some(m) { .Send(m) } else { .Send(.Pane { what: .Take { id, whole, x, y, clicks } }) }
+            .Down { .. } => .Take
+            .Move => .Send(.Pane { what: if held { .Pull { x, y } } else { .Near { id: front } } })
+            .Up { .. } | .Cancel => .Send(.Pane { what: .Let })
+            .Leave => .Send(.Pane { what: .Near { id: 0 } })
+            _ => .Pass
+        }
+    }
+}
+
+/// How wide each tab is.
+priv fn tab_widths(mut v: ui.View<Msg>, p: panes.Placed, wide: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let sum: f64 = 0.0
+    for id in p.ids { let w = v.measure_text(pane_name(id), head_font()).to_f64() + 24.0 + (if id == SUBJECTS && id == p.front { ADD } else { 0.0 }); sum += w; out.push(w) }
+    let most = std.num.max(wide - CROSS, 10.0)
+    if sum > most { for i in 0..out.len() { out[i] *= most / sum } }
+    out
+}
+priv fn head_font() -> ui.Font { ui.Font.sized(11.0, 2u8) }
+
+/// The name of a pane, or the tabs of all that share its place, and the cross while the mouse is there.
+priv fn head_of(a: App, mut v: ui.View<Msg>, p: panes.Placed, tabs: [f64], wide: f64, tall: f64, from: f64) {
+    let many = tabs.len() > 1
+    let near = a.paned.near == p.front || p.side == .Loose
+    v.stack("head", ui.Box { style: v.style(ui.Style { bg: .Some(if many { grey(15u8) } else { ui.Color.clear() }), clip_children: true }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+        let x: f64 = 0.0
+        for i in 0..tabs.len() {
+            let id = p.ids[i]
+            let front = id == p.front
+            let st = v.style(ui.Style { bg: .Some(if many && front { grey(22u8) } else { ui.Color.clear() }) })
+            v.stack_at("tab", id.to_u64(), ui.Box { pad: at_pad(x, 0.0), w: .Hug, h: .Hug }) { mut v =>
+                v.row("name", ui.Box { style: st, w: .Fixed { pt: tabs[i].to_f32() }, h: .Fixed { pt: tall.to_f32() }, pad: at_pad(from, if tall > TAB + GAP { CACHE } else { 0.0 }), align: .Center, gap: 2.0 }) { mut v =>
+                    v.text("text", pane_name(id), v.style(ui.Style { color: .Some(grey(if many && front { 205u8 } else { 128u8 })), font: head_font() }))
+                    if id == SUBJECTS && front { v.canvas("plus", ui.Size { w: ADD.to_f32(), h: 16.0 }) { mut c, _ => let st = pen(1.5, grey(if near { 215u8 } else { 150u8 })); c.line(pt(6.0, 8.5), pt(15.0, 8.5), st); c.line(pt(10.5, 4.0), pt(10.5, 13.0), st) } }
+                }
+            }
+            x += tabs[i]
+        }
+        if near { v.canvas("cross", ui.Size { w: wide.to_f32(), h: tall.to_f32() }) { mut c, _ => cross(mut c, wide - CROSS / 2.0 - 1.0, tall / 2.0 + (if tall > TAB + GAP { CACHE / 2.0 } else { 0.5 }), 3.2, grey(150u8)) } }
+    }
+}
+
+/// A line between two parts of the window. It is thin, but the mouse finds it a little beside it too.
+priv fn line_between(a: App, mut v: ui.View<Msg>, q: panes.Line) {
+    let gap = GAP.to_f32()
+    let (off, n): (f32, u64) = match q.edge { .Dock(side) => match side { .Left => (-gap, 1), .Right => (0.0, 2), _ => (0.0, 3) }, .Between { above, below } => (-gap, (above * 100 + below).to_u64()) }
+    let thin = if q.upright { panes.Area { x: q.area.x + off, w: gap, ..q.area } } else { panes.Area { y: q.area.y + off, h: gap, ..q.area } }
+    let wide = if q.upright { panes.Area { x: std.num.max(thin.x - 2.5, 0.0), w: gap + 5.0, ..thin } } else { panes.Area { y: thin.y - 2.5, h: gap + 5.0, ..thin } }
+    let rim = Rim.Line { edge: q.edge, upright: q.upright }
+    let held = if a.paned.held is .Rim { rim: r, .. } { r == rim } else { false }
+    if held || a.paned.held is .Nothing && a.paned.over == .Some(rim) { v.stack_at("lit", n, at_area(thin)) { mut v => v.stack("line", sized(thin, v.style(ui.Style { bg: .Some(grey(if held { 190u8 } else { 120u8 })) }))) { mut _ => } } }
+    let clear = v.style(ui.Style {})
+    v.stack_at("line", n, at_area(wide)) { mut v => rim_grip(a, mut v, sized(wide, clear), rim) }
+}
+
+/// A side or a corner of a loose pane.
+priv fn border(a: App, mut v: ui.View<Msg>, p: panes.Placed, x: i32, y: i32) {
+    if p.folded && y != 0 { return }
+    let (r, corner) = (p.area, x != 0 && y != 0)
+    let thick: f32 = if corner { 14.0 } else { 7.0 }
+    let along: fn(f32, f32, i32, f32, bool) -> (f32, f32) = { at, long, side, thick, corner => if side < 0 { (std.num.max(at - 4.0, 0.0), thick) } else if side > 0 { (at + long + 4.0 - thick, thick) } else { (at, long) } }
+    let (l, w) = along(r.x, r.w, x, thick, corner)
+    let (t, h) = along(r.y, r.h, y, thick, corner)
+    let area = panes.Area { x: l, y: t, w, h }
+    let clear = v.style(ui.Style { overlay: true })
+    v.stack_at("border", (p.front * 10).to_u64() + (x + 1 + 3 * (y + 1)).to_u64(), at_area(area)) { mut v => rim_grip(a, mut v, sized(area, clear), .Border { id: p.front, x, y }) }
+}
+
+priv fn rim_grip(a: App, mut v: ui.View<Msg>, area: ui.Box, rim: Rim) {
+    v.stack("grip", area) { mut _ => }
+    let held = !(a.paned.held is .Nothing)
+    v.on_input_masked(ui.InputMask.pointer()) { move e =>
+        let (x, y) = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+        match e.kind {
+            .Down { button: .Left, clicks } => .Send(.Pane { what: .Grip { rim, x, y, clicks } })
+            .Down { .. } => .Take
+            .Move => .Send(.Pane { what: if held { .Pull { x, y } } else { .Over { rim: .Some(rim) } } })
+            .Up { .. } | .Cancel => .Send(.Pane { what: .Let })
+            .Leave => .Send(.Pane { what: .Over { rim: .None } })
+            _ => .Pass
+        }
+    }
+}

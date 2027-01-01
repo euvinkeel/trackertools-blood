@@ -107,10 +107,11 @@ priv fn App.show_card(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, q: vid
     let up = q.all[i].pictures[p].frame
     let w = q.all[i].pictures[p].w
     let h = q.all[i].pictures[p].h
-    let turn = if std.f64.abs(s.at.turn) < 0.0005 { 0.0 } else { s.at.turn }
+    let all = s.at.turn + a.out_turn()
+    let turn = if std.f64.abs(all) < 0.0005 { 0.0 } else { all }
     let dots = if r.window(ui.app.MAIN) is .Some(z) { z.scale.to_f64() } else { 1.0 }
     // A turned picture is drawn here at the size it has on screen, and again when that changes by a tenth.
-    let scale = if turn == 0.0 { 1.0 } else { std.num.min(s.at.scale * a.zoom() * dots * q.all[i].w / w.to_f64(), 1.0) }
+    let scale = if turn == 0.0 { 1.0 } else { std.num.min(s.at.scale * a.seen_zoom() * dots * q.all[i].w / w.to_f64(), 1.0) }
     let same = std.f64.abs(cards[c].turn - turn) < 0.0005 && scale < cards[c].scale * 1.1 && scale > cards[c].scale * 0.9
     if same && cards[c].up is .Some(u) && core.gap(u, n) <= core.gap(up, n) { return late }
     let slot = ui.ExternalSlot { raw: cards[c].slot }

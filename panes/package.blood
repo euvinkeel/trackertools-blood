@@ -1,0 +1,5 @@
+/// Where panels stand: docked, as tabs, or loose. Knows nothing about what is in them or about the app it is in.
+Package {
+    name: "panes"
+    version: "0.1.0"
+}

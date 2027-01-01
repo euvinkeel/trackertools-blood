@@ -3,12 +3,11 @@ namespace app
 /// Two ranges, frames 10 to 29 and 50 to 69, in a window with both sidebars.
 priv fn two_ranges() -> Desked {
     let a = opened()
-    a.settings.panel = true
-    a.fit()
+    a.stand(false, true)
     for r in [(10u64, 29u64), (50, 69)] { let _ = a.do(.Clip { clip: core.Clip { id: 0, name: a.h_.now.range_name(), first: r.0, last: r.1 } }) }
     desked(a)
 }
-priv fn lane_y(a: App) -> f64 { TOP + a.room() + PLAY + CACHE + RULER + 8.0 }
+priv fn lane_y(a: App) -> f64 { a.time_y() + CACHE + RULER + 8.0 }
 /// The middle of a frame on the timeline, in the window.
 priv fn over(a: App, f: f64) -> f64 { NAMES + a.lens.x(f) }
 priv fn read_out(f: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(f) catch { _ => "" } }
@@ -47,7 +46,7 @@ test "the button beside In and Out keeps them, and under it the ruler scrubs" {
     d.s.a.on(.Step { by: 10 })
     d.key(.Char { ch: 111u32 })
     let .Some(x) = d.s.a.keep_at() else { assert false; return }
-    let y = TOP + d.s.a.room() + PLAY + CACHE
+    let y = d.s.a.time_y() + CACHE
     d.drags(NAMES + x + 30.0, y + 20.0, NAMES + x + 30.0, y + 20.0)
     assert d.s.a.h_.now.ranges.is_empty() && d.s.a.player.head() > 20
     d.drags(NAMES + x + 30.0, y + 7.0, NAMES + x + 30.0, y + 7.0)
@@ -120,10 +119,10 @@ test "F2 types a range's name, in the sidebar, also when that was shut" {
     for shut in [false, true] {
         let d = two_ranges()
         d.key(.Down)
-        d.s.a.settings.panel = !shut
+        d.s.a.stand(false, !shut)
         d.shows()
         d.key(.F { n: 2u8 })
-        assert d.s.a.clips.typing is .Some(_) && d.s.a.right() > 0.0
+        assert d.s.a.clips.typing is .Some(_) && d.s.a.sees(DETAILS)
         // These letters would go through the ranges, sketch and clear In and Out.
         d.types("first x r")
         d.key(.Up)
@@ -202,7 +201,7 @@ test "with very many ranges, close together or not, all of it is drawn" {
     for wide in [640.0f64, 1280.0] {
         let a = opened()
         a.vw = wide
-        a.settings.panel = true
+        a.stand(false, true)
         for i in 0..90u64 { let _ = a.do(.Clip { clip: core.Clip { id: 0, name: "A range with a long name $i", first: i, last: std.num.min(i + (i % 7) * 3, 99) } }) }
         let d = desked(a)
         for x in [250.0f64, 400.0, 600.0] { d.sends(.Move { x: x.to_f32(), y: lane_y(d.s.a).to_f32() }); d.sends(.Wheel { x: x.to_f32(), y: lane_y(d.s.a).to_f32(), dx: 0.0, dy: 1.0 }) }

@@ -40,8 +40,6 @@ pub fn App.options(a: App) -> Vec<Setting> {
     all.push(turn(told_as("paint.dots", "Dots in new paint", "points, accuracy, cotracker", "Tracking Tools", "More dots hold on better and take longer."), .Dots, "${s.dots}", s.dots == first.dots))
     all.push(turn(told_as("time.glow", "Contrast of movement on the timeline", "bars, brightness, waveform", "Timeline Window", "How much brighter a bar is where its thing moves fast."), .Glow, percent(s.glow), s.glow == first.glow))
     all.push(pick(told_as("out.cover", "Frames to export", "in out, range, whole video", "Export Timeline", "Used if the video has In and Out points, or ranges."), ["In to Out", "Everything", "Each range"], match s.cover { .InOut => 0, .All => 1, .Each => 2 }, 0, [.Cover { to: .InOut }, .Cover { to: .All }, .Cover { to: .Each }]))
-    all.push(flip(told_as("window.tree", "Show the list of objects", "left sidebar, outliner", "Window", ""), s.tree, first.tree, .Tree))
-    all.push(flip(told_as("window.side", "Show the sidebar on the right", "inspector, properties", "Window", ""), s.panel, first.panel, .Panel))
     all
 }
 

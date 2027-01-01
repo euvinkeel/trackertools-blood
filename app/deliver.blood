@@ -1,0 +1,98 @@
+/// The exports on their way. One thread makes them, one after the other, also while another video is open.
+namespace app
+
+struct Sale { id: u64, tools: video.Tools, plan: render.Plan, source: render.Source }
+pub struct Till { todo: Vec<Sale> = [], over: Vec<(u64, render.End)> = [], now: u64 = 0, pub stop: bool = false }
+
+/// Makes what is asked for until it is told to stop.
+fn deliver(till: std.sync.Mutex<Till>, run: std.sync.Mutex<render.Run>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    while true {
+        let (next, stop): (Option<Sale>, bool) = till.with { mut t =>
+            if t.stop { return (.None, true) }
+            let one: Option<Sale> = try { .Some(t.todo.remove(0)?) } catch { std.NotFound { .. } => .None }
+            if one is .Some(s) { t.now = s.id; run.with { mut r => r = render.Run {} } }
+            (move one, false)
+        }
+        if stop { return }
+        if move next is .Some(s) {
+            render.save(run, s.tools, s.plan, s.source)
+            till.with { mut t => let end = run.with { mut r => r.end.clone() }; t.over.push((s.id, end ?? .Stopped)); t.now = 0 }
+            continue
+        }
+        video.nap(40)
+    }
+}
+
+/// Is there an export that isn't finished?
+pub fn App.sending(a: App) -> bool { for j in a.out.jobs { if j.stand is .Waiting || j.stand is .Working { return true } }; false }
+
+/// Starts what the pane says: one file, or one for each range.
+fn App.send_out(mut a: App, till: std.sync.Mutex<Till>, films: std.sync.Mutex<video.Films>, tools: video.Tools) needs { std.sys.Fs } {
+    if a.out_wrong() is .Some(why) { a.trouble = .Some(why); return }
+    let many = a.pieces()
+    let over = !a.out.path.is_empty() && many.len() == 1
+    let source = a.out_source()
+    let n: u64 = 0
+    for p in many {
+        let path = a.out_path(p.1) { s =>
+            let there = std.sys.Fs.exists(s) ?? false
+            for j in a.out.jobs { if j.path == s && (j.stand is .Waiting || j.stand is .Working) { there = true } }
+            there
+        }
+        let plan = films.with { mut q => a.out_plan(p.0, path, over, q) }
+        if plan.wrong(source) is .Some(why) { a.trouble = .Some(if many.len() == 1 { why } else { "${p.1}: $why" }); continue }
+        let id = a.out.next
+        a.out.next += 1
+        a.out.jobs.push(Job { id, path })
+        n += 1
+        let sale = Sale { id, tools: tools.clone(), plan: move plan, source: render.Source { path: source.path.clone(), info: source.info, frames: source.frames.clone() } }
+        till.with { mut t => t.todo.push(move sale) }
+    }
+    // The next one gets a name of its own.
+    if n > 0 { a.out.path = ""; a.note = "" }
+}
+
+/// What became of them.
+fn App.jobs_along(mut a: App, till: std.sync.Mutex<Till>, run: std.sync.Mutex<render.Run>, now: u64) {
+    if !a.sending() { return }
+    let drop = std.mem.take(mut a.out.drop)
+    let (at, over): (u64, Vec<(u64, render.End)>) = till.with { mut t =>
+        for id in drop {
+            if t.now == id { run.with { mut r => r.stop = true } }
+            let had = t.todo.len()
+            t.todo.retain { s => s.id != id }
+            if t.todo.len() < had { t.over.push((id, .Stopped)) }
+        }
+        (t.now, std.mem.take(mut t.over))
+    }
+    for o in over { for i in 0..a.out.jobs.len() {
+        if a.out.jobs[i].id != o.0 { continue }
+        let to = a.out.jobs[i].path.clone()
+        match o.1 {
+            .Saved { path } => { a.out.jobs[i].stand = .Saved; a.out.jobs[i].path = path.clone(); a.wrote_to("Exported ${store.name_of(path)}", path) }
+            .Stopped => { a.out.jobs[i].stand = .Stopped }
+            .Failed { why, .. } => { a.out.jobs[i].stand = .Failed { why: why.clone() }; a.trouble = .Some("${store.name_of(to)}: $why") }
+        }
+    } }
+    for i in 0..a.out.jobs.len() {
+        if a.out.jobs[i].id != at || !(a.out.jobs[i].stand is .Waiting || a.out.jobs[i].stand is .Working) { continue }
+        let (done, of, left, no_card) = run.with { mut r => (r.done, r.of, r.left(now), r.no_card) }
+        a.out.jobs[i].stand = .Working
+        a.out.jobs[i].done = done
+        a.out.jobs[i].of = of
+        a.out.jobs[i].left = left
+        a.out.jobs[i].no_card = no_card
+    }
+}
+
+/// How far all of it is, from 0 to 1, and what the status line says: `Exporting 2 files, 40%, about 14 s left`.
+pub fn App.sent(a: App) -> (f64, str) {
+    let (n, sum): (u64, f64) = (0, 0.0)
+    let left = ""
+    for j in a.out.jobs { if j.stand is .Waiting || j.stand is .Working { n += 1; sum += j.part(); if j.left is .Some(s) { left = lasting(s) } } }
+    if n == 0 { return (0.0, "") }
+    (sum / n.to_f64(), "Exporting${if n > 1 { " $n files" } else { "" }}, ${std.f64.floor(sum / n.to_f64() * 100.0).to_u64()}%${if n == 1 && !left.is_empty() { ", $left left" } else { "" }}")
+}
+fn Job.part(j: Job) -> f64 { if j.of == 0 { 0.0 } else { std.num.min(j.done.to_f64() / j.of.to_f64(), 1.0) } }
+/// `about 14 s`.
+fn lasting(s: f64) -> str { if s < 90.0 { "about ${std.num.max(std.f64.round(s).to_u64(), 1)} s" } else { "about ${std.f64.round(s / 60.0).to_u64()} min" } }

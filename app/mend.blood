@@ -204,7 +204,7 @@ fn App.hand_on(mut a: App, x: f64) {
 /// `1 frame`, `12 frames`.
 priv fn so_many(n: u64) -> str { if n == 1 { "1 frame" } else { "$n frames" } }
 
-/// In the sidebar: how much is by hand, and ways back. Every row stays in its place on every frame.
+/// In the details: how much is by hand, and ways back. Every row stays in its place on every frame.
 priv fn mend_settings(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
     let id = a.h_.now.objects[i].id
     let n: u64 = 0

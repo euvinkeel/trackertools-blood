@@ -39,23 +39,24 @@ test "the palette does what it says, says why it can't, and remembers what was d
     a.on(.Find { what: .Palette })
     look_for(mut a, "paint")
     a.on(.Find { what: .Run })
-    assert a.find.open is .Shut && a.tool is .Paint
+    assert !a.find.open && a.tool is .Paint
     a.on(.Find { what: .Palette })
     assert named_row(a, a.everything(), 0) == "Paint"
     // Nothing is selected, so there is nothing to copy.
     look_for(mut a, "copy the motion")
     a.on(.Find { what: .Run })
-    assert a.find.open is .Palette && a.asks.is_empty()
+    assert a.find.open && a.asks.is_empty()
     // A setting opens the settings at it.
     look_for(mut a, "proxy size")
     a.on(.Find { what: .Run })
-    assert a.find.open is .Settings && a.find.field.value == "Proxy size"
+    assert !a.find.open && a.sees(SETTINGS) && a.find.seek.value == "Proxy size"
+    // They hold nothing back.
     a.on(.Use { tool: .Sketch })
-    assert a.tool is .Paint
+    assert a.tool is .Sketch
     a.on(.Size { to: .P720 })
     assert a.settings.size is .P720
     a.on(.Escape)
-    assert a.find.open is .Shut
+    assert !a.sees(SETTINGS) && a.tool is .Sketch
 }
 
 test "going down the palette takes the rows along" {
@@ -100,14 +101,13 @@ test "typed and clicked as Windows sends it: the palette, then a key for a comma
     d.types("sketc")
     assert d.s.a.find.field.value == "sketc" && d.s.a.tool is .Select
     d.key(.Enter)
-    assert d.s.a.tool is .Sketch && d.s.a.find.open is .Shut
+    assert d.s.a.tool is .Sketch && !d.s.a.find.open
     d.ctrl(44)
-    assert d.s.a.find.open is .Settings
+    assert d.s.a.sees(SETTINGS)
     d.types("track both ways")
     // The plus is at the end of the first row.
-    let (vw, vh) = (d.s.a.vw, d.s.a.vh)
-    let (wide, tall) = (std.num.min(820.0, vw - 32.0), std.num.min(640.0, vh - 32.0))
-    let (x, y) = ((vw + wide) / 2.0 - 27.0, (vh - tall) / 2.0 + 94.0 + 8.0 + 15.0)
+    let s = d.s.a.spot(SETTINGS)
+    let (x, y) = (s.x + s.w - 27.0, s.y + 84.0 + 8.0 + 15.0)
     d.drags(x, y, x, y)
     assert d.s.a.find.recording is .Some(_)
     d.ctrl(98)
@@ -117,5 +117,5 @@ test "typed and clicked as Windows sends it: the palette, then a key for a comma
     assert d.s.a.find.recording is .Some(_) && d.s.a.keys.of("track.both") == ["Ctrl+B"]
     d.key(.Escape)
     d.key(.Escape)
-    assert d.s.a.find.open is .Shut && d.s.a.keys.of("tool.paint") == ["P"]
+    assert !d.s.a.sees(SETTINGS) && d.s.a.keys.of("tool.paint") == ["P"]
 }

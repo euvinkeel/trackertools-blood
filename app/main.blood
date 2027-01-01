@@ -11,7 +11,7 @@ pub fn main() -> u8 {
         let root = store.home()
         let _ = win.Os.timer_fine(1)
         defer { let _ = win.Os.timer_normal(1) }
-        let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? ""), keys: find.Keys.parse(first_keys(), std.sys.Fs.read_text("$root/keys.txt") ?? "") }
+        let a = App { settings: Settings.parse(std.sys.Fs.read_text("$root/settings.txt") ?? ""), keys: find.Keys.parse(first_keys(), std.sys.Fs.read_text("$root/keys.txt") ?? ""), paned: Paned.parse(std.sys.Fs.read_text("$root/panes.txt") ?? "") }
         a.player.pace = a.settings.pace
         let check = Check { on: args.len() > 1 && args[1] == "--check", shots: if args.len() > 2 { args[2].clone() } else { "" } }
         let puppet = Puppet { on: args.contains("--headless"), sound: std.sys.Env.var("TT_SOUND") ?? "" }
@@ -39,14 +39,24 @@ pub fn main() -> u8 {
         a.setup = tools == none || !video.there("$root/settings.txt") && !brain.there() && first.is_empty() && !check.on
         // A project file is opened from the start screen, where there is a window to ask for its video in. So is everything, once it can be.
         if store.is_file(first) || tools == none && !first.is_empty() { a.to = .Some(first); next = .Some(Going {}) }
+        let till = std.sync.Mutex.new(Till {})
+        defer { let _ = std.sync.Mutex.into_inner(move till) }
+        let run = std.sync.Mutex.new(render.Run {})
+        defer { let _ = std.sync.Mutex.into_inner(move run) }
         scope {
             let on = puppet.on
+            let maker = fork { deliver(till, run) }
             let ear = fork { listen_in(on, lines) }
             let helper = fork { kit.run(box, place) }
             while next is .Some(way) {
                 if tools == none { tools = video.find_tools(root) ?? none }
-                next = session(mut r, mut a, mut check, mut puppet, lines, way, tools, root, brain, mut shop, box, place.mcp, mut door)
+                next = session(mut r, mut a, mut check, mut puppet, lines, way, tools, root, brain, mut shop, box, place.mcp, mut door, till, run)
             }
+            // The window is gone, but what was started can still be finished.
+            if a.sending() && !puppet.on && win.sure("An export isn't finished yet. Finish it before trackertools closes?") { while a.sending() { a.jobs_along(till, run, std.sys.Clock.now()); video.nap(100) } }
+            till.with { mut t => t.stop = true }
+            run.with { mut q => q.stop = true }
+            maker.join_ok()
             box.with { mut b => b.stop = true }
             helper.join_ok()
             ear.join_ok()
@@ -56,7 +66,7 @@ pub fn main() -> u8 {
 }
 
 /// One open video, from opening it until another is opened or the window closes.
-fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store, box: std.sync.Mutex<kit.Board>, mcp: str, mut door: win.Door) -> Option<Going>
+fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store, box: std.sync.Mutex<kit.Board>, mcp: str, mut door: win.Door, till: std.sync.Mutex<Till>, run: std.sync.Mutex<render.Run>) -> Option<Going>
     needs { ui.WindowHost, win.Os, win.Mine, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let path = way.video.clone()
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty(), most: a.settings.room * 1_000_000_000 })
@@ -146,9 +156,10 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             a.fit_along(box)
             a.guests_along(shop.dir, std.sys.Clock.now())
             a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
+            a.jobs_along(till, run, std.sys.Clock.now())
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if a.setup || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
+            r.set_idle_wait_ms(if a.setup || a.sending() || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0 && !a.full) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
             if !puppet.turn(a, mut r, lines) { break }
             let came: Option<str> = if puppet.on { puppet.let_go() } else { door.dropped() }
             if came is .Some(file) { a.dropped(file) }
@@ -163,6 +174,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                 match ask {
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
                     .Keys => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/keys.txt", a.keys.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save the keys to $root.") } } }
+                    .Panes => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/panes.txt", a.paned.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save where the panes are to $root.") } } }
                     .Get { film, dots } => box.with { mut b => if film { b.want(.Film) }; if dots { b.want(.Dots) } }
                     .Join { i } => box.with { mut b => b.connect.push(i) }
                     .Words => {
@@ -182,6 +194,16 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                     .Save => save_json(mut a, path, false)
                     .Premiere => save_json(mut a, path, true)
+                    .Export => a.send_out(till, films, tools)
+                    .Where => {
+                        let f = a.settings.wish.format
+                        let end = f.ending()
+                        match puppet.pick_new(f.name(), if end.is_empty() { "*.*" } else { "*.$end" }, a.out_path("") { s => std.sys.Fs.exists(s) ?? false }) {
+                            .Chosen { path: p } => { a.out.path = p.replace("\\", "/") }
+                            .Cancelled => {}
+                            .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code).") }
+                        }
+                    }
                     .Reveal => { let file = a.to_show(path); if !puppet.show(file) { a.trouble = .Some("${video.name(file)} isn't there any more.") } }
                     .Reopen => { next = .Some(Going { video: path.clone(), file: a.doc.file.clone(), n: shop.n }); a.again = true }
                     .Tell => {
@@ -295,6 +317,7 @@ struct Stage {
     line: Vec<u8> = []
     line_at: u64 = 0
     easel: Easel = Easel {}
+    turner: Turner = Turner {}
     /// The frames built when the speed was last measured, and when.
     paced_built: u64 = 0
     paced_at: u64 = 0
@@ -302,7 +325,7 @@ struct Stage {
 
 /// Everything between two refreshes: time passes, workers are told what is wanted, and a new picture goes up. True while something is moving.
 fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, board: std.sync.Mutex<track.Board>, sheet: std.sync.Mutex<track.Sheet>, wake: std.sync.Channel<u8>) -> bool
-    needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
+    needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let now = std.sys.Clock.now()
     let dt = if s.then == 0 { 0 } else { now - s.then }
     s.then = now
@@ -337,6 +360,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             a.wide = q.info.width.to_f64()
             a.high = q.info.height.to_f64()
             a.fps = q.info.fps
+            a.info = q.info
             if !s.same && s.keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release() }
             if s.same { s.same = false; s.still = now }
         }
@@ -387,16 +411,19 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         took = std.sys.Clock.now() - began
         a.player.shown = .Some(p.frame)
         a.sharp = place is .None
+        if a.may_turn() { s.turner.keep(p.px, p.w, p.h) }
         if a.w == 0 { a.w = p.w; a.h = p.h }
         if place is .Some(i) { reel.with { mut q => q.held[i] = .Ready { frame: p.frame }; q.pictures[i] = move p; q.shown = a.player.shown } }
     }
+    a.out_along(now)
+    s.turner.along(mut r, mut a)
     a.look_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     a.list_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     a.tracks_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     if a.frames.len() > 0 && !a.sharp { for _ in 0..4u64 { let _ = wake.try_send(1u8) } }
 
     // The sound's picture changes when the timeline moves, or up to ten times a second while more is ready.
-    let wide = (a.lanes() * scale).to_u64()
+    let wide = if a.sees(TIMELINE) { (a.lanes() * scale).to_u64() } else { 0 }
     let of = Drawn { lens: a.lens, wide, samples, built: (a.built * 100_000.0).to_u64() }
     if of != s.wave_of && (of.lens != s.wave_of.lens || of.wide != s.wave_of.wide || now - s.wave_at > 100_000_000) && wide > 0 && !s.same {
         s.wave_of = of

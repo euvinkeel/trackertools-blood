@@ -5,8 +5,7 @@ priv fn jagged() -> App {
     let a = opened()
     a.on = .Some(a.add(core.Object { id: 0, name: "Eye", first: 0, last: 99, kind: .Jev { looks: [], ask: core.Asking {} } }))
     a.paths.put(core.Path.of(1, 0, [if f >= 50 && f < 55 { .None } else { .Some(core.Seen { at: core.Pose { x: 400.0 + 4.0 * f.to_f64(), y: 300.0 + (if f % 7 == 3 { 40.0 } else { 0.0 }) }, l: 60.0, t: 60.0, r: 60.0, b: 60.0 }) } for f in 0..100u64]))
-    a.settings.panel = true
-    a.settings.tree = true
+    a.stand(true, true)
     a.fit()
     a
 }
@@ -203,7 +202,8 @@ test "a stretch of many frames is dragged along fast enough, and all of it draws
     let at: Vec<i64> = [i * 16_667 for i in 0..3000i64]
     let a = jagged()
     a.frames = core.Frames { at: move at }
-    a.settings.right = 200.0
+    a.paned.set.right = 204.0
+    a.lay()
     a.h_.now.objects[0].last = 2999
     a.paths.put(core.Path.of(1, 0, [.Some(core.Seen { at: core.Pose { x: 400.0 + (f % 300).to_f64(), y: 300.0 }, l: 9.0, t: 9.0, r: 9.0, b: 9.0 }) for f in 0..3000u64]))
     a.h_.now.objects[0].pins = [core.Pin { frame: f * 2, at: core.Pose { x: 400.0, y: 300.0 }, joins: f % 50 < 30 } for f in 0..1000u64]

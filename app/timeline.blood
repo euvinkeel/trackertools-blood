@@ -22,11 +22,11 @@ priv fn App.inset(a: App, deep: u64) -> f64 { SIDE + std.num.min(deep.to_f64() *
 
 /// The name under the mouse, and what of it.
 fn App.name_hit(a: App, x: f64, y: f64) -> Option<(u64, Part)> {
-    if x < -NAMES || x >= 0.0 { return .None }
+    if x < -a.ahead() || x >= 0.0 { return .None }
     let r = a.rows()
     let .Some(row) = r.at(y) else { return .None }
     let id = a.h_.now.objects[r.all[row]].id
-    let l = a.inset(a.h_.now.above(id).len()) - NAMES
+    let l = a.inset(a.h_.now.above(id).len()) - a.ahead()
     .Some((id, if x > -RIM - PRESS { Part.Eye } else if x > -RIM - 2.0 * PRESS { Part.Lock } else if x < l + 22.0 && a.holds_any(id) { Part.Fold } else { Part.Name }))
 }
 
@@ -136,21 +136,31 @@ priv fn ground(a: App, mut v: ui.View<Msg>, wide: f64, light: u8) {
     }
 }
 
+/// The whole timeline, as its pane shows it.
+priv fn time_pane(a: App, mut v: ui.View<Msg>) {
+    v.row("tracks", ui.Box { w: .Fixed { pt: (a.ahead() + a.lanes() + SIDE).to_f32() }, h: .Fixed { pt: a.time_tall().to_f32() } }) { mut v =>
+        names(a, mut v)
+        v.stack("lanes", ui.Box { style: v.style(ui.Style { bg: .Some(grey(14u8)) }), w: .Fixed { pt: (a.lanes() + SIDE).to_f32() }, h: .Fill }) { mut v => ground(a, mut v, a.lanes() + SIDE, 22u8); timeline(a, mut v) }
+    }
+}
+
 /// The names in front of the tracks, and the sound's volume.
 priv fn names(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(grey(18u8)), clip_children: true })
     let r = a.rows()
     let film = a.film_y()
-    v.stack("names", ui.Box { style: back, w: .Fixed { pt: NAMES.to_f32() }, h: .Fill }) { mut v =>
-        ground(a, mut v, NAMES, 27u8)
+    v.stack("names", ui.Box { style: back, w: .Fixed { pt: a.ahead().to_f32() }, h: .Fill }) { mut v =>
+        ground(a, mut v, a.ahead(), 27u8)
         if a.lane() > 0.0 { v.stack("ranges", ui.Box { pad: at_pad(0.0, CACHE + RULER), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", "Ranges", SIDE, LANE - 1.0, 100.0, grey(FAINT)) } }
         v.stack("film", ui.Box { pad: at_pad(0.0, film), w: .Hug, h: .Hug }) { mut v => title(mut v, "name", "Video", SIDE, FILM - 1.0, 100.0, grey(SOFT)) }
-        v.row("sound", ui.Box { pad: at_pad(SIDE, film + FILM), w: .Fixed { pt: (NAMES - 2.0).to_f32() }, h: .Fixed { pt: (r.top - 1.0).to_f32() }, align: .Center }) { mut v =>
-            v.text_box("name", "Sound", .Fixed { pt: 44.0 }, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), font: small() }))
-            level(a, mut v, NAMES - SIDE - 56.0)
+        v.row("sound", ui.Box { pad: at_pad(SIDE, film + FILM), w: .Fixed { pt: (a.ahead() - 2.0).to_f32() }, h: .Fixed { pt: (r.top - 1.0).to_f32() }, align: .Center }) { mut v =>
+            // Where the names are narrow, the loudspeaker says it alone.
+            let said = a.ahead() >= 180.0
+            if said { v.text_box("name", "Sound", .Fixed { pt: 44.0 }, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), font: small() })) }
+            level(a, mut v, a.ahead() - SIDE - (if said { 56.0 } else { 12.0 }))
         }
         v.stack("rows", ui.Box { pad: at_pad(0.0, r.top), w: .Hug, h: .Hug }) { mut v =>
-            v.stack("area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: NAMES.to_f32() }, h: .Fixed { pt: a.rows_tall().to_f32() } }) { mut v =>
+            v.stack("area", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: a.ahead().to_f32() }, h: .Fixed { pt: a.rows_tall().to_f32() } }) { mut v =>
                 let over: Option<(u64, Part)> = if a.grab is .Nothing && a.tracks.mouse is .Some(m) { a.name_hit(m.0, m.1) } else { .None }
                 let (from, end) = r.showing(a.rows_tall())
                 for row in from..end {
@@ -158,17 +168,18 @@ priv fn names(a: App, mut v: ui.View<Msg>) {
                     let id = a.h_.now.objects[i].id
                     v.stack_ix(id, ui.Box { pad: at_pad(0.0, r.y(row) - r.top), w: .Hug, h: .Hug }) { mut v => name_of(a, mut v, i, r.each, if over is .Some(h) && h.0 == id { .Some(h.1) } else { .None }) }
                 }
-                landing(a, mut v, NAMES)
+                landing(a, mut v, a.ahead())
             }
         }
-        v.stack("side", ui.Box { pad: at_pad(NAMES - 1.0, 0.0), w: .Hug, h: .Hug }) { mut v => v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(10u8)) }), w: .Fixed { pt: 1.0 }, h: .Fixed { pt: a.time_tall().to_f32() } }) }
+        v.stack("side", ui.Box { pad: at_pad(a.ahead() - 1.0, 0.0), w: .Hug, h: .Hug }) { mut v => v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(grey(10u8)) }), w: .Fixed { pt: 1.0 }, h: .Fixed { pt: a.time_tall().to_f32() } }) }
     }
     v.on_input { move e =>
-        let x = e.x.to_f64() - NAMES
+        let x = e.x.to_f64() - a.ahead()
         let y = e.y.to_f64()
         match e.kind {
             // The volume has the mouse to itself.
             .Down { button: .Left, clicks } => if y >= a.tracks_y() || a.on_film(y) { .Send(.Track { what: .Down { x, y, clicks } }) } else { .Pass }
+            .Down { button: .Right, .. } => .Send(.Menu { to: .Some(Menu { x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64(), id: if a.name_hit(x, y) is .Some(h) { .Some(h.0) } else { .None } }) })
             .Move => if a.grab is .Bar { .. } { .Send(.Drag { x: 0.0, y }) } else if y >= a.tracks_y() || a.tracks.mouse is .Some(_) { .Send(.Track { what: .At { x, y } }) } else { .Pass }
             .Up { .. } | .Cancel => if a.grab is .Bar { .. } { .Send(.Drop) } else { .Pass }
             .Leave => .Send(.Track { what: .Gone })
@@ -187,20 +198,20 @@ priv fn name_of(a: App, mut v: ui.View<Msg>, i: u64, each: f64, over: Option<Par
     let far = if a.within is .Some(w) { id != w && !above.contains(w) } else { false }
     let l = a.inset(above.len())
     let folds = a.holds_any(id)
-    v.canvas("shapes", ui.Size { w: NAMES.to_f32(), h: each.to_f32() }) { mut c, _ =>
+    v.canvas("shapes", ui.Size { w: a.ahead().to_f32(), h: each.to_f32() }) { mut c, _ =>
         let y = (each - 1.0) / 2.0
         c.line(pt(l + 2.0, 1.0), pt(l + 2.0, each - 2.0), ui.canvas.StrokeStyle { width: 4.0, ink: tint(id).with_alpha(if far || hidden { 0.4 } else { 1.0 }) })
         // The first level is the video itself, which has a track of its own.
         let lines = a.branches(id)
         for n in 1..lines.len() { branch(mut c, a.inset(n - 1) + 2.0, each, lines[n], if n + 1 == lines.len() { .Some(l - 1.0) } else { .None }, grey(if far { 52u8 } else { 88u8 })) }
         if folds { fold_mark(mut c, l + 14.0, y, a.folded.contains(id), grey(if over == .Some(Part.Fold) { 240u8 } else { 140u8 })) }
-        if over is .Some(_) || hidden { eye_mark(mut c, NAMES - RIM - PRESS * 0.5, y, !hidden, lit(over, .Eye)) }
-        if over is .Some(_) || locked { lock_mark(mut c, NAMES - RIM - PRESS * 1.5, y, locked, lit(over, .Lock)) }
+        if over is .Some(_) || hidden { eye_mark(mut c, a.ahead() - RIM - PRESS * 0.5, y, !hidden, lit(over, .Eye)) }
+        if over is .Some(_) || locked { lock_mark(mut c, a.ahead() - RIM - PRESS * 1.5, y, locked, lit(over, .Lock)) }
         // Someone is at it.
-        if a.guest_at(id) is .Some(ink) { c.line(pt(NAMES - 2.5, 2.0), pt(NAMES - 2.5, each - 3.0), ui.canvas.StrokeStyle { width: 2.0, ink }) }
+        if a.guest_at(id) is .Some(ink) { c.line(pt(a.ahead() - 2.5, 2.0), pt(a.ahead() - 2.5, each - 3.0), ui.canvas.StrokeStyle { width: 2.0, ink }) }
     }
     let taken = if over is .Some(_) || locked { 2.0 } else if hidden { 1.0 } else { 0.0 }
-    signed_title(a, mut v, i, l + 24.0, each - 1.0, NAMES - RIM - taken * PRESS - l - 28.0, grey(if a.on == .Some(id) { 250u8 } else if far || hidden { 110u8 } else { 205u8 }))
+    signed_title(a, mut v, i, l + 24.0, each - 1.0, a.ahead() - RIM - taken * PRESS - l - 28.0, grey(if a.on == .Some(id) { 250u8 } else if far || hidden { 110u8 } else { 205u8 }))
 }
 
 /// Where a lifted bar would go: a line between two rows, or an outline round the one it would be in.
@@ -254,9 +265,12 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
                 let x = a.lens.x(f)
                 if x > a.lanes() || f >= n.to_f64() { break }
                 if x < 0.0 { continue }
+                let us = a.frames.time(f.to_u64()) - a.frames.time(0)
+                let when = if every < 1_000_000.0 / a.frames.step() { core.stamp(us, a.frames.step()) } else { core.clock(us) }
+                // One that doesn't fit before the edge would be broken into lines.
+                if x + 4.0 + when.len.to_f64() * 6.5 > a.lanes() { break }
                 v.stack_ix(i, ui.Box { w: .Hug, h: .Hug, pad: at_pad(x + 4.0, CACHE + 2.0) }) { mut v =>
-                    let us = a.frames.time(f.to_u64()) - a.frames.time(0)
-                    v.text("at", if every < 1_000_000.0 / a.frames.step() { core.stamp(us, a.frames.step()) } else { core.clock(us) }, label)
+                    v.text("at", when, label)
                 }
             }
             bars(a, mut v)
@@ -279,6 +293,7 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
         let x = e.x.to_f64()
         let y = e.y.to_f64()
         match e.kind {
+            .Down { button: .Right, .. } => .Send(.Menu { to: .Some(Menu { x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64(), id: if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) { .Some(h.0) } else { .None } }) })
             .Down { button, clicks } => .Send(if clicks == 2u32 && button is .Left { Msg.Dive { x, y } } else { Msg.Hold { x, y, button } })
             .Move => if a.grab is .Nothing { .Send(.Track { what: .At { x, y } }) } else { .Send(.Drag { x, y }) }
             .Up { .. } | .Cancel => .Send(.Drop)

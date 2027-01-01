@@ -1,4 +1,4 @@
 Workspace {
-    members: ["core", "store", "video", "track", "track/brain", "jev", "kit", "find", "win", "app", "agent", "bench"]
+    members: ["core", "store", "video", "render", "track", "track/brain", "jev", "kit", "find", "panes", "win", "app", "agent", "bench"]
     toolchain: "0.0.28"
 }

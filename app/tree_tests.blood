@@ -3,8 +3,7 @@ namespace app
 /// `n` points beside each other on the first frame, and the list open.
 priv fn listed(n: u64) -> App {
     let a = opened()
-    a.settings.tree = true
-    a.fit()
+    a.stand(true, false)
     for i in 0..n { let _ = a.add(core.Object { id: 0, name: "Point ${i + 1}", first: 0, last: 99, pins: [core.Pin { frame: 0, at: core.Pose { x: 100.0 * i.to_f64() + 100.0, y: 300.0 } }], kind: .Point }) }
     a.on = .None
     a.list_along(0.01)
@@ -115,7 +114,7 @@ test "Escape or letting go beside the list gives a drag up, and a small slip is 
 
 test "a hidden or locked object can't be taken on the picture, and new paint or sketches leave it alone" {
     let a = listed(2)
-    let end = a.left_() - EDGE - RIM
+    let end = a.list_wide() - RIM
     let (x, y) = a.outside(200.0, 300.0)
     at_list(mut a, end - 10.0, row_of(a, 2), 1u32)
     assert a.h_.now.objects[1].hidden && !a.drawn(2) && a.on == .None
@@ -155,7 +154,7 @@ test "a long list scrolls, and a selected row comes into view" {
     a.on(.List { what: .Roll { by: -100_000.0 } })
     assert a.list_first(80) == 0
     // Held at the bottom, the list goes on by itself.
-    carry(mut a, 1, 0.0, a.room() - 2.0)
+    carry(mut a, 1, 0.0, a.list_tall() - 2.0)
     for _ in 0..90u64 { a.list_along(0.1) }
     assert a.list_first(80) == 80 - fits
     a.on(.List { what: .Up })

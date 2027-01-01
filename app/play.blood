@@ -1,4 +1,4 @@
-/// The row under the picture: the time, playing, speed, and what is going on. The timeline's edge is its lowest part.
+/// The row under the picture: the time, playing and speed. And the status line along the bottom of the window.
 namespace app
 
 /// How wide the buttons in the middle are, and the time and frame before them.
@@ -6,69 +6,72 @@ priv const MIDDLE: f64 = 156.0
 priv const CLOCK: f64 = 80.0
 priv const FRAMES: f64 = 136.0
 priv const SPEED: f64 = 94.0
+/// What the speed needs after the play buttons, with the row's end.
+priv const AFTER: f64 = 14.0 + SPEED + 12.0
 
-/// What the speed, auto speed and a short message need after the play buttons.
-priv const AFTER: f64 = 380.0
+/// Where the play buttons start in the row: in the middle, if the time fits before them and the rest after them.
+pub fn App.play_at(a: App) -> f64 { std.num.max(std.num.min((a.wide_at() - MIDDLE) / 2.0, a.wide_at() - MIDDLE - AFTER - a.auto_wide()), 12.0 + CLOCK) }
+/// What the button for auto speed takes of the row: in a narrow one it has no words, and in a very narrow one there is none. The palette has it too.
+priv fn App.auto_wide(a: App) -> f64 { let more = a.wide_at() - 12.0 - CLOCK - MIDDLE - AFTER; if more >= 112.0 { 112.0 } else if more >= 42.0 { 42.0 } else { 0.0 } }
 
-/// Where the play buttons start: in the middle under the picture, if the time fits before them and the rest after them.
-pub fn App.play_at(a: App) -> f64 { std.num.max(std.num.min(a.left_() + (a.wide_at() - MIDDLE) / 2.0, a.vw - MIDDLE - AFTER), 12.0 + CLOCK) }
-
-/// Answers with a message that was cut and has the mouse on it, to be shown whole.
-priv fn play(a: App, mut v: ui.View<Msg>) -> Option<str> {
+priv fn play(a: App, mut v: ui.View<Msg>) {
     let time = v.style(ui.Style { color: .Some(grey(235u8)), font: ui.Font.sized(15.0, 0u8) })
     let mid = a.play_at()
-    let whole: Option<str> = .None
-    let tall: ui.Sizing = .Fixed { pt: (PLAY - EDGE).to_f32() }
-    v.col("play", ui.Box { style: v.style(ui.Style { bg: .Some(grey(28u8)) }), w: .Fill, h: .Fixed { pt: PLAY.to_f32() } }) { mut v =>
-        v.row("row", ui.Box { w: .Fill, h: tall, align: .Center }) { mut v =>
-            v.row("where", ui.Box { w: .Fixed { pt: mid.to_f32() }, h: .Hug, align: .Center, pad: at_pad(12.0, 0.0) }) { mut v =>
-                let head = a.player.head()
-                v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: CLOCK.to_f32() }, .Hug, time)
-                if a.frames.len() > 0 && mid >= 12.0 + CLOCK + FRAMES { v.text_box("frame", "frame $head of ${a.frames.len()}", .Fixed { pt: FRAMES.to_f32() }, .Hug, words(mut v, 135u8)) }
-            }
-            v.row("buttons", ui.Box { w: .Fixed { pt: MIDDLE.to_f32() }, h: .Hug, align: .Center, gap: 3.0 }) { mut v =>
-                icon_button(mut v, "first", .First, 26.0, true, .Edge { end: false })
-                icon_button(mut v, "back", .Back, 26.0, true, .Step { by: -1 })
-                v.stack("toggle", ui.Box { style: v.style(ui.Style { pad: at_pad(14.0, 5.0), ..face(false) }), w: .Fixed { pt: 44.0 }, h: .Fixed { pt: 26.0 } }) { mut v => icon(mut v, "icon", if a.player.motion is .Play { .. } { .Pause } else { .Play }, grey(240u8)) }
-                v.on_click(.Toggle)
-                icon_button(mut v, "on", .On, 26.0, true, .Step { by: 1 })
-                icon_button(mut v, "last", .Last, 26.0, true, .Edge { end: true })
-            }
-            let left = std.num.max(a.vw - mid - MIDDLE, 0.0)
-            v.row("rest", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: left.to_f32() }, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 12.0 } }) { mut v =>
-                // While auto speed is at work, the speed it goes by. Its own is on the picture.
-                let rate = if a.player.motion is .Play { rate } && !a.live.paced { rate } else { a.speed }
-                v.row("speed", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 6.0 }), w: .Fixed { pt: SPEED.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
-                    icon_button(mut v, "slower", .Less, 24.0, true, .Speed { up: false })
-                    v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 46.0 }, .Hug, v.style(ui.Style { color: .Some(if rate == 1.0 { grey(SOFT) } else { ui.Color.from_rgb(AMBER, 1.0) }), font: small(), text_align: .Some(.Center) }))
-                    icon_button(mut v, "faster", .More, 24.0, true, .Speed { up: true })
-                }
-                drive_button(a, mut v)
-                whole = says(a, mut v, left - 26.0 - SPEED - 104.0 - 16.0)
-            }
+    v.row("play", ui.Box { style: v.style(ui.Style { bg: .Some(grey(28u8)), clip_children: true }), w: .Fixed { pt: a.wide_at().to_f32() }, h: .Fixed { pt: PLAY.to_f32() }, align: .Center }) { mut v =>
+        v.row("where", ui.Box { w: .Fixed { pt: mid.to_f32() }, h: .Hug, align: .Center, pad: at_pad(12.0, 0.0) }) { mut v =>
+            let head = a.player.head()
+            v.text_box("time", core.stamp(a.frames.time(head) - a.frames.time(0), a.frames.step()), .Fixed { pt: CLOCK.to_f32() }, .Hug, time)
+            if a.frames.len() > 0 && mid >= 12.0 + CLOCK + FRAMES { v.text_box("frame", "frame $head of ${a.frames.len()}", .Fixed { pt: FRAMES.to_f32() }, .Hug, words(mut v, 135u8)) }
         }
-        edge(mut v, "edge", .Fill, .Fixed { pt: EDGE.to_f32() }, .Timeline)
+        v.row("buttons", ui.Box { w: .Fixed { pt: MIDDLE.to_f32() }, h: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+            icon_button(mut v, "first", .First, 26.0, true, .Edge { end: false })
+            icon_button(mut v, "back", .Back, 26.0, true, .Step { by: -1 })
+            v.stack("toggle", ui.Box { style: v.style(ui.Style { pad: at_pad(14.0, 5.0), ..face(false) }), w: .Fixed { pt: 44.0 }, h: .Fixed { pt: 26.0 } }) { mut v => icon(mut v, "icon", if a.player.motion is .Play { .. } { .Pause } else { .Play }, grey(240u8)) }
+            v.on_click(.Toggle)
+            icon_button(mut v, "on", .On, 26.0, true, .Step { by: 1 })
+            icon_button(mut v, "last", .Last, 26.0, true, .Edge { end: true })
+        }
+        v.spacer("gap", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 })
+        // While auto speed is at work, the speed it goes by. Its own is on the picture.
+        let rate = if a.player.motion is .Play { rate } && !a.live.paced { rate } else { a.speed }
+        v.row("speed", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 6.0 }), w: .Fixed { pt: SPEED.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+            icon_button(mut v, "slower", .Less, 24.0, true, .Speed { up: false })
+            v.text_box("rate", "${std.f64.round(rate * 100.0).to_i64()}%", .Fixed { pt: 46.0 }, .Hug, v.style(ui.Style { color: .Some(if rate == 1.0 { grey(SOFT) } else { ui.Color.from_rgb(AMBER, 1.0) }), font: small(), text_align: .Some(.Center) }))
+            icon_button(mut v, "faster", .More, 24.0, true, .Speed { up: true })
+        }
+        let auto = a.auto_wide()
+        if auto > 0.0 { v.spacer("gap2", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 }); drive_button(a, mut v, auto - 8.0) }
+    }
+}
+
+/// The line along the bottom: what there is to say on the left, and what the cache is doing on the right. Answers with a message that was cut and has the mouse on it, to be shown whole.
+priv fn status(a: App, mut v: ui.View<Msg>) -> Option<str> {
+    let whole: Option<str> = .None
+    v.row("status", ui.Box { style: v.style(ui.Style { bg: .Some(grey(28u8)), clip_children: true }), w: .Fill, h: .Fixed { pt: STATUS.to_f32() }, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let long = v.measure_text(a.doing(), small()).to_f64() + 2.0
+        whole = says(a, mut v, a.vw - 24.0 - long - 16.0)
+        v.text("cache", a.doing(), words(mut v, FAINT))
     }
     whole
 }
 
-/// What there is to say, in `room` points at the right. What matters most comes first and gets the room it needs; what is left out then didn't matter much.
+/// What there is to say, in `room` points. What matters most comes first and gets the room it needs; what is left out then didn't matter much.
 priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
     let amber = ui.Color.from_rgb(AMBER, 1.0)
     let all: Vec<(str, ui.Color, Option<(str, Msg)>)> = []
     if a.unsaved is .Some(why) { all.push((why.clone(), amber, .None)) }
     else if a.trouble is .Some(why) && a.w > 0 { all.push((why.clone(), amber, .None)) }
     if !a.note.is_empty() { all.push((a.note.clone(), ui.Color.from_rgb(0x5FD38D, 1.0), if a.note == a.wrote_note { .Some(("Show in folder", .Reveal)) } else { .None })) }
-    // The settings on the right say this too, in more words.
-    if a.right() == 0.0 || a.home { match a.paint.state {
+    // The details say this too, in more words.
+    if !a.sees(DETAILS) { match a.paint.state {
         .Missing { size } => if a.tool is .Paint || a.painted() is .Some(_) { all.push(if a.kit.dots.busy() { ("CoTracker: ${step_words(a.kit.dots, .Dots)}", grey(SOFT), .None) } else { ("Paint needs CoTracker", grey(SOFT), .Some(("Set it up ($size)", .Install))) }) }
         .Broken { why } => all.push((why.clone(), amber, .Some(("Try again", .Retry))))
         _ => if a.on is .Some(id) && a.painted() is .Some(_) && !a.under_way(id) && !a.paint.got.all() { all.push((a.tracked_words(), grey(SOFT), .Some(("Track both ways", .Along { back: true, on: true })))) }
     } }
+    if a.sending() { all.push((a.sent().1, grey(205u8), if a.sees(EXPORT) { .None } else { .Some(("Show", .Out_ { what: .Open })) })) }
     if !a.tracking().is_empty() { all.push((a.tracking(), grey(205u8), if a.paint.to_seek > 0 { .None } else if a.paint.state is .Working { .Some(("Stop", .Halt)) } else { .None })) }
-    if !a.doing().is_empty() { all.push((a.doing(), grey(FAINT), .None)) }
     let whole: Option<str> = .None
-    v.row("says", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 14.0 }) { mut v =>
+    v.row("says", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 14.0 }) { mut v =>
         let left = room
         for i in 0..all.len() {
             let (text, ink, does) = all[i].clone()
@@ -86,7 +89,7 @@ priv fn says(a: App, mut v: ui.View<Msg>, room: f64) -> Option<str> {
                         if wide < need && v.is_hovered(me) { whole = .Some(text.clone()) }
                     }
                 }
-                if does is .Some(d) { button(mut v, "press", d.0, press - 8.0, true, d.1.clone()) }
+                if does is .Some(d) { v.button_box("press", d.0, .Fixed { pt: (press - 8.0).to_f32() }, .Fixed { pt: 18.0 }, v.style(ui.Style { pad: ui.Insets.zero(), radius: 4.0, ..face(true) }), d.1.clone()) }
             }
             left -= wide + press + 14.0
         }

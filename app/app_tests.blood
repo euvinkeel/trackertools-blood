@@ -28,10 +28,10 @@ test "F1 and Ctrl+K open the palette, also on the start screen, and it holds the
         s.a.home = home
         for shut in [(ui.KeyIn.Escape, ui.Mods {}), open] {
             press(mut s, open.0, open.1)
-            assert s.a.find.open is .Palette
+            assert s.a.find.open
             press(mut s, .Char { ch: 112 }, ui.Mods {})
             press(mut s, shut.0, shut.1)
-            assert s.a.find.open is .Shut && s.a.tool is .Select && s.a.home == home
+            assert !s.a.find.open && s.a.tool is .Select && s.a.home == home
         }
     } }
 }
@@ -53,12 +53,19 @@ test "the player's keys work with Caps Lock on or off" {
 priv fn opened() -> App {
     let at: Vec<i64> = []
     for i in 0..100i64 { at.push(i * 20_000) }
-    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES + SIDE, vh: TOP + PLAY + HEAD + 3.0 * ROW + FOOT + 540.0 }
-    a.settings.tree = false
-    a.settings.panel = false
-    a.fit()
+    let a = App { settings: Settings.parse(""), frames: core.Frames { at: move at }, w: 960, h: 540, wide: 1920.0, high: 1080.0, vw: 1000.0 + NAMES + SIDE, vh: TOP + PLAY + GAP + HEAD + 3.0 * ROW + FOOT + STATUS + 540.0 }
+    a.stand(false, false)
     a
 }
+
+/// The panes on the left and on the right there, or not.
+fn App.stand(mut a: App, left: bool, right: bool) {
+    for p in [(OBJECTS, left), (SUBJECTS, left), (DETAILS, right)] { if p.1 { a.pane_show(p.0) } else { a.paned.set.close(p.0) } }
+    a.paned.first = .Left
+    a.fit()
+}
+/// Where the timeline starts in the window.
+fn App.time_y(a: App) -> f64 { a.spot(TIMELINE).y }
 
 priv fn down(mut a: App, x: f64, y: f64) { a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} }) }
 priv fn go(mut a: App, x: f64, y: f64) { a.on(.Move { x, y, mods: ui.Mods {} }) }
