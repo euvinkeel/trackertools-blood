@@ -1,4 +1,4 @@
-/// Files dragged onto the window. Windows wants an `IDropTarget` for that: an object whose first word points at a table of seven functions, which it calls on the window's own thread. There is nothing to keep between calls but the object itself, so what is held over the window lies behind it in the same memory.
+/// Files dragged onto the window. For a Mac, see `mac.blood`. Windows wants an `IDropTarget` for that: an object whose first word points at a table of seven functions, which it calls on the window's own thread. There is nothing to keep between calls but the object itself, so what is held over the window lies behind it in the same memory.
 namespace win
 
 /// The object's memory. At `TABLE` its functions, at `ENDS` the endings it takes, as `*.mp4;*.mov`, at `FILE` the path of what is held, in UTF-16.
@@ -39,7 +39,7 @@ pub fn fits(ends: str, path: str) -> bool {
 }
 
 /// IUnknown and IDropTarget are what it is. Everything else it is not.
-@c_fn("tt_door_ask")
+@target(os: "windows") @c_fn("tt_door_ask")
 pub fn door_ask(this: u64, id: u64, out: u64) -> u32 needs { Os } {
     if out == 0 { return 0x80004003 }
     let (a, b) = (word(id), word(id + 8))
@@ -50,10 +50,10 @@ pub fn door_ask(this: u64, id: u64, out: u64) -> u32 needs { Os } {
 }
 
 /// It lives as long as the program, so nobody has to count who uses it.
-@c_fn("tt_door_count")
+@target(os: "windows") @c_fn("tt_door_count")
 pub fn door_count(_this: u64) -> u32 { 1 }
 
-@c_fn("tt_door_enter")
+@target(os: "windows") @c_fn("tt_door_enter")
 pub fn door_enter(this: u64, data: u64, _keys: u32, _spot: u64, effect: u64) -> u32 {
     provide { std.Unsafe, Os, Via } {
         set(this + HELD, 0)
@@ -64,13 +64,13 @@ pub fn door_enter(this: u64, data: u64, _keys: u32, _spot: u64, effect: u64) -> 
     0
 }
 
-@c_fn("tt_door_over")
+@target(os: "windows") @c_fn("tt_door_over")
 pub fn door_over(this: u64, _keys: u32, _spot: u64, effect: u64) -> u32 needs { Os } { set_half(effect, word(this + HELD).to_u32()); 0 }
 
-@c_fn("tt_door_leave")
+@target(os: "windows") @c_fn("tt_door_leave")
 pub fn door_leave(this: u64) -> u32 needs { Os } { set(this + HELD, 0); 0 }
 
-@c_fn("tt_door_drop")
+@target(os: "windows") @c_fn("tt_door_drop")
 pub fn door_drop(this: u64, _data: u64, _keys: u32, _spot: u64, effect: u64) -> u32 needs { Os } {
     let held = word(this + HELD)
     set_half(effect, held.to_u32())
@@ -101,6 +101,7 @@ pub fn Door.open(mut d: Door, ends: str) needs { Os, Mine } {
     // A window that refuses would refuse for ever.
     if d.tries > 400 { return }
     d.tries += 1
+    if std.os.target() is .MacOs { d.mac_open(ends); return }
     let name = block(4096)
     if name == 0 { return }
     defer unblock(name)
@@ -129,7 +130,7 @@ fn Door.hang_on(mut d: Door, window: u64, ends: str) needs { Os, Mine } {
     d.take_only(ends)
 }
 
-priv fn Door.take_only(mut d: Door, ends: str) needs { Os } {
+fn Door.take_only(mut d: Door, ends: str) needs { Os } {
     if d.ends == ends || ends.len() > 1000 { return }
     d.ends = ends.clone()
     let _ = Os.put(d.at + ENDS, wide(ends).view_of())

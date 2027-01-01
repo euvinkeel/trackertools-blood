@@ -6,13 +6,16 @@ pub const BLOCK: u64 = 240
 /// Blocks waiting to be heard: 40 ms. Fewer risks gaps.
 priv const AHEAD: u64 = 8
 priv const PLACES: u64 = 32
+/// How long silence is kept up when there is nothing to hear, in turns of 2 ms or so, so that the next sound starts at once. A Mac's speakers are switched off after it, and take longer to start.
+pub const HUSH: u64 = if std.os.target() is .MacOs { 4000 } else { 400 }
 priv const HEADER: u64 = 48
 
-/// The default speakers, at 48 kHz stereo. `block` places are reused in turn, and one is only reused after Windows has finished with it.
-pub linear struct Speaker { h: u64, memory: u64, written: u64 = 0, played: u64 = 0, last: u32 = 0, ready: [bool; 32] = [false; 32], silent: Option<std.bytes.Bytes> = .None, since: u64 = 0 }
+/// The default speakers, at 48 kHz stereo. `block` places are reused in turn, and one is only reused after the system has finished with it. `starts` and `asleep` are for a Mac.
+pub linear struct Speaker { h: u64, memory: u64, written: u64 = 0, played: u64 = 0, last: u32 = 0, ready: [bool; 32] = [false; 32], silent: Option<std.bytes.Bytes> = .None, since: u64 = 0, starts: [f64; 32] = [0.0; 32], asleep: bool = false }
 
 /// None when there is nothing to play through.
 pub fn Speaker.open() -> Option<Speaker> needs { Os } {
+    if std.os.target() is .MacOs { return mac_speaker() }
     let h: u64 = 0
     let format = Format { tag: 1u16, channels: 2u16, rate: RATE.to_u32(), bytes_per_second: (RATE * 4).to_u32(), block: 4u16, bits: 16u16, extra: 0u16 }
     if Os.wave_open(mut h, 0xFFFFFFFFu32, format, 0, 0, 0) != 0 { return .None }
@@ -35,6 +38,7 @@ pub fn Speaker.heard(mut s: Speaker) -> u64 needs { Os, std.sys.Clock } {
         s.played += std.num.min(n, left) * 4
         return s.played / 4
     }
+    if std.os.target() is .MacOs { return s.mac_heard(std.sys.Clock.now()) }
     let t = Position { kind: 4, value: 0, spare: 0 }
     if Os.wave_position(s.h, mut t, 12) == 0 && t.kind == 4 {
         s.played += t.value.wrapping_sub(s.last).to_u64()
@@ -51,9 +55,10 @@ pub fn Speaker.wants(mut s: Speaker) -> bool needs { Os, std.sys.Clock } {
     s.given() < heard + AHEAD * BLOCK
 }
 
-/// Hands over one block of `BLOCK` stereo 16-bit samples. False if Windows refused it.
+/// Hands over one block of `BLOCK` stereo 16-bit samples. False if the system refused it.
 pub fn Speaker.give(mut s: Speaker, pcm: [u8]) -> bool needs { Os } {
     if s.silent is .Some(_) { s.keep(pcm); s.written += 1; return true }
+    if std.os.target() is .MacOs { return s.mac_give(pcm) }
     let i = s.written % PLACES
     let header = s.memory + i * HEADER
     let data = s.memory + PLACES * HEADER + i * BLOCK * 4
@@ -76,6 +81,7 @@ pub fn Speaker.give(mut s: Speaker, pcm: [u8]) -> bool needs { Os } {
 pub fn Speaker.close(move s: Speaker) needs { Os } {
     let Speaker { h, memory, ready, .. } = move s
     if memory == 0 { return }
+    if std.os.target() is .MacOs { mac_silence(h, memory); return }
     let _ = Os.wave_reset(h)
     for i in 0..PLACES { if ready[i] { let _ = Os.wave_unprepare(h, memory + i * HEADER, 48) } }
     let _ = Os.wave_close(h)

@@ -6,7 +6,7 @@ test "text goes to Windows as UTF-16, with characters outside the first plane in
 
 test "the drive says how much is free" {
     provide { Os } {
-        assert free_space("C:/") is .Some(_)
+        assert free_space(if std.os.target() is .MacOs { "/" } else { "C:/" }) is .Some(_)
         assert free_space("Q:/nowhere") == .None
     }
 }
@@ -14,7 +14,7 @@ test "the drive says how much is free" {
 // The real ones are never opened by a test: someone may be listening to something.
 test "silent speakers take sound as fast as real ones, and keep it" {
     provide { Os, std.sys.Clock.Live } {
-        let _ = Os.timer_fine(1)
+        hurry()
         {
             let s = Speaker.silent(std.sys.Clock.now())
             let quiet: Vec<u8> = Vec.filled<u8>(BLOCK * 4, 0u8)
@@ -30,6 +30,6 @@ test "silent speakers take sound as fast as real ones, and keep it" {
             assert heard > win.RATE / 10
             assert given > 40
         }
-        let _ = Os.timer_normal(1)
+        rest()
     }
 }

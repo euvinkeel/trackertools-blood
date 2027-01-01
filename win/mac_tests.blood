@@ -1,0 +1,114 @@
+namespace win
+
+/// What the Finder and macOS do during a drag.
+@target(os: "macos") priv extern service Paw {
+    fn window(it: u64, what: u64, x: f64, y: f64, w: f64, h: f64, style: u64, backing: u64, later: u64) -> u64 = "objc_msgSend"
+    fn pair(up: u64, name: std.ffi.CStr, more: u64) -> u64 = "objc_allocateClassPair"
+    fn ready(class: u64) = "objc_registerClassPair"
+    fn offline(h: u64, format: MacFormat, layout: u64) -> i32 = "AudioQueueSetOfflineRenderFormat"
+    fn render(h: u64, when: MacTime, into: u64, frames: u32) -> i32 = "AudioQueueOfflineRender"
+    @c_symbol("tt_mac_board") fn board() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+/// AudioTimeStamp, with only the sample's number in it.
+@repr(C) @derive(Copy) struct MacTime { at: f64, host: u64 = 0, rate: f64 = 0.0, word: u64 = 0, tape: [u64; 3] = [0; 3], flags: u32 = 1, spare: u32 = 0 }
+
+/// A drag says where its files are.
+@target(os: "macos") @c_fn("tt_mac_board")
+pub fn mac_board(me: u64, _what: u64) -> u64 needs { Os } { Os.kept(me, Os.selector(c"board")) }
+
+// The window is never shown, and nothing takes the real mouse: the calls are the ones macOS makes, to the window.
+@target(os: "macos")
+test "on a Mac, a file held over the window is seen, and comes in once it is let go" {
+    provide { Os, Paw } {
+        let pool = Os.pool()
+        defer Os.drain(pool)
+        let _ = tell(Os.class(c"NSApplication"), c"sharedApplication", 0, 0)
+        let window = Paw.window(tell(Os.class(c"NSWindow"), c"alloc", 0, 0), Os.selector(c"initWithContentRect:styleMask:backing:defer:"), 0.0, 0.0, 10.0, 10.0, 0, 2, 1)
+        assert window != 0
+        let who = Paw.pair(Os.class(c"NSObject"), c"TtDelegate", 0)
+        Paw.ready(who)
+        let _ = tell(window, c"setDelegate:", tell(who, c"new", 0, 0), 0)
+        // What is dragged: a file with a name that isn't plain.
+        let kind = Paw.pair(Os.class(c"NSObject"), c"TtDrag", 0)
+        let _ = Os.teach(kind, Os.selector(c"draggingPasteboard"), Paw.board().raw(), c"@@:")
+        Paw.ready(kind)
+        let path = "/tmp/Große Reise 😀.MP4"
+        let board = tell(Os.class(c"NSPasteboard"), c"pasteboardWithUniqueName", 0, 0)
+        let _ = tell(board, c"clearContents", 0, 0)
+        let _ = tell(board, c"writeObjects:", tell(Os.class(c"NSArray"), c"arrayWithObject:", tell(Os.class(c"NSURL"), c"fileURLWithPath:", ns(path), 0), 0), 0)
+        let drag = tell(kind, c"new", 0, 0)
+        Os.keep(drag, Os.selector(c"board"), board, 0)
+        let d = Door {}
+        d.mac_hang_on(window, "*.mov;*.mp4")
+        assert d.at != 0
+        assert tell(window, c"draggingEntered:", drag, 0) == 1
+        assert d.over() == .Some(path.clone()) && d.dropped() is .None
+        assert tell(window, c"draggingUpdated:", drag, 0) == 1
+        // Away again, and back.
+        let _ = tell(window, c"draggingExited:", drag, 0)
+        assert d.over() is .None
+        let _ = tell(window, c"draggingEntered:", drag, 0)
+        assert tell(window, c"prepareForDragOperation:", drag, 0) & 0xFF == 1 && tell(window, c"performDragOperation:", drag, 0) & 0xFF == 1
+        assert d.over() is .None && d.dropped() == .Some(path.clone()) && d.dropped() is .None
+        // Another kind of file isn't.
+        d.take_only("*.mov")
+        assert tell(window, c"draggingEntered:", drag, 0) == 0 && d.over() is .None
+        assert tell(window, c"performDragOperation:", drag, 0) & 0xFF == 0 && d.dropped() is .None
+        let _ = tell(board, c"releaseGlobally", 0, 0)
+    }
+}
+
+@target(os: "macos")
+test "the kinds a Mac's file dialog takes" {
+    provide { Os } {
+        let pool = Os.pool()
+        defer Os.drain(pool)
+        // A kind for every ending, and all films and pictures.
+        assert tell(kinds("*.trackertools;*.mp4;*.mxf", true), c"count", 0, 0) == 4
+        assert tell(kinds("*.trackertools", false), c"count", 0, 0) == 1
+        assert said(ns("aé😀")) == "aé😀" && said(0) == ""
+    }
+}
+
+/// Takes the next 5 ms out of a queue, and answers with the first sample.
+priv fn heard_next(s: Speaker, mut at: f64, into: u64) -> u64 needs { Os, Paw } {
+    assert Paw.render(s.h, MacTime { at }, into, BLOCK.to_u32()) == 0
+    at += BLOCK.to_f64()
+    word(word(into + 8)) & 0xFFFF
+}
+
+// Without the speakers: a queue can also be asked for its sound instead of playing it.
+@target(os: "macos")
+test "a Mac's sound comes out as it went in, and its clock counts what was heard, also after a gap" {
+    provide { Os, Paw } {
+        if move mac_speaker() is .Some(s) {
+            defer s.mac_shut()
+            let format = MacFormat { rate: RATE.to_f64(), kind: 0x6C70636D, flags: 12, packet: 4, frames: 1, frame: 4, channels: 2, bits: 16, spare: 0 }
+            assert Paw.offline(s.h, format, 0) == 0
+            let into: u64 = 0
+            assert Os.queue_block(s.h, (BLOCK * 4).to_u32(), mut into) == 0
+            for k in 0..3u64 {
+                let was = s.given()
+                let at: f64 = 0.0
+                for i in 1..41u64 {
+                    // Two blocks ahead of the ear.
+                    for j in if i == 1 { 0..2u64 } else { 1..2u64 } {
+                        let pcm = std.bytes.Bytes.new()
+                        for _ in 0..BLOCK * 2 { pcm.push_u16_le((k * 100 + i + j).to_u16()) }
+                        assert s.mac_give(pcm.view_of())
+                    }
+                    let got = heard_next(s, mut at, into)
+                    assert got == k * 100 + i
+                    // The clock is at the start of what came out last.
+                    assert s.mac_heard(0) == was + (i - 1) * BLOCK
+                }
+                // Nothing to play for a while: it stops, and stands still at the end.
+                let _ = heard_next(s, mut at, into)
+                assert s.mac_heard(0) == was + 40 * BLOCK && !s.asleep
+                assert s.mac_heard((k + 1) * 1_000_000_000) >= was + 40 * BLOCK
+                assert s.mac_heard((k + 1) * 1_000_000_000 + 300_000_000) == s.given() && s.asleep && s.given() == was + 41 * BLOCK
+            }
+        }
+    }
+}

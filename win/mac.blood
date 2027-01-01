@@ -1,0 +1,222 @@
+/// The same on a Mac. Everything of Apple's is asked through `objc_msgSend`, by name, as Objective-C itself does; numbers and addresses all take one 8-byte place. Every function in `win` starts by coming here on a Mac, so nothing else in the app has to know.
+namespace win
+
+/// Sends a message to an object, or to a class. What isn't there (0) answers 0.
+priv fn tell(to: u64, what: std.ffi.CStr, a: u64, b: u64) -> u64 needs { Os } { Os.send(to, Os.selector(what), a, b) }
+
+/// A new NSString. It goes away with the pool it was made in.
+priv fn ns(s: str) -> u64 needs { Os } {
+    let at = block(s.len() + 8)
+    if at == 0 { return 0 }
+    defer unblock(at)
+    let _ = Os.put(at, std.bytes.of_str(s))
+    tell(Os.class(c"NSString"), c"stringWithUTF8String:", at, 0)
+}
+
+/// What an NSString says.
+priv fn said(s: u64) -> str needs { Os } {
+    let from = tell(s, c"UTF8String", 0, 0)
+    let out = std.bytes.Bytes.new()
+    if from == 0 { return "" }
+    // 4: UTF-8.
+    for i in 0..tell(s, c"lengthOfBytesUsingEncoding:", 4, 0) { let c: u64 = 0; let _ = Os.get(mut c, from + i, 1); out.push_bytes([c.to_u8()]) }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+/// The kinds of file with these `ends`, for a file dialog. Opening takes everything else that is a film or a picture too, as "Any file" does on Windows.
+priv fn kinds(ends: str, wide_: bool) -> u64 needs { Os } {
+    let out = tell(Os.class(c"NSMutableArray"), c"array", 0, 0)
+    let class = Os.class(c"UTType")
+    let add: Vec<u64> = []
+    for e in ends.split(";") { if e.len() > 2 { add.push(tell(class, c"typeWithFilenameExtension:", ns(e[2..e.len()]), 0)) } }
+    if wide_ {
+        if ends.contains("*.mp4") { add.push(tell(class, c"typeWithIdentifier:", ns("public.movie"), 0)) }
+        if ends.contains("*.png") { add.push(tell(class, c"typeWithIdentifier:", ns("public.image"), 0)) }
+    }
+    for t in add { if t != 0 { let _ = tell(out, c"addObject:", t, 0) } }
+    out
+}
+
+/// The open panel, or with `new` the save panel, which itself asks before it takes a file that is there already.
+priv fn mac_ask_file(ends: str, title: str, name: str, new: bool) -> Pick needs { Os } {
+    let pool = Os.pool()
+    defer Os.drain(pool)
+    let p = if new { tell(Os.class(c"NSSavePanel"), c"savePanel", 0, 0) } else { tell(Os.class(c"NSOpenPanel"), c"openPanel", 0, 0) }
+    if p == 0 { return .Failed { code: 0 } }
+    let _ = tell(p, c"setAllowedContentTypes:", kinds(ends, !new), 0)
+    // A title isn't shown on these any more, a message is.
+    if !title.is_empty() { let _ = tell(p, c"setMessage:", ns(title), 0) }
+    if new {
+        let cut: u64 = 0
+        for i in 0..name.len() { if name.byte(i) == 47u8 { cut = i + 1 } }
+        let _ = tell(p, c"setCanCreateDirectories:", 1, 0)
+        if cut > 0 { let _ = tell(p, c"setDirectoryURL:", tell(Os.class(c"NSURL"), c"fileURLWithPath:", ns(name[0..cut]), 0), 0) }
+        let _ = tell(p, c"setNameFieldStringValue:", ns(name[cut..name.len()]), 0)
+    }
+    if tell(p, c"runModal", 0, 0) != 1 { return .Cancelled }
+    let path = said(tell(tell(p, c"URL", 0, 0), c"path", 0, 0))
+    if path.is_empty() { .Failed { code: 0 } } else { .Chosen { path } }
+}
+
+/// A question with two buttons. `safe` is what Enter and Escape do. True for the other one.
+priv fn mac_question(why: str, safe: str, yes: str, first: bool) -> bool needs { Os } {
+    let pool = Os.pool()
+    defer Os.drain(pool)
+    let a = tell(tell(Os.class(c"NSAlert"), c"new", 0, 0), c"autorelease", 0, 0)
+    let _ = tell(a, c"setMessageText:", ns("trackertools"), 0)
+    let _ = tell(a, c"setInformativeText:", ns(why), 0)
+    // The first button is the one Enter presses. 1000 is the first, 1001 the second. "Cancel" is always what Escape presses.
+    for b in if first { [yes.clone(), safe.clone()] } else { [safe.clone(), yes.clone()] } { let _ = tell(a, c"addButtonWithTitle:", ns(b), 0) }
+    tell(a, c"runModal", 0, 0) == (if first { 1000 } else { 1001 })
+}
+
+/// What `statfs` says: the size of a block, and how many of them are free for this user.
+priv fn mac_free(path: str) -> Option<u64> needs { Os } {
+    let at = block(8192)
+    if at == 0 { return .None }
+    defer unblock(at)
+    if path.len() > 4000 { return .None }
+    let _ = Os.put(at + 4096, std.bytes.of_str(path))
+    if Os.disk(at + 4096, at) != 0 { return .None }
+    .Some((word(at) & 0xFFFFFFFF) * word(at + 24))
+}
+
+/// Keeps the Mac from slowing the app down while its window is hidden. It lasts as long as the program.
+priv fn mac_awake() needs { Os } {
+    let pool = Os.pool()
+    defer Os.drain(pool)
+    // NSActivityUserInitiatedAllowingIdleSystemSleep
+    let _ = tell(tell(tell(Os.class(c"NSProcessInfo"), c"processInfo", 0, 0), c"beginActivityWithOptions:reason:", 0xEFFFFF, ns("video")), c"retain", 0, 0)
+}
+
+// Files dragged onto the window. A window hands what is dragged over it on to its delegate, if the delegate answers to that. The delegate is the ui package's, so it is taught five more messages. What is held is kept in a `Door`'s memory, as on Windows, and the delegate knows where that is.
+
+priv fn mac_key() -> u64 needs { Os } { Os.selector(c"trackertoolsDoor") }
+
+/// Finds the window, once there is one.
+fn Door.mac_open(mut d: Door, ends: str) needs { Os } {
+    let pool = Os.pool()
+    defer Os.drain(pool)
+    let all = tell(tell(Os.class(c"NSApplication"), c"sharedApplication", 0, 0), c"windows", 0, 0)
+    for i in 0..tell(all, c"count", 0, 0) {
+        let window = tell(all, c"objectAtIndex:", i, 0)
+        if tell(window, c"delegate", 0, 0) != 0 && tell(window, c"contentView", 0, 0) != 0 { d.mac_hang_on(window, ends); return }
+    }
+}
+
+fn Door.mac_hang_on(mut d: Door, window: u64, ends: str) needs { Os } {
+    let who = tell(window, c"delegate", 0, 0)
+    let at = block(65536)
+    if who == 0 || at == 0 { return }
+    let class = Os.class_of(who)
+    // What each gets, and gives back: Q a number, @ an object, B yes or no, v nothing.
+    let _ = Os.teach(class, Os.selector(c"draggingEntered:"), Os.mac_enter().raw(), c"Q@:@")
+    let _ = Os.teach(class, Os.selector(c"draggingUpdated:"), Os.mac_held().raw(), c"Q@:@")
+    let _ = Os.teach(class, Os.selector(c"draggingExited:"), Os.mac_leave().raw(), c"v@:@")
+    let _ = Os.teach(class, Os.selector(c"prepareForDragOperation:"), Os.mac_held().raw(), c"B@:@")
+    let _ = Os.teach(class, Os.selector(c"performDragOperation:"), Os.mac_drop().raw(), c"B@:@")
+    Os.keep(who, mac_key(), at, 0)
+    let _ = tell(window, c"registerForDraggedTypes:", tell(Os.class(c"NSArray"), c"arrayWithObject:", ns("public.file-url"), 0), 0)
+    d.at = at
+    d.take_only(ends)
+}
+
+/// The window only draws again after an event, and a drag isn't one.
+priv fn mac_wake() needs { Os } {
+    let class = Os.class(c"NSEvent")
+    // 15: NSEventTypeApplicationDefined
+    let e = Os.event(class, Os.selector(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, 0.0, 0.0, 0, 0.0, 0, 0, 0, 0, 0)
+    let _ = tell(tell(Os.class(c"NSApplication"), c"sharedApplication", 0, 0), c"postEvent:atStart:", e, 0)
+}
+
+@target(os: "macos") @c_fn("tt_mac_enter")
+pub fn mac_enter(me: u64, _what: u64, drag: u64) -> u64 needs { Os } {
+    let at = Os.kept(me, mac_key())
+    if at == 0 { return 0 }
+    set(at + HELD, 0)
+    // The Finder gives files by number. Their path is asked for.
+    let url = tell(tell(Os.class(c"NSURL"), c"URLFromPasteboard:", tell(drag, c"draggingPasteboard", 0, 0), 0), c"filePathURL", 0, 0)
+    let path = said(tell(url, c"path", 0, 0))
+    if !path.is_empty() && path.len() < LETTERS && fits(text_at(at + ENDS, (FILE - ENDS) / 2), path) {
+        let _ = Os.put(at + FILE, wide(path).view_of())
+        set(at + HELD, 1)
+        mac_wake()
+    }
+    word(at + HELD)
+}
+
+/// 1 is both "yes" and "it will be copied".
+@target(os: "macos") @c_fn("tt_mac_held")
+pub fn mac_held(me: u64, _what: u64, _drag: u64) -> u64 needs { Os } { let at = Os.kept(me, mac_key()); if at == 0 { 0 } else { word(at + HELD) } }
+
+@target(os: "macos") @c_fn("tt_mac_leave")
+pub fn mac_leave(me: u64, _what: u64, _drag: u64) needs { Os } { let at = Os.kept(me, mac_key()); if at != 0 { set(at + HELD, 0); mac_wake() } }
+
+@target(os: "macos") @c_fn("tt_mac_drop")
+pub fn mac_drop(me: u64, _what: u64, _drag: u64) -> u64 needs { Os } {
+    let at = Os.kept(me, mac_key())
+    if at == 0 { return 0 }
+    let held = word(at + HELD)
+    set(at + DROPPED, held)
+    set(at + HELD, 0)
+    mac_wake()
+    held
+}
+
+// Sound, through an Audio Queue. It says for every block when that will be heard, and what was heard is worked out from there. What its clock does while there is nothing to play can't be relied on, so then it is stopped, and starts from nothing with the next block.
+
+/// AudioStreamBasicDescription, for 16-bit PCM.
+@repr(C) @derive(Copy) pub struct MacFormat { rate: f64, kind: u32, flags: u32, packet: u32, frames: u32, frame: u32, channels: u32, bits: u32, spare: u32 }
+
+/// Somebody has to be told when a block was played. Nobody needs to know.
+@target(os: "macos") @c_fn("tt_mac_played")
+pub fn mac_played(_mine: u64, _queue: u64, _block: u64) {}
+
+/// The speakers. They start with the first block.
+fn mac_speaker() -> Option<Speaker> needs { Os } {
+    let h: u64 = 0
+    // 'lpcm', whole numbers with a sign, packed.
+    let format = MacFormat { rate: RATE.to_f64(), kind: 0x6C70636D, flags: 12, packet: 4, frames: 1, frame: 4, channels: 2, bits: 16, spare: 0 }
+    if Os.queue_new(format, Os.mac_played().raw(), 0, 0, 0, 0, mut h) != 0 { return .None }
+    let memory = block(PLACES * 8 + 64)
+    let ok = memory != 0
+    for i in 0..PLACES { let b: u64 = 0; ok = ok && Os.queue_block(h, (BLOCK * 4).to_u32(), mut b) == 0; if ok { set(memory + 64 + i * 8, b) } }
+    if !ok { let _ = Os.queue_end(h, 1); unblock(memory); return .None }
+    .Some(Speaker { h, memory, asleep: true })
+}
+
+/// The queue's clock, in samples.
+fn Speaker.mac_clock(s: Speaker) -> Option<f64> needs { Os } { if Os.queue_time(s.h, 0, s.memory, 0) == 0 && word(s.memory + 56) & 1 == 1 { .Some(std.f64.from_bits(word(s.memory))) } else { .None } }
+
+fn Speaker.mac_heard(mut s: Speaker, now: u64) -> u64 needs { Os } {
+    if s.asleep { return s.played / 4 }
+    if s.mac_clock() is .Some(t) {
+        // The last block that has begun.
+        for k in 1..std.num.min(s.written, PLACES) + 1 {
+            let n = s.written - k
+            let begun = t - s.starts[n % PLACES]
+            if begun >= 0.0 { s.played = std.num.max(s.played, (n * BLOCK + std.num.min(begun.to_u64(), BLOCK)) * 4); break }
+        }
+    }
+    let n = s.written.to_u32()
+    if s.last != n { s.last = n; s.since = now } else if now - s.since > 200_000_000 { let _ = Os.queue_stop(s.h, 1); s.asleep = true; s.played = s.given() * 4 }
+    s.played / 4
+}
+
+fn Speaker.mac_give(mut s: Speaker, pcm: [u8]) -> bool needs { Os } {
+    let first = s.asleep
+    if first { if Os.queue_start(s.h, 0) != 0 { return false }; s.asleep = false }
+    let i = s.written % PLACES
+    let b = word(s.memory + 64 + i * 8)
+    let _ = Os.put(word(b + 8), pcm)
+    set_half(b + 16, pcm.len.to_u32())
+    if Os.queue_give(s.h, b, 0, 0, 0, 0, 0, 0, 0, s.memory) != 0 { return false }
+    // Right after the one before, or later if the queue says so.
+    let next = if first { 0.0 } else { s.starts[(s.written - 1) % PLACES] + BLOCK.to_f64() }
+    s.starts[i] = if word(s.memory + 56) & 1 == 1 { std.num.max(next, std.f64.from_bits(word(s.memory))) } else { next }
+    s.written += 1
+    true
+}
+
+fn mac_silence(h: u64, memory: u64) needs { Os } { let _ = Os.queue_end(h, 1); unblock(memory) }
+fn Speaker.mac_shut(move s: Speaker) needs { Os } { let Speaker { h, memory, .. } = move s; mac_silence(h, memory) }
