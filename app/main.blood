@@ -83,9 +83,10 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     let unread: Option<str> = .None
     if !again {
         let wall = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
-        let (opened, project, why) = if way.file.is_empty() { store.Store.open(root, path, wall, "") } else { store.Store.open_file(root, way.file, path, wall, "") }
+        let (opened, project, why) = if way.file.is_empty() { store.Store.open_one(root, path, if way.n > 0 { way.n } else { store.last_sister(root, path) }, wall, "") } else { store.Store.open_file(root, way.file, path, wall, "") }
         a.doc = Doc { file: way.file.clone() }
         shop = move opened
+        a.binder = Binder { n: shop.n }
         unread = why
         let (takes, stroke) = shop.takes(project)
         a.takes = move takes
@@ -137,6 +138,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             let busy = s.turn(mut r, mut a, mut check, reel, desk, board, sheet, wake)
             let late = show_films(mut r, mut a, films, call, mut cards, mut turned)
             a.fit_along(box)
+            a.guests_along(shop.dir, std.sys.Clock.now())
             a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
@@ -172,7 +174,16 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                     .Save => save_json(mut a, path, false)
                     .Premiere => save_json(mut a, path, true)
-                    .Reopen => { next = .Some(Going { video: path.clone(), file: a.doc.file.clone() }); a.again = true }
+                    .Reopen => { next = .Some(Going { video: path.clone(), file: a.doc.file.clone(), n: shop.n }); a.again = true }
+                    .Tell => {
+                        let text = a.noting.text.clone()
+                        let ok = false
+                        if puppet.on { puppet.copied = text; ok = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.clipboard_write(text) } }
+                        if ok { a.note = "Copied. Paste it into a chat with your agent." } else { a.trouble = .Some("Windows didn't let it be copied. Try again.") }
+                    }
+                    .Projects => a.binder.all = store.sisters(root, path)
+                    .Fresh => if !path.is_empty() { next = .Some(Going { video: path.clone(), n: store.next_sister(root, path) }); a.again = false }
+                    .Other { n } => if !path.is_empty() { next = .Some(Going { video: path.clone(), n }); a.again = false }
                     .Keep => if a.doc.file.is_empty() { a.ask_new(mut puppet) } else { a.doc.asked = true }
                     .KeepAs => a.ask_new(mut puppet)
                     .Home => { a.look_back(mut r, root); a.home = true }

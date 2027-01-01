@@ -252,6 +252,7 @@ priv fn timeline(a: App, mut v: ui.View<Msg>) {
                 }
             }
             bars(a, mut v)
+            note_ticks(a, mut v)
             v.canvas("range", full) { mut c, _ => range(a, mut c, tall) }
             v.canvas("head", full) { mut c, _ =>
                 let red = ui.Color.from_rgb(RED, 1.0)

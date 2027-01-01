@@ -1,0 +1,61 @@
+namespace store
+
+priv fn dot(x: f64) -> core.Object { core.Object { id: 0, name: "dot", last: 9, pins: [core.Pin { frame: 0, at: core.Pose { x } }], kind: .Point } }
+
+test "a video can have many projects, and comes back with the one used last" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move room)?
+        let root = room.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic(clip, [1u8, 2u8])? } catch { std.sys.IoError { .. } => {} }
+        let (a, p, _) = Store.open(root, clip, 1, "")
+        assert a.n == 1 && next_sister(root, clip) == 1 && sisters(root, clip).is_empty()
+        assert a.put(p.after(.Add { object: dot(1.0) }, 10) ?? p)
+        assert next_sister(root, clip) == 2
+        let (b, q, _) = Store.open_one(root, clip, 2, 1, "")
+        assert b.n == 2 && q.objects.is_empty() && b.dir != a.dir
+        assert b.put(q.after(.Title { name: "Cursor" }, 10) ?? q)
+        let all = sisters(root, clip)
+        assert all.len() == 2 && all[0].name == "Project 1" && all[0].things == 1 && all[1].name == "Cursor"
+        // An agent that opens the video gets what the owner had open, and doesn't change that by opening another.
+        assert Store.open(root, clip, 2, "-agent").0.n == 2
+        let _ = Store.open_one(root, clip, 1, 2, "-agent")
+        assert last_sister(root, clip) == 2
+        let _ = Store.open_one(root, clip, 1, 2, "")
+        assert last_sister(root, clip) == 1
+    }
+}
+
+test "agents say that they are here, and are forgotten after a while" {
+    provide { std.sys.Host } {
+        let room = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move room)?
+        let dir = room.path().replace("\\", "/")
+        sign(dir, Guest { id: "b", name: "Zoe", at: 1000, busy: true, doing: "Pinned #3", object: .Some(3) })
+        sign(dir, Guest { id: "a", name: "Ada", at: 2000 })
+        let g = guests(dir, 3000)
+        assert g.len() == 2 && g[0].name == "Ada" && g[1].doing == "Pinned #3" && g[1].object == .Some(3)
+        assert guests(dir, 1500 + GONE).len() == 1
+        sign_out(dir, "a")
+        assert guests(dir, 3000).is_empty()
+    }
+}
+
+test "notes of two people are both kept, and what is done stays done" {
+    let note = core.Note { id: 0, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "the cat" }
+    let base = core.Project {}.after(.Ask { note: note.clone() }, 10) ?? core.Project {}
+    let edited = base.notes[0].clone()
+    edited.text = "the black cat"
+    let mine = base.after(.Renote { note: edited }, 10) ?? base
+    let did = base.notes[0].clone()
+    did.done = true
+    did.said = "Tracked as #2"
+    let theirs = base.after(.Renote { note: did }, 10) ?? base
+    let q = merge(base, mine, theirs)
+    assert q.notes.len() == 1 && q.notes[0].text == "the black cat" && q.notes[0].done && q.notes[0].said == "Tracked as #2"
+    // A new one of each with the same number, one a note and one an object.
+    let r = merge(base, base.after(.Ask { note }, 10) ?? base, base.after(.Add { object: dot(1.0) }, 10) ?? base)
+    assert r.notes.len() == 2 && r.objects.len() == 1 && r.note(r.objects[0].id) is .None
+    assert merge(base, base.after(.Unask { id: 1 }, 10) ?? base, base).notes.is_empty()
+}

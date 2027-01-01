@@ -6,6 +6,8 @@ namespace store
 
 pub struct Store {
     pub dir: str = ""
+    /// Which of the video's projects it is, or 0 if it is a project file's.
+    pub n: u64 = 0
     /// The project as it is in the file, as far as we know.
     pub was: core.Project = core.Project {}
     pub mark: Mark = Mark {}
@@ -36,12 +38,8 @@ priv fn Store.seen(s: Store) -> Mark needs { std.sys.Fs } { stamp(s.dir) }
 /// The project file in `dir` as it is now, to see later whether it was written since.
 pub fn stamp(dir: str) -> Mark needs { std.sys.Fs } { try { let t = std.sys.Fs.stat("$dir/project.json")?; Mark { at: t.modified.ns, len: t.len } } catch { std.sys.IoError { .. } => Mark {} } }
 
-/// Finds the project of a video, by the video's name and size, so moving the video doesn't lose it. Also what went wrong, if something did. `who` opens it: each has a copy of its own from before its visit.
-pub fn Store.open(root: str, path: str, now: u64, who: str) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {
-    let name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
-    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
-    go_on("$root/projects/${core.fingerprint("$name|$size")}", path, now, who, true)
-}
+/// Finds the project of a video, by the video's name and size, so moving the video doesn't lose it: the one the owner had open last, if there are many. Also what went wrong, if something did. `who` opens it: each has a copy of its own from before its visit.
+pub fn Store.open(root: str, path: str, now: u64, who: str) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } { Store.open_one(root, path, last_sister(root, path), now, who) }
 
 /// Opens the project in a folder. `copy`: keep one from before this visit.
 fn go_on(dir: str, path: str, now: u64, who: str, copy: bool) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {

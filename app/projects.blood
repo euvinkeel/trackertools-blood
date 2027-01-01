@@ -1,0 +1,20 @@
+/// A video's projects: which one is open, what it is called, and starting another.
+namespace app
+
+pub enum Titled { Menu, Shut, New, Open { n: u64 }, Name { text: str }, Typed }
+
+pub struct Binder {
+    /// Which of the video's projects is open, or 0 for a project file's.
+    pub n: u64 = 0
+    /// All of them, looked up when the menu opens.
+    pub all: Vec<store.Sister> = []
+    pub menu: bool = false
+}
+
+pub fn App.project_on(mut a: App, move what: Titled) {}
+/// The project's name in the toolbar. Pressed, it opens the menu.
+priv fn project_name(a: App, mut v: ui.View<Msg>) {}
+/// The menu, over the window.
+priv fn project_menu(a: App, mut v: ui.View<Msg>) {}
+/// Marks the pin on this frame as a guess, or as sure.
+pub fn App.guess(mut a: App) {}

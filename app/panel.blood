@@ -21,6 +21,7 @@ priv fn panel(a: App, mut v: ui.View<Msg>) {
                     drive_settings(a, mut v, long)
                     rule(mut v, "r1", long)
                 }
+                if notes_panel(a, mut v, long) { rule(mut v, "r8", long) }
                 video_settings(a, mut v, long)
             }
         }
@@ -87,9 +88,12 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
         counted(mut v, "looks", "Looks", "${p.1.len()}", grey(BRIGHT), "Remove", on && p.1.len() > 1, long, .Rub)
     }
     let here = false
-    for p in a.h_.now.objects[i].pins { if p.frame == f { here = true } }
+    let unsure = false
+    for p in a.h_.now.objects[i].pins { if p.frame == f { here = true; unsure = p.guess } }
     let pins = a.h_.now.objects[i].pins.len()
     counted(mut v, "pins", "Pins", if pins == 0 { "none" } else { "$pins" }, grey(if pins == 0 { FAINT } else { BRIGHT }), "Remove", here && (a.h_.now.objects[i].tracked() || pins > 1), long, .Unpin)
+    // Something tracked says itself where it was seen.
+    if here && !a.h_.now.objects[i].tracked() { switch(mut v, "guess", "This pin is a guess", unsure, long, .Guess) }
     if kind is .Sketch { .. } { rule(mut v, "r5", long); drive_settings(a, mut v, long) }
     // The tool in hand may be another one than made this.
     if (a.tool is .Sketch && !(kind is .Sketch { .. })) || (a.tool is .Paint && !(kind is .Paint { .. })) || (a.tool is .Jev && !(kind is .Jev { .. })) { rule(mut v, "r2", long); let _ = in_hand(a, mut v, long) }

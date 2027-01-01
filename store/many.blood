@@ -1,0 +1,49 @@
+/// A video can have many projects, each in a folder of its own. The first has the video's name and size for its folder's name; the others have their number too.
+namespace store
+
+/// One of a video's projects. `n`: its number, from 1.
+@derive(Eq, Show) pub struct Sister { pub n: u64, pub dir: str, pub name: str, pub things: u64, pub at: i64 }
+
+priv fn folder(root: str, path: str, n: u64) -> str needs { std.sys.Fs } {
+    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    "$root/projects/${core.fingerprint("${name_of(path)}|$size${if n > 1 { "|$n" } else { "" }}")}"
+}
+
+/// What to call a project that has no name.
+pub fn title(p: core.Project, n: u64) -> str { if p.name.is_empty() { "Project $n" } else { p.name.clone() } }
+
+/// All projects of a video, by number.
+pub fn sisters(root: str, path: str) -> Vec<Sister> needs { std.sys.Fs } {
+    let out: Vec<Sister> = []
+    for n in 1..1000u64 {
+        let dir = folder(root, path, n)
+        let m = stamp(dir)
+        if m == (Mark {}) { if n == 1 { continue }; break }
+        let p = core.Project.read(std.sys.Fs.read_text("$dir/project.json") catch { _ => "" }) ?? core.Project {}
+        out.push(Sister { n, dir, name: title(p, n), things: p.objects.len() + p.notes.len(), at: m.at })
+    }
+    out
+}
+
+/// The number a new project of this video gets.
+pub fn next_sister(root: str, path: str) -> u64 needs { std.sys.Fs } {
+    for n in 1..1000u64 { if stamp(folder(root, path, n)) == (Mark {}) { return n } }
+    1000
+}
+
+/// The one the owner had open last.
+pub fn last_sister(root: str, path: str) -> u64 needs { std.sys.Fs } {
+    let n = std.num.parse_u64((std.sys.Fs.read_text("${folder(root, path, 1)}/last.txt") catch { _ => "" }).trim()) ?? 1
+    if n > 1 && stamp(folder(root, path, n)) == (Mark {}) { 1 } else { std.num.max(n, 1) }
+}
+
+/// Opens project `n` of a video, and keeps in mind that the owner did.
+pub fn Store.open_one(root: str, path: str, n: u64, now: u64, who: str) -> (Store, core.Project, Option<str>) needs { std.sys.Fs } {
+    if who.is_empty() && (n > 1 || last_sister(root, path) != n) {
+        let first = folder(root, path, 1)
+        try { std.sys.Fs.make_dir_all(first)?; std.sys.Fs.write_atomic("$first/last.txt", "$n")? } catch { std.sys.IoError { .. } => {} }
+    }
+    let (s, p, why) = go_on(folder(root, path, n), path, now, who, true)
+    s.n = n
+    (move s, move p, why)
+}

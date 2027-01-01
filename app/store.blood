@@ -191,8 +191,8 @@ pub fn App.new_file(a: App) -> str {
     "${if dot > (last(video, 47u8) ?? 0) + 1 { video[0..dot - 1].clone() } else { video }}${store.ENDING}"
 }
 
-/// A video to open, and the project file it belongs to, or "".
-pub struct Going { pub video: str = "", pub file: str = "" }
+/// A video to open, and the project file it belongs to, or "". `n`: which of the video's projects, or 0 for the last one.
+pub struct Going { pub video: str = "", pub file: str = "", pub n: u64 = 0 }
 
 /// How to open `path`, a video or a project file. Asks where its video is if nobody knows. None: it stays as it is.
 fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Option<Going> needs { std.sys.Fs, win.Os } {

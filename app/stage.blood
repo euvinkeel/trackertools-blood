@@ -12,6 +12,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             if a.view is .None && a.look == (core.Look {}) { v.stack("video", ui.Box { pad: at_pad(l, t), ..all }) { mut v => v.image("frame", ui.Size { w: w.to_f32(), h: h.to_f32() }, ui.ImageId.external(FRAME)) } } else { riding(a, mut v) }
             images(a, mut v)
             marks(a, mut v, room)
+            note_marks(a, mut v, room)
             hand(a, mut v, room)
             dots(a, mut v, room)
             frame_look(a, mut v, room)

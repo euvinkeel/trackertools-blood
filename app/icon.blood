@@ -1,7 +1,7 @@
 /// Small pictures for buttons, drawn with lines, because fonts on Windows lack most symbols.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Media, Open, Save, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
+@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Note, Media, Open, Save, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
 
 /// The picture of what an object is.
 pub fn Icon.of(k: core.Kind) -> Icon { match k { .Sketch { .. } => .Sketch, .Paint { .. } => .Paint, .Pattern { .. } => .Pattern, .Jev { .. } => .Jev, .Point => .Point, .Media { .. } => .Media } }
@@ -27,6 +27,8 @@ pub fn icon(mut v: ui.View<Msg>, key: str, what: Icon, ink: ui.Color) {
                 for q in ticks { c.line(pt(q.0, q.1), pt(q.2, q.3), thin) }
                 dot(mut c, 8.0, 8.0, 2.4, ink)
             }
+            // A bubble with words in it.
+            .Note => { way(mut c, [(2.2, 2.8), (13.8, 2.8), (13.8, 11.0), (7.4, 11.0), (4.4, 13.8), (4.4, 11.0), (2.2, 11.0), (2.2, 2.8)], thin); c.line(pt(5.0, 5.8), pt(11.0, 5.8), thin); c.line(pt(5.0, 8.2), pt(9.0, 8.2), thin) }
             .Media => { frame(mut c, thin); way(mut c, [(2.4, 11.4), (6.0, 7.6), (8.6, 10.2), (10.4, 8.6), (13.6, 11.4)], thin); dot(mut c, 10.6, 5.8, 2.2, ink) }
             .Open => way(mut c, [(2.0, 12.6), (2.0, 3.8), (6.0, 3.8), (7.6, 5.6), (14.0, 5.6), (14.0, 12.6), (2.0, 12.6)], thin)
             .Save => {

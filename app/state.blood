@@ -1,7 +1,7 @@
 /// What the app knows, and what every message does to it. No window, file or clock.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Tool { Select, Sketch, Paint, Pattern, Jev, Point }
+@derive(Copy, Eq, Show) pub enum Tool { Select, Sketch, Paint, Pattern, Jev, Point, Note }
 
 pub enum Msg {
     /// The start screen, or back from it; and going on with one of what is on it.
@@ -55,10 +55,12 @@ pub enum Msg {
     Jev { what: Query }
     /// Something on the setup screen.
     Kit { what: Fitting }
+    /// The AI agents, notes for them, the video's projects, and whether the pin here is a guess.
+    Guest { what: Guesting }, Note { what: Noted }, Project { what: Titled }, Guess
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Extra, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Extra, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Other { n: u64 } }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -186,6 +188,9 @@ pub struct App {
     /// A file held over the window, and a picture that was let go over it.
     pub held: Option<str> = .None
     pub extra: str = ""
+    pub around: Around = Around {}
+    pub noting: Noting = Noting {}
+    pub binder: Binder = Binder {}
     /// The setup screen is up, over everything else. What it knows.
     pub setup: bool = false
     pub kit: Fitted = Fitted {}
@@ -239,6 +244,8 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.folded = []
     a.list = Listing {}
     a.tracks = Tracks {}
+    a.around = Around {}
+    a.noting = Noting {}
     a.note = ""
 }
 
@@ -459,6 +466,10 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Jev { what } => a.jev_on(move what)
         .Along { back, on } => a.track_it(back, on)
         .Halt => a.halt()
+        .Guest { what } => a.guest_on(what)
+        .Note { what } => a.note_on(move what)
+        .Project { what } => a.project_on(move what)
+        .Guess => a.guess()
         .Install => a.asks.push(.Get { film: false, dots: true })
         .Kit { what } => a.fit_on(what)
         .Retry => a.asks.push(.Retry)
@@ -540,7 +551,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
         }
         .Sketch => a.follow_start(x, y, mods)
         .Paint => a.brush_start(px, py, mods)
-        .Pattern | .Jev => { if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }; a.paint.fresh = mods.shift; a.grab = .Box { x: px, y: py } }
+        .Pattern | .Jev | .Note => { if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }; a.paint.fresh = mods.shift; a.grab = .Box { x: px, y: py } }
         _ => {
             if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
             if a.on is .Some(id) && a.tug_at(id, x, y) is .Some(f) { a.tug_start(id, f, px, py, x, y); return }

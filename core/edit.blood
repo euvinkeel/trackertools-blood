@@ -25,6 +25,10 @@ namespace core
     Hide { id: u64, on: bool }
     Lock { id: u64, on: bool }
     In { at: Option<u64> }
+    /// Adds a note, which gets the project's next number. Changes one: it takes the place of the one with its number. Takes one away.
+    Ask { note: Note }, Renote { note: Note }, Unask { id: u64 }
+    /// What the project is called.
+    Title { name: str }
     Out { at: Option<u64> }
 }
 
@@ -126,6 +130,10 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         }
         .Hide { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].hidden = on }
         .Lock { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].locked = on }
+        .Ask { note } => { let n = note.clone(); n.id = q.next; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n) }
+        .Renote { note } => { let .Some(i) = p.note(note.id) else { return .None }; q.notes[i] = note.clone(); q.notes[i].frame = std.num.min(note.frame, end) }
+        .Unask { id } => { if p.note(id) is .None { return .None }; q.notes.retain { n => n.id != id } }
+        .Title { name } => { q.name = name.clone() }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
     }

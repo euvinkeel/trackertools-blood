@@ -1,0 +1,36 @@
+/// Who else has the project open. Every AI agent keeps a small file beside the project that says who it is and what it is at, and the window reads them.
+namespace store
+
+/// `id`: the agent's own, as long as it runs. `at`: when it last did something, in nanoseconds since 1970. `busy`: it is at it right now. `doing`: what, in a few words for the owner. `object`, `frame`: where.
+@derive(Eq, Show, std.Json) pub struct Guest {
+    pub id: str
+    pub name: str
+    pub at: i64 = 0
+    pub busy: bool = false
+    pub doing: str = ""
+    pub object: Option<u64> = .None
+    pub frame: Option<u64> = .None
+}
+
+/// An agent that has done nothing for this long is taken to be gone.
+pub const GONE: i64 = 600_000_000_000
+
+/// Says that `g` is here. Nobody waits for it, and if it can't be written nothing is lost.
+pub fn sign(dir: str, g: Guest) needs { std.sys.Fs } {
+    if dir.is_empty() || g.id.is_empty() { return }
+    try { std.sys.Fs.make_dir_all("$dir/with")?; std.sys.Fs.write_atomic("$dir/with/${g.id}.json", std.json.encode(g))? } catch { std.sys.IoError { .. } => {} }
+}
+pub fn sign_out(dir: str, id: str) needs { std.sys.Fs } { if !dir.is_empty() && !id.is_empty() { try { std.sys.Fs.remove("$dir/with/$id.json")? } catch { std.sys.IoError { .. } => {} } } }
+
+/// Everyone who is here at `now`, by name. Files of agents long gone are taken away.
+pub fn guests(dir: str, now: i64) -> Vec<Guest> needs { std.sys.Fs } {
+    let out: Vec<Guest> = []
+    for e in std.sys.Fs.list("$dir/with") catch { std.sys.IoError { .. } => return out } {
+        if !std.text.ends_with(e.name, ".json") { continue }
+        // One that is just being written is there the next time.
+        let g: Guest = std.json.decode<Guest>(std.sys.Fs.read_text("$dir/with/${e.name}") catch { _ => "" }) catch { std.json.Bad { .. } => continue }
+        if now - g.at > GONE { sign_out(dir, g.id) } else { out.push(move g) }
+    }
+    out.sort_by { a, b => let c = a.name.cmp(b.name); if c is .Equal { a.id.cmp(b.id) } else { c } }
+    out
+}

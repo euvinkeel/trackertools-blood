@@ -1,0 +1,21 @@
+/// Notes for an AI agent: a box on a frame and what is to be done there. Copied, one says all an agent needs; agents also find them in the project.
+namespace app
+
+pub enum Noted { Say { id: u64, text: str }, Copy { id: u64 }, CopyAll, Go { id: u64 }, Drop { id: u64 }, Typed }
+
+pub struct Noting {
+    /// The note in hand.
+    pub on: Option<u64> = .None
+    /// What `Ask.Tell` copies.
+    pub text: str = ""
+}
+
+pub fn App.note_on(mut a: App, move what: Noted) {}
+/// A box was drawn with the note tool.
+pub fn App.note_box(mut a: App, e: core.Example) {}
+/// The notes of this frame, on the picture.
+priv fn note_marks(a: App, mut v: ui.View<Msg>, room: f64) {}
+/// Where notes are, on the timeline's ruler.
+priv fn note_ticks(a: App, mut v: ui.View<Msg>) {}
+/// The notes and their words, in the sidebar. False if there is nothing to show.
+priv fn notes_panel(a: App, mut v: ui.View<Msg>, long: f64) -> bool { false }

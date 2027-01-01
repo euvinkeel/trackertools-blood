@@ -1,0 +1,21 @@
+/// The AI agents that have this project open too: who they are, what they are at, and what they changed.
+namespace app
+
+/// What the mouse does with them.
+@derive(Copy, Eq, Show) pub enum Guesting { Card, Shut, TakeBack { i: u64 } }
+
+pub struct Around {
+    /// Everyone who is here, and when we last looked.
+    pub all: Vec<store.Guest> = []
+    pub looked: u64 = 0
+    /// The card with what they did is open.
+    pub card: bool = false
+}
+
+pub fn App.guest_on(mut a: App, what: Guesting) { match what { .Card => { a.around.card = !a.around.card }, .Shut => { a.around.card = false }, .TakeBack { .. } => {} } }
+/// Every refresh: who is here. `dir`: the project's folder.
+fn App.guests_along(mut a: App, dir: str, now: u64) needs { std.sys.Fs } { if now - a.around.looked < 400_000_000 { return }; a.around.looked = now; a.around.all = store.guests(dir, a.wall) }
+/// Who is here, in the toolbar.
+priv fn guest_badge(a: App, mut v: ui.View<Msg>) {}
+/// What they did, over the window.
+priv fn guest_card(a: App, mut v: ui.View<Msg>) {}

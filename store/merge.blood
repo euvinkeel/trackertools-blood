@@ -9,6 +9,8 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
     let q = mine.clone()
     q.next = std.num.max(mine.next, t.next)
     if mine.in_ == base.in_ && mine.out == base.out { q.in_ = t.in_; q.out = t.out }
+    if mine.name == base.name { q.name = t.name.clone() }
+    q.notes = notes(base, mine, t)
     // The order comes from whoever changed it. What only the other one has goes behind what it was behind.
     let kept = order(mine) == order(base)
     let ids = if kept { order(t) } else { order(mine) }
@@ -59,7 +61,7 @@ priv fn apart(base: core.Project, mine: core.Project, theirs: core.Project) -> c
     let next = std.num.max(mine.next, t.next)
     for i in 0..t.objects.len() {
         let id = t.objects[i].id
-        if base.index(id) is .Some(_) || mine.index(id) is .None || get(mine, id) == get(t, id) { continue }
+        if base.index(id) is .Some(_) || mine.index(id) is .None && mine.note(id) is .None || mine.index(id) is .Some(_) && get(mine, id) == get(t, id) { continue }
         t.objects[i].id = next
         for k in 0..t.objects.len() {
             if t.objects[k].follows == .Some(id) { t.objects[k].follows = .Some(next) }
@@ -67,8 +69,35 @@ priv fn apart(base: core.Project, mine: core.Project, theirs: core.Project) -> c
         }
         next += 1
     }
+    for i in 0..t.notes.len() {
+        let id = t.notes[i].id
+        let m = mine.note(id)
+        if base.note(id) is .Some(_) || m is .None && mine.index(id) is .None { continue }
+        if m is .Some(k) && mine.notes[k] == t.notes[i] { continue }
+        t.notes[i].id = next
+        next += 1
+    }
     t.next = next
     t
+}
+
+/// The notes of both. Each one whole: where both changed the same one, mine stays, but what the other says is done is done.
+priv fn notes(base: core.Project, mine: core.Project, theirs: core.Project) -> Vec<core.Note> {
+    let out: Vec<core.Note> = []
+    for m in mine.notes {
+        let q = m.clone()
+        let was = base.note(m.id)
+        match theirs.note(m.id) {
+            .Some(k) => {
+                if was is .Some(b) && base.notes[b] == m { q = theirs.notes[k].clone() }
+                else if was is .Some(b) && base.notes[b] != theirs.notes[k] { q.taken = theirs.notes[k].taken.clone(); q.done = theirs.notes[k].done; q.said = theirs.notes[k].said.clone() }
+            }
+            .None => if was is .Some(b) && base.notes[b] == m { continue }
+        }
+        out.push(move q)
+    }
+    for t in theirs.notes { if mine.note(t.id) is .None && base.note(t.id) is .None { out.push(t.clone()) } }
+    out
 }
 
 /// One object. None where it is gone.
@@ -83,6 +112,7 @@ priv fn one(base: Option<core.Object>, mine: Option<core.Object>, theirs: Option
     if m.kind == b.kind && m.nudges == b.nudges { q.kind = t.kind.clone(); q.nudges = t.nudges.clone() }
     if m.hidden == b.hidden { q.hidden = t.hidden }
     if m.locked == b.locked { q.locked = t.locked }
+    if m.by == b.by { q.by = t.by.clone() }
     if m.first == b.first { q.first = t.first }
     if m.last == b.last { q.last = t.last }
     if q.first > q.last { q.first = m.first; q.last = m.last }
