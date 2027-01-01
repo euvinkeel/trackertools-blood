@@ -1,0 +1,31 @@
+namespace app
+
+test "a video let go over the window is opened, and a picture goes on the video" {
+    let a = opened()
+    a.name = "now.mp4"
+    a.about = .News
+    a.dropped("C:\\v\\Next one.MP4")
+    assert a.to == .Some("C:/v/Next one.MP4") && a.asks.contains(Ask.Go) && a.about is .Shut
+    a.asks = []
+    a.to = .None
+    a.dropped("C:\\v\\hat.png")
+    assert a.to is .None && a.extra == "C:/v/hat.png" && a.asks.contains(Ask.Extra)
+    a.asks = []
+    a.dropped("C:\\v\\notes.txt")
+    assert a.asks.is_empty()
+    a.dropped("C:\\v\\Cut.trackertools")
+    assert a.to == .Some("C:/v/Cut.trackertools") && a.asks.contains(Ask.Go)
+}
+
+test "the start screen takes videos but no pictures, and the setup screen keeps a video until it can be read" {
+    let a = App { settings: Settings.parse("") }
+    a.home = true
+    a.dropped("C:/hat.png")
+    assert a.asks.is_empty() && a.to is .None
+    a.setup = true
+    a.dropped("C:/a.mp4")
+    assert a.asks.is_empty() && a.setup && a.to == .Some("C:/a.mp4")
+    a.kit.film = .Ready
+    a.dropped("C:/b.mp4")
+    assert !a.setup && a.to == .Some("C:/b.mp4") && a.asks.contains(Ask.Go) && a.asks.contains(Ask.Settings)
+}

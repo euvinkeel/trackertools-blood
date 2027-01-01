@@ -1,0 +1,146 @@
+/// Files dragged onto the window. Windows wants an `IDropTarget` for that: an object whose first word points at a table of seven functions, which it calls on the window's own thread. There is nothing to keep between calls but the object itself, so what is held over the window lies behind it in the same memory.
+namespace win
+
+/// The object's memory. At `TABLE` its functions, at `ENDS` the endings it takes, as `*.mp4;*.mov`, at `FILE` the path of what is held, in UTF-16.
+priv const HELD: u64 = 8
+priv const DROPPED: u64 = 16
+priv const TABLE: u64 = 64
+priv const ENDS: u64 = 1024
+priv const FILE: u64 = 4096
+priv const LETTERS: u64 = 16000
+
+/// Where files come in. `at`: the object, 0 before there is one.
+pub struct Door { at: u64 = 0, tries: u64 = 0, ends: str = "" }
+
+/// Calls through the table of somebody else's object.
+pub shareable extern service Via {
+    @indirect fn c3(f: u64, this: u64, a: u64, b: u64) -> u32
+}
+
+/// Our own functions, as Windows calls them.
+pub shareable extern service Mine {
+    @c_symbol("tt_door_ask") fn ask() -> std.ffi.CFn<fn(u64, u64, u64) -> u32>
+    @c_symbol("tt_door_count") fn count() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("tt_door_enter") fn enter() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> u32>
+    @c_symbol("tt_door_over") fn over() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u32>
+    @c_symbol("tt_door_leave") fn leave() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("tt_door_drop") fn drop() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> u32>
+}
+
+priv fn word(at: u64) -> u64 needs { Os } { let v: u64 = 0; let _ = Os.get(mut v, at, 8); v }
+priv fn set(at: u64, v: u64) needs { Os } { let b = std.bytes.Bytes.new(); b.push_u64_le(v); let _ = Os.put(at, b.view_of()) }
+priv fn set_half(at: u64, v: u32) needs { Os } { let b = std.bytes.Bytes.new(); b.push_u32_le(v); let _ = Os.put(at, b.view_of()) }
+
+/// Whether `path` has one of `ends`, written as `*.mp4;*.mov`.
+pub fn fits(ends: str, path: str) -> bool {
+    let low = path.lower()
+    for e in ends.split(";") { if e.len() > 1 && low.ends_with(e[1..e.len()]) { return true } }
+    false
+}
+
+/// IUnknown and IDropTarget are what it is. Everything else it is not.
+@c_fn("tt_door_ask")
+pub fn door_ask(this: u64, id: u64, out: u64) -> u32 needs { Os } {
+    if out == 0 { return 0x80004003 }
+    let (a, b) = (word(id), word(id + 8))
+    // 00000000-0000-0000-C000-000000000046 and 00000122-0000-0000-C000-000000000046
+    let same = b == 0x46000000000000C0 && (a == 0 || a == 0x122)
+    set(out, if same { this } else { 0 })
+    if same { 0 } else { 0x80004002 }
+}
+
+/// It lives as long as the program, so nobody has to count who uses it.
+@c_fn("tt_door_count")
+pub fn door_count(_this: u64) -> u32 { 1 }
+
+@c_fn("tt_door_enter")
+pub fn door_enter(this: u64, data: u64, _keys: u32, _spot: u64, effect: u64) -> u32 {
+    provide { std.Unsafe, Os, Via } {
+        set(this + HELD, 0)
+        let ends = text_at(this + ENDS, (FILE - ENDS) / 2)
+        if first_file(data, this + FILE) && fits(ends, text_at(this + FILE, LETTERS)) { set(this + HELD, 1) }
+        set_half(effect, word(this + HELD).to_u32())
+    }
+    0
+}
+
+@c_fn("tt_door_over")
+pub fn door_over(this: u64, _keys: u32, _spot: u64, effect: u64) -> u32 needs { Os } { set_half(effect, word(this + HELD).to_u32()); 0 }
+
+@c_fn("tt_door_leave")
+pub fn door_leave(this: u64) -> u32 needs { Os } { set(this + HELD, 0); 0 }
+
+@c_fn("tt_door_drop")
+pub fn door_drop(this: u64, _data: u64, _keys: u32, _spot: u64, effect: u64) -> u32 needs { Os } {
+    let held = word(this + HELD)
+    set_half(effect, held.to_u32())
+    set(this + DROPPED, held)
+    set(this + HELD, 0)
+    0
+}
+
+/// Copies the path of the first file in `data`, an IDataObject, to `to`. False if it has none.
+priv fn first_file(data: u64, to: u64) -> bool needs { Os, Via } {
+    let at = block(4096)
+    if at == 0 { return false }
+    defer unblock(at)
+    // FORMATETC: CF_HDROP, no device, DVASPECT_CONTENT, all of it, TYMED_HGLOBAL.
+    set(at, 15)
+    set(at + 16, 0xFFFFFFFF00000001)
+    set(at + 24, 1)
+    let medium = at + 64
+    if Via.c3(word(word(data) + 24), data, at, medium) != 0 { return false }
+    let n = Os.dropped_file(word(medium + 8), 0, to, LETTERS.to_u32())
+    Os.free_medium(medium)
+    n > 0
+}
+
+/// Lets files in to this program's window, once there is one. `ends`: what it takes now.
+pub fn Door.open(mut d: Door, ends: str) needs { Os, Mine } {
+    if d.at != 0 { d.take_only(ends); return }
+    // A window that refuses would refuse for ever.
+    if d.tries > 400 { return }
+    d.tries += 1
+    let name = block(4096)
+    if name == 0 { return }
+    defer unblock(name)
+    let _ = Os.put(name, wide("BloodUiWindowClass").view_of())
+    let window: u64 = 0
+    while true {
+        window = Os.next_window(0, window, name, 0)
+        if window == 0 { return }
+        let owner: u32 = 0
+        let _ = Os.window_process(window, mut owner)
+        if owner == Os.own_process() { break }
+    }
+    d.hang_on(window, ends)
+}
+
+/// Makes the object and hands it to Windows for `window`.
+fn Door.hang_on(mut d: Door, window: u64, ends: str) needs { Os, Mine } {
+    let at = block(65536)
+    if at == 0 { return }
+    set(at, at + TABLE)
+    let all = [Mine.ask().raw(), Mine.count().raw(), Mine.count().raw(), Mine.enter().raw(), Mine.over().raw(), Mine.leave().raw(), Mine.drop().raw()]
+    for i in 0..all.len { set(at + TABLE + i * 8, all[i]) }
+    let _ = Os.ole_start(0)
+    if Os.let_in(window, at) != 0 { unblock(at); return }
+    d.at = at
+    d.take_only(ends)
+}
+
+priv fn Door.take_only(mut d: Door, ends: str) needs { Os } {
+    if d.ends == ends || ends.len() > 1000 { return }
+    d.ends = ends.clone()
+    let _ = Os.put(d.at + ENDS, wide(ends).view_of())
+}
+
+/// The file held over the window now.
+pub fn Door.over(d: Door) -> Option<str> needs { Os } { if d.at == 0 || word(d.at + HELD) == 0 { .None } else { .Some(text_at(d.at + FILE, LETTERS)) } }
+
+/// The file that was let go over it, once.
+pub fn Door.dropped(d: Door) -> Option<str> needs { Os } {
+    if d.at == 0 || word(d.at + DROPPED) == 0 { return .None }
+    set(d.at + DROPPED, 0)
+    .Some(text_at(d.at + FILE, LETTERS))
+}

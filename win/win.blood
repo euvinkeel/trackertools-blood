@@ -21,6 +21,14 @@ pub shareable extern service Os {
     fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
     fn put(to: u64, from: [u8]) -> u64 = "memcpy"
     fn get(mut to: u64, from: u64, bytes: u64) -> u64 = "memcpy"
+    fn next_window(up: u64, after: u64, class: u64, title: u64) -> u64 = "FindWindowExW"
+    fn window_process(window: u64, mut process: u32) -> u32 = "GetWindowThreadProcessId"
+    fn own_process() -> u32 = "GetCurrentProcessId"
+    fn ole_start(spare: u64) -> u32 = "OleInitialize"
+    fn let_in(window: u64, target: u64) -> u32 = "RegisterDragDrop"
+    fn shut_out(window: u64) -> u32 = "RevokeDragDrop"
+    fn dropped_file(drop: u64, i: u32, to: u64, letters: u32) -> u32 = "DragQueryFileW"
+    fn free_medium(medium: u64) = "ReleaseStgMedium"
 }
 
 /// WAVEFORMATEX, for 16-bit PCM.
@@ -53,6 +61,22 @@ priv fn wide(s: str) -> std.bytes.Bytes {
     out
 }
 
+/// The UTF-16 text at `at`, up to its closing zero.
+priv fn text_at(at: u64, most: u64) -> str needs { Os } {
+    let out = std.bytes.Bytes.new()
+    let high: u32 = 0
+    for i in 0..most {
+        let quad: u64 = 0
+        let _ = Os.get(mut quad, at + i * 2, 2)
+        let c = quad.to_u32()
+        if c == 0 { break }
+        if c >= 0xD800 && c < 0xDC00 { high = c; continue }
+        let full = if c >= 0xDC00 && c < 0xE000 { 0x10000u32 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { c }
+        let _ = out.push_scalar(full)
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
 @derive(Eq, Show) pub enum Pick { Chosen { path: str }, Cancelled, Failed { code: u32 } }
 
 pub const VIDEOS: str = "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mxf;*.ts"
@@ -83,18 +107,8 @@ priv fn ask_file(what: str, ends: str, title: str, name_: str, new: bool) -> Pic
     // OFN_FILEMUSTEXIST, or OFN_OVERWRITEPROMPT, | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
     let ask = OpenFile { owner: Os.active_window(), filter, file: name, file_max: 16000, title: if title.is_empty() { 0 } else { head }, flags: if new { 0x80E } else { 0x180C } }
     if (if new { Os.save_file(mut ask) } else { Os.open_file(mut ask) }) == 0 { let code = Os.dialog_error(); return if code == 0 { .Cancelled } else { .Failed { code } } }
-    let out = std.bytes.Bytes.new()
-    let high: u32 = 0
-    for i in 0..16000u64 {
-        let quad: u64 = 0
-        let _ = Os.get(mut quad, name + i * 2, 2)
-        let c = quad.to_u32()
-        if c == 0 { break }
-        if c >= 0xD800 && c < 0xDC00 { high = c; continue }
-        let full = if c >= 0xDC00 && c < 0xE000 { 0x10000u32 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { c }
-        let _ = out.push_scalar(full)
-    }
-    try { .Chosen { path: out.to_str()? } } catch { std.Malformed { .. } => .Failed { code: 0 } }
+    let path = text_at(name, 16000)
+    if path.is_empty() { .Failed { code: 0 } } else { .Chosen { path } }
 }
 
 /// Tells that something went wrong, and asks whether to try again.

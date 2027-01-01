@@ -100,6 +100,7 @@ priv fn setup_screen(a: App, mut v: ui.View<Msg>) {
         v.text("title", if all { "You're all set" } else { "Let's set up trackertools" }, v.style(ui.Style { color: .Some(grey(245u8)), font: ui.Font.sized(23.0, 2u8) }))
         v.text_box("sub", if all { "Everything is installed." } else { "One button gets everything. It all stays in the app's own folder." }, wide, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), font: ui.Font.sized(13.0, 0u8) }))
         if a.trouble is .Some(why) { v.text_box("trouble", why, wide, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
+        if a.to is .Some(file) { v.text_box("waits", "${store.name_of(file)} opens when you press Start.", wide, .Hug, v.style(ui.Style { color: .Some(green()), font: ui.Font.sized(13.0, 0u8) })) }
         v.spacer("g1", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
         need(a, mut v, "film", "FFmpeg", "Reads your videos. Nothing opens without it.", film, .Film, long)
         need(a, mut v, "dots", "CoTracker", "Follows what you paint over, on your graphics card. Free for non-commercial use.", dots, .Dots, long)

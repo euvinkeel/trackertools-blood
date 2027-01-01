@@ -1,0 +1,70 @@
+namespace win
+
+/// What Explorer and Windows do during a drag.
+priv extern service Hand {
+    fn window(ex: u32, class: u64, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, up: u64, menu: u64, program: u64, spare: u64) -> u64 = "CreateWindowExW"
+    fn gone(window: u64) -> i32 = "DestroyWindow"
+    fn place(path: u64, spare: u64, mut list: u64, ask: u32, mut got: u32) -> u32 = "SHParseDisplayName"
+    fn last(list: u64) -> u64 = "ILFindLastID"
+    fn files(folder: u64, n: u32, lists: u64, inner: u64, id: u64, mut data: u64) -> u32 = "SHCreateDataObject"
+    fn free(list: u64) = "CoTaskMemFree"
+    @indirect fn enter(f: u64, this: u64, data: u64, keys: u32, spot: u64, mut effect: u32) -> u32
+    @indirect fn over(f: u64, this: u64, keys: u32, spot: u64, mut effect: u32) -> u32
+    @indirect fn one(f: u64, this: u64) -> u32
+}
+
+test "a file's ending says whether it is let in" {
+    assert fits("*.mp4;*.mov", "C:/a/Clip.MP4") && !fits("*.mp4;*.mov", "C:/a/mp4") && !fits("", "a.mp4") && !fits("*.mp4", "a.mp4.txt")
+}
+
+// The window is never shown, and nothing takes the real mouse: the calls are the ones Windows makes.
+test "a file held over the window is seen, and comes in once it is let go" {
+    provide { std.Unsafe, Os, Via, Mine, Hand } {
+        let at = block(65536)
+        defer unblock(at)
+        let _ = Os.put(at, wide("STATIC").view_of())
+        let window = Hand.window(0, at, 0, 0, 0, 0, 10, 10, 0, 0, 0, 0)
+        assert window != 0
+        let d = Door {}
+        d.hang_on(window, "*.ini;*.mp4")
+        assert d.at != 0
+        // A file every Windows has.
+        let _ = Os.put(at, wide("C:\\Windows\\win.ini").view_of())
+        let list: u64 = 0
+        let got: u32 = 0
+        assert Hand.place(at, 0, mut list, 0, mut got) == 0
+        let _ = Os.put(at, wide("C:\\Windows").view_of())
+        let folder: u64 = 0
+        assert Hand.place(at, 0, mut folder, 0, mut got) == 0
+        set(at, Hand.last(list))
+        // IDataObject: 0000010E-0000-0000-C000-000000000046
+        set(at + 16, 0x10E)
+        set(at + 24, 0x46000000000000C0)
+        let data: u64 = 0
+        assert Hand.files(folder, 1, at, 0, at + 16, mut data) == 0
+        let table = word(d.at)
+        let effect: u32 = 7
+        assert Hand.enter(word(table + 24), d.at, data, 1, 0, mut effect) == 0 && effect == 1
+        assert d.over() == .Some("C:\\Windows\\win.ini") && d.dropped() is .None
+        effect = 7
+        assert Hand.over(word(table + 32), d.at, 1, 0, mut effect) == 0 && effect == 1
+        // Away again, and back.
+        let _ = Hand.one(word(table + 40), d.at)
+        assert d.over() is .None
+        let _ = Hand.enter(word(table + 24), d.at, data, 1, 0, mut effect)
+        let _ = Hand.enter(word(table + 48), d.at, data, 1, 0, mut effect)
+        assert d.over() is .None && d.dropped() == .Some("C:\\Windows\\win.ini") && d.dropped() is .None
+        // Another kind of file isn't.
+        d.open("*.mp4")
+        effect = 7
+        let _ = Hand.enter(word(table + 24), d.at, data, 1, 0, mut effect)
+        assert effect == 0 && d.over() is .None
+        let _ = Hand.enter(word(table + 48), d.at, data, 1, 0, mut effect)
+        assert d.dropped() is .None
+        let _ = Hand.one(word(word(data) + 16), data)
+        Hand.free(list)
+        Hand.free(folder)
+        assert Os.shut_out(window) == 0
+        let _ = Hand.gone(window)
+    }
+}

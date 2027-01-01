@@ -58,7 +58,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Extra, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -183,6 +183,9 @@ pub struct App {
     pub paint: Painting = Painting {}
     pub jev: Oracle = Oracle {}
     pub about: About = .Shut
+    /// A file held over the window, and a picture that was let go over it.
+    pub held: Option<str> = .None
+    pub extra: str = ""
     /// The setup screen is up, over everything else. What it knows.
     pub setup: bool = false
     pub kit: Fitted = Fitted {}

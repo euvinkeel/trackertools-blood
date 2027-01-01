@@ -1,0 +1,53 @@
+/// Files dragged onto the window: a video or a project is opened, a picture goes on top of the video.
+namespace app
+
+/// What can be let go over the window now, by its ending.
+pub fn App.takes_in(a: App) -> str {
+    let all = "*${store.ENDING};${win.VIDEOS}"
+    if a.name.is_empty() || a.home || a.setup { all } else { "$all;${win.IMAGES}" }
+}
+
+/// `file` was let go over the window.
+pub fn App.dropped(mut a: App, file: str) {
+    if !win.fits(a.takes_in(), file) || !a.idle() { return }
+    a.about = .Shut
+    let path = file.replace("\\", "/")
+    if win.fits(win.IMAGES, path) { a.extra = path; a.asks.push(.Extra); return }
+    a.to = .Some(path)
+    a.trouble = .None
+    if a.setup {
+        // Without FFmpeg it waits for Start.
+        if !(a.kit.film is .Ready) { return }
+        a.setup = false
+        a.asks.push(.Settings)
+    }
+    a.asks.push(.Go)
+}
+
+/// Over everything while a file is held over the window: what letting go will do.
+priv fn held_over(a: App, mut v: ui.View<Msg>, file: str) {
+    let name = store.name_of(file.replace("\\", "/"))
+    let what = if win.fits(win.IMAGES, file) { "Drop to put it on the video" } else if a.setup && !(a.kit.film is .Ready) { "Drop it, and it opens when you press Start" } else { "Drop to open" }
+    let dark = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)), pad: at_pad(10.0, 10.0) })
+    v.stack("held", ui.Box { style: dark, w: .Fill, h: .Fill }) { mut v =>
+        let edge = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2F6FC6, 0.22)), border_w: 2.0, border: .Some(ui.Color.from_rgb(0x4FA3FF, 1.0)), radius: 12.0 })
+        v.col("edge", ui.Box { style: edge, w: .Fixed { pt: (a.vw - 20.0).to_f32() }, h: .Fixed { pt: (a.vh - 20.0).to_f32() }, align: .Center, justify: .Center }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(grey(24u8)), radius: 12.0, pad: ui.Insets.xy(28.0, 18.0) })
+            v.col("card", ui.Box { style: card, w: .Hug, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("what", what, v.style(ui.Style { color: .Some(grey(248u8)), font: ui.Font.sized(22.0, 2u8) }))
+                v.text("name", shorter(mut v, name, a.vw - 120.0), v.style(ui.Style { color: .Some(grey(200u8)), font: ui.Font.sized(14.0, 0u8) }))
+            }
+        }
+    }
+}
+
+/// On the start screen while there is nothing else to show: a place to drop a video on, or to click.
+priv fn drop_here(a: App, mut v: ui.View<Msg>, wide: f64) {
+    let tall = std.num.clamp(a.vh - TOP - 130.0, 160.0, 420.0)
+    let st = v.style(ui.Style { bg: .Some(grey(21u8)), hover_bg: .Some(grey(27u8)), border_w: 1.5, border: .Some(grey(56u8)), radius: 12.0 })
+    v.col("here", ui.Box { style: st, w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() }, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        v.text("words", "Drop a video here", v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(20.0, 2u8) }))
+        v.text("or", "or click to choose one", words(mut v, SOFT))
+    }
+    v.on_click(.Open)
+}

@@ -6,13 +6,15 @@
 ///     shot FILE   what the window would look like, as PNG
 ///     size W H    the window's size in points
 ///     pick FILE   what the next file picker will answer, to open or to save. Said twice, the second is for the one after
+///     hold FILE   a file is dragged over the window, or with no FILE away from it
+///     drop FILE   it is let go there
 ///     quit
 ///
 /// What would be heard is written to the file named by `TT_SOUND` as a WAV, and what would be copied comes with `state`.
 namespace app
 
 /// Someone at the other end of standard input. `now` is there when it is on.
-pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", files: Vec<str> = [] }
+pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", files: Vec<str> = [], pub held: str = "", gone: Vec<str> = [] }
 
 /// Does the lines that came, and answers each. False once it should end.
 pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lines: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } {
@@ -33,6 +35,8 @@ pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>
                     let _ = r.with_window(ui.app.MAIN) { mut s => s.set_logical_size(w, h); let _ = s.post_event(ui.engine.EV_RESIZE, 0u32, (w * 16).to_i32(), (h * 16).to_i32()) }
                 }
                 .Pick { file } => p.files.push(file.clone())
+                .Hold { file } => p.held = file.clone()
+                .Drop { file } => { p.held = ""; p.gone.push(file.clone()) }
                 .State => answer = a.state(p.copied)
                 .Quit => { say("ok"); return false }
             }
@@ -48,10 +52,13 @@ pub fn Puppet.pick(mut p: Puppet, what: str, ends: str, title: str = "") -> win.
 pub fn Puppet.pick_new(mut p: Puppet, what: str, ends: str, name: str) -> win.Pick needs { win.Os } { if p.on { p.said() } else { win.pick_new(what, ends, name) } }
 priv fn Puppet.said(mut p: Puppet) -> win.Pick { try { .Chosen { path: p.files.remove(0)? } } catch { std.NotFound { .. } => .Cancelled } }
 
+/// What was let go over the window.
+pub fn Puppet.let_go(mut p: Puppet) -> Option<str> { try { .Some(p.gone.remove(0)?) } catch { std.NotFound { .. } => .None } }
+
 priv fn say(line: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? } catch { std.sys.IoError { .. } => {} } }
 
 /// What one line does.
-@derive(Eq, Show) pub enum Pull { Event { kind: u32, mods: u32, a: i32, b: i32 }, Shot { file: str }, State, Size { w: u32, h: u32 }, Pick { file: str }, Quit }
+@derive(Eq, Show) pub enum Pull { Event { kind: u32, mods: u32, a: i32, b: i32 }, Shot { file: str }, State, Size { w: u32, h: u32 }, Pick { file: str }, Hold { file: str }, Drop { file: str }, Quit }
 
 priv const KEYS: [(str, i32); 14] = [("F1", 0xF704), ("F2", 0xF705), ("Tab", 9), ("Enter", 13), ("Escape", 27), ("Space", 32), ("Backspace", 127), ("Up", 0xF700), ("Down", 0xF701), ("Left", 0xF702), ("Right", 0xF703), ("Delete", 0xF728), ("Home", 0xF729), ("End", 0xF72B)]
 
@@ -81,6 +88,8 @@ pub fn pulls(line: str) -> Vec<Pull> {
         "text" => { let out: Vec<Pull> = []; for c in rest.chars() { out.push(.Event { kind: ui.engine.EV_TEXT, mods: 0, a: c.to_i32(), b: c.to_i32() }) }; out }
         "shot" => if rest.is_empty() { [] } else { [.Shot { file: rest }] }
         "size" => if a < 1024 || b < 1024 { [] } else { [.Size { w: (a / 16).to_u32(), h: (b / 16).to_u32() }] }
+        "hold" => [.Hold { file: rest }]
+        "drop" => if rest.is_empty() { [] } else { [.Drop { file: rest }] }
         "pick" => [.Pick { file: rest }]
         "state" => [.State]
         "quit" => [.Quit]
