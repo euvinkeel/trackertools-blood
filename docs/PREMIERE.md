@@ -225,12 +225,13 @@ What we have that these mostly don't: small things that vanish and come back, sk
 7. A 1440p video in a 1080p sequence: is the size right? Is **Scale to Frame Size** on?
 8. A `.ccx` on a PC without developer mode: does it install? Later: does a `trackertools:` link open our app?
 
-## Questions for them
-1. Which Premiere version, and Windows or Mac? (Our app is only for Windows.)
-2. Can we see one **tracking JSON** your panel accepts, and one **inspection JSON** from a real clip?
-3. Do you want to finish your panel and have us fit in, or shall we make one?
-4. Should the bunny stay exactly in the middle, or move softly like a camera? One fixed zoom?
-5. Is it always one clip, or a timeline already cut into many pieces?
+## Decided by the owner (2026-12-31)
+- The friend is not technical. Ask nothing about files or formats, and the panel must not show such words either.
+- Locked in the middle or soft, and how much zoom, differs from case to case: these are settings in the panel, not questions.
+- Only one input clip at a time. A timeline cut into pieces is not a goal.
+
+## The one question for them
+Which Premiere version (Help > About), and Windows or Mac? It needs 25.6 or newer, and our app is only for Windows.
 
 ## Sources
 - Adobe: [changelog](https://developer.adobe.com/premiere-pro/uxp/changelog/), [ComponentParam](https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/componentparam), [manifest](https://developer.adobe.com/premiere-pro/uxp/plugins/concepts/manifest/), [network](https://developer.adobe.com/premiere-pro/uxp/resources/recipes/network), [clipboard](https://developer.adobe.com/premiere-pro/uxp/resources/recipes/clipboard/), [starting programs](https://developer.adobe.com/premiere-pro/uxp/resources/recipes/external-process), [installing](https://developer.adobe.com/premiere-pro/uxp/plugins/distribution/install/), [samples](https://github.com/AdobeDocs/uxp-premiere-pro-samples) (`keyframe.ts`), [types on npm](https://www.npmjs.com/package/@adobe/premierepro) (27.0.0, 2026-11-05), [end of CEP](https://blog.developer.adobe.com/en/publish/2026/09/investing-in-the-future-of-creative-cloud-extensibility-uxp-comes-to-our-flagship-applications), [Premiere 27.0](https://community.adobe.com/announcements-727/welcome-to-adobe-premiere-27-0-1655028), [C++ SDK](https://ppro-plugins.docsforadobe.dev/)
