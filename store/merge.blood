@@ -10,6 +10,7 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
     q.next = std.num.max(mine.next, t.next)
     if mine.in_ == base.in_ && mine.out == base.out { q.in_ = t.in_; q.out = t.out }
     if mine.name == base.name { q.name = t.name.clone() }
+    q.subjects = subjects(base, mine, t)
     q.notes = notes(base, mine, t)
     // The order comes from whoever changed it. What only the other one has goes behind what it was behind.
     let kept = order(mine) == order(base)
@@ -48,6 +49,7 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
         if m is .Some(o) { q.objects[i].pins = o.pins.clone() }
     }
     q.objects = q.sorted()
+    q.tidy()
     q
 }
 
@@ -55,33 +57,75 @@ priv fn get(p: core.Project, id: u64) -> Option<core.Object> { if p.index(id) is
 
 priv fn order(p: core.Project) -> Vec<u64> { let v: Vec<u64> = []; for o in p.objects { v.push(o.id) }; v }
 
-/// `theirs`, with other numbers for new objects that happen to have the number of a new one of mine.
+/// `theirs`, with other numbers for new things that happen to have the number of a new one of mine.
 priv fn apart(base: core.Project, mine: core.Project, theirs: core.Project) -> core.Project {
     let t = theirs.clone()
     let next = std.num.max(mine.next, t.next)
-    for i in 0..t.objects.len() {
-        let id = t.objects[i].id
-        if base.index(id) is .Some(_) || mine.index(id) is .None && mine.note(id) is .None || mine.index(id) is .Some(_) && get(mine, id) == get(t, id) { continue }
-        t.objects[i].id = next
-        for k in 0..t.objects.len() {
-            if t.objects[k].follows == .Some(id) { t.objects[k].follows = .Some(next) }
-            if t.objects[k].guide == .Some(id) { t.objects[k].guide = .Some(next) }
-        }
-        next += 1
-    }
-    for i in 0..t.notes.len() {
-        let id = t.notes[i].id
-        let m = mine.note(id)
-        if base.note(id) is .Some(_) || m is .None && mine.index(id) is .None { continue }
-        if m is .Some(k) && mine.notes[k] == t.notes[i] { continue }
-        t.notes[i].id = next
+    for id in numbers(theirs) {
+        if has(base, id) || !has(mine, id) || same(mine, theirs, id) { continue }
+        renumber(mut t, id, next)
         next += 1
     }
     t.next = next
     t
 }
 
-/// The notes of both. Each one whole: where both changed the same one, mine stays, but what the other says is done is done.
+/// Is what has number `id` the same in both?
+priv fn same(a: core.Project, b: core.Project, id: u64) -> bool {
+    if a.index(id) is .Some(i) { return b.index(id) is .Some(k) && a.objects[i] == b.objects[k] }
+    if a.subject(id) is .Some(i) { return b.subject(id) is .Some(k) && a.subjects[i] == b.subjects[k] }
+    a.note(id) is .Some(i) && b.note(id) is .Some(k) && a.notes[i] == b.notes[k]
+}
+
+/// Gives object, subject or note `id` another number, also where others speak of it.
+fn renumber(mut p: core.Project, id: u64, to: u64) {
+    for i in 0..p.objects.len() {
+        if p.objects[i].id == id { p.objects[i].id = to }
+        if p.objects[i].follows == .Some(id) { p.objects[i].follows = .Some(to) }
+        if p.objects[i].guide == .Some(id) { p.objects[i].guide = .Some(to) }
+    }
+    for i in 0..p.subjects.len() {
+        if p.subjects[i].id == id { p.subjects[i].id = to }
+        for k in 0..p.subjects[i].uses.len() { if p.subjects[i].uses[k] == id { p.subjects[i].uses[k] = to } }
+    }
+    for i in 0..p.notes.len() { if p.notes[i].id == id { p.notes[i].id = to }; if p.notes[i].of == id { p.notes[i].of = to } }
+}
+
+/// Is there anything with this number?
+fn has(p: core.Project, id: u64) -> bool { p.index(id) is .Some(_) || p.subject(id) is .Some(_) || p.note(id) is .Some(_) }
+
+/// Everything there is, by number.
+fn numbers(p: core.Project) -> Vec<u64> {
+    let v = order(p)
+    for s in p.subjects { v.push(s.id) }
+    for n in p.notes { v.push(n.id) }
+    v
+}
+
+/// The subjects of both. Where both changed the same words, mine stay; things put in or taken out by either are; what the other says is taken or done is.
+priv fn subjects(base: core.Project, mine: core.Project, theirs: core.Project) -> Vec<core.Subject> {
+    let out: Vec<core.Subject> = []
+    for m in mine.subjects {
+        let q = m.clone()
+        let was = base.subject(m.id)
+        match theirs.subject(m.id) {
+            .Some(k) => if was is .Some(i) {
+                let (b, t) = (base.subjects[i].clone(), theirs.subjects[k].clone())
+                if m.name == b.name { q.name = t.name.clone() }
+                if m.about == b.about { q.about = t.about.clone() }
+                if t.taken != b.taken || t.done != b.done || t.said != b.said { q.taken = t.taken.clone(); q.done = t.done; q.said = t.said.clone() }
+                q.uses.retain { u => t.uses.contains(u) || !b.uses.contains(u) }
+                for u in t.uses { if !b.uses.contains(u) && !q.uses.contains(u) { q.uses.push(u) } }
+            }
+            .None => if was is .Some(b) && base.subjects[b] == m { continue }
+        }
+        out.push(move q)
+    }
+    for t in theirs.subjects { if mine.subject(t.id) is .None && base.subject(t.id) is .None { out.push(t.clone()) } }
+    out
+}
+
+/// The notes of both. Each one whole: where both changed the same one, mine stays.
 priv fn notes(base: core.Project, mine: core.Project, theirs: core.Project) -> Vec<core.Note> {
     let out: Vec<core.Note> = []
     for m in mine.notes {
@@ -90,7 +134,6 @@ priv fn notes(base: core.Project, mine: core.Project, theirs: core.Project) -> V
         match theirs.note(m.id) {
             .Some(k) => {
                 if was is .Some(b) && base.notes[b] == m { q = theirs.notes[k].clone() }
-                else if was is .Some(b) && base.notes[b] != theirs.notes[k] { q.taken = theirs.notes[k].taken.clone(); q.done = theirs.notes[k].done; q.said = theirs.notes[k].said.clone() }
             }
             .None => if was is .Some(b) && base.notes[b] == m { continue }
         }

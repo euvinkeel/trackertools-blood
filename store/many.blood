@@ -2,7 +2,7 @@
 namespace store
 
 /// One of a video's projects. `n`: its number, from 1. `unused`: nobody has made anything in it or named it, so it needn't be shown.
-@derive(Eq, Show) pub struct Sister { pub n: u64, pub dir: str, pub name: str, pub things: u64, pub at: i64, pub notes: u64 = 0, pub unused: bool = false }
+@derive(Eq, Show) pub struct Sister { pub n: u64, pub dir: str, pub name: str, pub things: u64, pub at: i64, pub subjects: u64 = 0, pub unused: bool = false }
 
 priv fn folder(root: str, path: str, n: u64) -> str needs { std.sys.Fs } { folder_at(root, path, long(path), n) }
 fn folder_at(root: str, path: str, size: u64, n: u64) -> str { "$root/projects/${core.fingerprint("${name_of(path)}|$size${if n > 1 { "|$n" } else { "" }}")}" }
@@ -12,7 +12,7 @@ pub fn title(p: core.Project, n: u64) -> str { if p.name.trim().is_empty() { "Pr
 /// Did somebody give it a name?
 pub fn named(p: core.Project, n: u64) -> bool { title(p, n) != "Project $n" }
 /// Nothing was ever made in it, and it has no name. Numbers are never used twice, so the next one tells.
-pub fn unused(p: core.Project, n: u64) -> bool { p.next == 1 && p.objects.is_empty() && p.notes.is_empty() && p.in_ is .None && p.out is .None && !named(p, n) }
+pub fn unused(p: core.Project, n: u64) -> bool { p.next == 1 && p.objects.is_empty() && p.subjects.is_empty() && p.in_ is .None && p.out is .None && !named(p, n) }
 
 /// All projects of a video, by number. One that can't be read has its number for a name.
 pub fn sisters(root: str, path: str) -> Vec<Sister> needs { std.sys.Fs } {
@@ -25,7 +25,7 @@ pub fn sisters(root: str, path: str) -> Vec<Sister> needs { std.sys.Fs } {
         let read = project_in(dir)
         let sound = read is .Some(_)
         let p = read ?? core.Project {}
-        out.push(Sister { n, dir, name: title(p, n), things: p.objects.len(), notes: p.notes.len(), at: m.at, unused: sound && unused(p, n) })
+        out.push(Sister { n, dir, name: title(p, n), things: p.objects.len(), subjects: p.subjects.len(), at: m.at, unused: sound && unused(p, n) })
     }
     out
 }

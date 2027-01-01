@@ -78,14 +78,15 @@ test "something undone and never saved can't get mixed up with something new tha
     assert h.now.next > 3
 }
 
-test "notes: done stays done" {
-    let h = owner([.Ask { note: core.Note { id: 0, frame: 3, x: 0.0, y: 0.0, w: 1.0, h: 1.0, text: "find it" } }, .Title { name: "Race" }])
-    let n = h.now.notes[0].clone()
-    n.done = true
-    n.said = "found"
-    agent(mut h, [.Renote { note: n }])
-    assert h.undo() && h.now.name == "" && h.now.notes[0].done
-    assert h.undo() && h.now.notes.is_empty() && h.redo() && h.now.notes[0].said == "found"
+test "subjects: done stays done, and what an agent put in stays in" {
+    let h = owner([.Subject { subject: core.Subject { id: 0, name: "Cat" }, notes: [core.Note { id: 0, frame: 3, x: 0.0, y: 0.0, w: 1.0, h: 1.0, text: "find it" }] }, .Title { name: "Race" }])
+    let s = h.now.subjects[0].clone()
+    s.done = true
+    s.said = "found"
+    agent(mut h, [.Resubject { subject: s }, .Into { object: point("a", 1.0), of: 1 }])
+    assert h.undo() && h.now.name == "" && h.now.subjects[0].done && h.now.subjects[0].uses == [3]
+    assert h.undo() && h.now.subjects.is_empty() && h.now.notes.is_empty() && names(h.now) == "3a "
+    assert h.redo() && h.now.subjects[0].said == "found" && h.now.subjects[0].uses == [3] && h.now.notes.len() == 1
 }
 
 /// 200 steps, each with 10 objects of 300 pins.

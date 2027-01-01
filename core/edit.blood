@@ -25,7 +25,13 @@ namespace core
     Hide { id: u64, on: bool }
     Lock { id: u64, on: bool }
     In { at: Option<u64> }
-    /// Adds a note, which gets the project's next number. Changes one: it takes the place of the one with its number. Takes one away.
+    /// Adds an object and puts it in a subject.
+    Into { object: Object, of: u64 }
+    /// Adds a subject with its first notes; they get the project's next numbers. Changes one: it takes the place of the one with its number. Takes one away, with its notes; its objects stay.
+    Subject { subject: Subject, notes: Vec<Note> }, Resubject { subject: Subject }, Unsubject { id: u64 }
+    /// Puts an object or another subject in a subject, or takes it out.
+    Use { of: u64, id: u64, on: bool }
+    /// Adds a note about a subject. Changes one. Takes one away.
     Ask { note: Note }, Renote { note: Note }, Unask { id: u64 }
     /// What the project is called.
     Title { name: str }
@@ -130,13 +136,32 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         }
         .Hide { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].hidden = on }
         .Lock { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].locked = on }
-        .Ask { note } => { let n = note.clone(); n.id = q.next; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n) }
-        .Renote { note } => { let .Some(i) = p.note(note.id) else { return .None }; q.notes[i] = note.clone(); q.notes[i].frame = std.num.min(note.frame, end) }
+        .Into { object, of } => {
+            let .Some(i) = p.subject(of) else { return .None }
+            q = p.after(.Add { object: object.clone() }, count) ?? p.clone()
+            q.subjects[i].uses.push(p.next)
+        }
+        .Subject { subject, notes } => {
+            let s = subject.clone()
+            s.id = q.next
+            q.next += 1
+            for m in notes { let n = m.clone(); n.id = q.next; n.of = s.id; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n) }
+            q.subjects.push(move s)
+        }
+        .Resubject { subject } => { let .Some(i) = p.subject(subject.id) else { return .None }; q.subjects[i] = subject.clone() }
+        .Unsubject { id } => { if p.subject(id) is .None { return .None }; q.subjects.retain { s => s.id != id } }
+        .Use { of, id, on } => {
+            let .Some(i) = p.subject(of) else { return .None }
+            if !on { q.subjects[i].uses.retain { u => u != id } } else if !p.subjects[i].uses.contains(id) { q.subjects[i].uses.push(id) }
+        }
+        .Ask { note } => { if p.subject(note.of) is .None { return .None }; let n = note.clone(); n.id = q.next; n.frame = std.num.min(n.frame, end); q.next += 1; q.notes.push(move n) }
+        .Renote { note } => { let .Some(i) = p.note(note.id) else { return .None }; if p.subject(note.of) is .None { return .None }; q.notes[i] = note.clone(); q.notes[i].frame = std.num.min(note.frame, end) }
         .Unask { id } => { if p.note(id) is .None { return .None }; q.notes.retain { n => n.id != id } }
         .Title { name } => { q.name = name.clone() }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
     }
+    q.tidy()
     if q == p { return .None }
     q.objects = q.sorted()
     .Some(move q)
@@ -148,11 +173,20 @@ pub struct History { pub now: Project = Project {}, past: Vec<Project> = [], fut
 /// Is `n` only other words for the note there is?
 priv fn Project.worded(p: Project, n: Note) -> bool { let .Some(i) = p.note(n.id) else { return false }; let q = p.notes[i].clone(); q.text = n.text.clone(); q == n }
 
-/// Does `c` as one step. False if nothing changed. Typing a name, or a note's words, is one step, however many letters it has.
+/// Is `s` only another name for the subject there is, or only other words about it?
+priv fn Project.worded_as(p: Project, s: Subject) -> bool {
+    let .Some(i) = p.subject(s.id) else { return false }
+    let (named, told) = (p.subjects[i].clone(), p.subjects[i].clone())
+    named.name = s.name.clone()
+    told.about = s.about.clone()
+    named == s || told == s
+}
+
+/// Does `c` as one step. False if nothing changed. Typing a name, or the words of a note or a subject, is one step, however many letters it has.
 pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
     let .Some(next) = h.now.after(c, count) else { return false }
     // No object has the number 0, so that is the project's own name.
-    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, _ => .None }
+    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, .Resubject { subject } => if h.now.worded_as(subject) { .Some(subject.id) } else { .None }, _ => .None }
     let same = typed is .Some(_) && h.naming == typed
     h.naming = typed
     if !h.held && !same { h.keep() }
@@ -204,7 +238,7 @@ pub fn History.put(mut h: History, p: Project) -> bool {
 }
 
 /// What someone else did is worked into the steps, which can leave one with nothing in it. Those are passed over.
-priv fn alike(a: Project, b: Project) -> bool { a.objects == b.objects && a.notes == b.notes && a.in_ == b.in_ && a.out == b.out && a.name == b.name }
+priv fn alike(a: Project, b: Project) -> bool { a.objects == b.objects && a.subjects == b.subjects && a.notes == b.notes && a.in_ == b.in_ && a.out == b.out && a.name == b.name }
 
 pub fn History.undo(mut h: History) -> bool {
     if h.held { return false }

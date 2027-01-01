@@ -47,22 +47,35 @@ test "agents say that they are here, and are forgotten after a while" {
     }
 }
 
-test "notes of two people are both kept, and what is done stays done" {
-    let note = core.Note { id: 0, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "the cat" }
-    let base = core.Project {}.after(.Ask { note: note.clone() }, 10) ?? core.Project {}
-    let edited = base.notes[0].clone()
-    edited.text = "the black cat"
-    let mine = base.after(.Renote { note: edited }, 10) ?? base
-    let did = base.notes[0].clone()
+priv fn note(of: u64) -> core.Note { core.Note { id: 0, of, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "the cat" } }
+priv fn cat() -> core.Command { .Subject { subject: core.Subject { id: 0, name: "Cat" }, notes: [note(0)] } }
+
+test "a subject two people work on keeps what both did" {
+    let base = core.Project {}.after(cat(), 10) ?? core.Project {}
+    assert base.subjects[0].id == 1 && base.notes[0].id == 2 && base.notes[0].of == 1 && base.next == 3
+    let edited = base.subjects[0].clone()
+    edited.name = "Black cat"
+    let mine = (base.after(.Resubject { subject: edited }, 10) ?? base).after(.Into { object: dot(1.0), of: 1 }, 10) ?? base
+    let did = base.subjects[0].clone()
+    did.taken = "Claude"
     did.done = true
-    did.said = "Tracked as #2"
-    let theirs = base.after(.Renote { note: did }, 10) ?? base
+    did.said = "Tracked as #3"
+    let theirs = (base.after(.Resubject { subject: did }, 10) ?? base).after(.Into { object: dot(2.0), of: 1 }, 10) ?? base
     let q = merge(base, mine, theirs)
-    assert q.notes.len() == 1 && q.notes[0].text == "the black cat" && q.notes[0].done && q.notes[0].said == "Tracked as #2"
-    // A new one of each with the same number, one a note and one an object.
-    let r = merge(base, base.after(.Ask { note }, 10) ?? base, base.after(.Add { object: dot(1.0) }, 10) ?? base)
-    assert r.notes.len() == 2 && r.objects.len() == 1 && r.note(r.objects[0].id) is .None
-    assert merge(base, base.after(.Unask { id: 1 }, 10) ?? base, base).notes.is_empty()
+    let s = q.subjects[0].clone()
+    assert q.subjects.len() == 1 && s.name == "Black cat" && s.done && s.said == "Tracked as #3" && q.objects.len() == 2
+    // Both new objects had number 3. Each is in the subject, by the number it has now.
+    assert s.uses.len() == 2 && s.uses[0] != s.uses[1] && q.index(s.uses[0]) is .Some(_) && q.index(s.uses[1]) is .Some(_)
+    // New ones of each with the same numbers: a subject with its note, and an object.
+    let r = merge(base, base.after(cat(), 10) ?? base, base.after(.Add { object: dot(1.0) }, 10) ?? base)
+    assert r.subjects.len() == 2 && r.notes.len() == 2 && r.notes[1].of == r.subjects[1].id && r.objects.len() == 1 && r.note(r.objects[0].id) is .None && r.subject(r.objects[0].id) is .None
+    let x = merge(base, base.after(.Add { object: dot(1.0) }, 10) ?? base, base.after(cat(), 10) ?? base)
+    assert x.subjects.len() == 2 && x.notes[1].of == x.subjects[1].id && x.subjects[1].id != x.objects[0].id
+    // Gone with its notes. What an agent made for it stays.
+    let gone = merge(base, base.after(.Unsubject { id: 1 }, 10) ?? base, base)
+    assert gone.subjects.is_empty() && gone.notes.is_empty()
+    let left = merge(base, base.after(.Unsubject { id: 1 }, 10) ?? base, theirs)
+    assert left.subjects.is_empty() && left.notes.is_empty() && left.objects.len() == 1
 }
 
 test "a new project is there at once, isn't piled up while it is unused, and every project has a card of its own" {
@@ -82,9 +95,9 @@ test "a new project is there at once, isn't piled up while it is unused, and eve
         let (b, q, _) = Store.open_one(root, clip, 2, 1, "")
         assert q.name == "Project 2" && Store.open(root, clip, 1, "-agent").0.n == 2
         assert recent(root, 9).len() == 1 && recent(root, 9)[0].name == "Project 1"
-        // A note, or a name, is enough to count.
-        let note = q.after(.Ask { note: core.Note { id: 0, frame: 3, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "the cat" } }, 10) ?? q
-        assert b.put(note) && recent(root, 9).len() == 2 && sisters(root, clip)[1].notes == 1
+        // A subject, or a name, is enough to count.
+        let note = q.after(cat(), 10) ?? q
+        assert b.put(note) && recent(root, 9).len() == 2 && sisters(root, clip)[1].subjects == 1
         assert fresh(root, clip) == .Some(3)
         let (c, r, _) = Store.open_one(root, clip, 3, 1, "")
         assert c.put(r.after(.Title { name: " Cursor " }, 10) ?? r)

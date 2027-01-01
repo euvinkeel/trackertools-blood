@@ -72,10 +72,17 @@ priv fn on_frames(f: [u64]) -> str { if f.len == 1 { "on frame ${f[0]}" } else {
 pub fn in_words(was: core.Project, now: core.Project) -> str {
     let all = changes(was, now)
     if all.is_empty() {
+        for s in now.subjects {
+            let .Some(i) = was.subject(s.id) else { return "Added the subject ${s.name}" }
+            let b = was.subjects[i].clone()
+            if b == s { continue }
+            return if s.done && !b.done { "Finished ${s.name}${if s.said.is_empty() { "" } else { ": ${s.said}" }}" } else if !s.taken.is_empty() && b.taken != s.taken { "Took on ${s.name}" } else if b.name != s.name { "Renamed ${b.name} to ${s.name}" } else { "Changed ${s.name}" }
+        }
+        for s in was.subjects { if now.subject(s.id) is .None { return "Deleted the subject ${s.name}" } }
         for n in now.notes {
-            let .Some(i) = was.note(n.id) else { return "Added a note" }
+            let .Some(i) = was.note(n.id) else { return "Left a note about ${now.name_of(n.of)}" }
             if was.notes[i] == n { continue }
-            return if n.done && !was.notes[i].done { if n.said.is_empty() { "Finished a note" } else { "Finished a note: ${n.said}" } } else if !n.taken.is_empty() && was.notes[i].taken != n.taken { "Took on a note" } else { "Changed a note" }
+            return "Changed a note about ${now.name_of(n.of)}"
         }
         if now.notes.len() < was.notes.len() { return "Deleted a note" }
         if now.name != was.name { return if now.name.is_empty() { "Took the project's name away" } else { "Named the project ${now.name}" } }
@@ -112,5 +119,6 @@ pub fn without(was: core.Project, now: core.Project, but: Vec<u64>, rest: bool) 
     for o in now.objects { if !but.contains(o.id) { q.objects.push(o.clone()) } else if was.index(o.id) is .Some(i) { q.objects.push(was.objects[i].clone()) } }
     for o in was.objects { if but.contains(o.id) && now.index(o.id) is .None { q.objects.push(o.clone()) } }
     q.objects = q.sorted()
+    q.tidy()
     q
 }

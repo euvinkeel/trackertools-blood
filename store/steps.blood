@@ -27,8 +27,7 @@ pub fn take_in(mut h: core.History, base: core.Project, theirs: core.Project, no
 priv fn free_numbers(mut h: core.History, base: core.Project, t: core.Project, now: core.Project) -> u64 {
     let next = std.num.max(now.next, t.next)
     let new: Vec<u64> = []
-    for o in t.objects { if base.index(o.id) is .None { new.push(o.id) } }
-    for n in t.notes { if base.note(n.id) is .None { new.push(n.id) } }
+    for id in numbers(t) { if !has(base, id) { new.push(id) } }
     if new.is_empty() { return next }
     for p in h.past { next = std.num.max(next, p.next) }
     for p in h.future { next = std.num.max(next, p.next) }
@@ -41,16 +40,7 @@ priv fn free_numbers(mut h: core.History, base: core.Project, t: core.Project, n
     next
 }
 
-priv fn other_number(mut p: core.Project, id: u64, to: u64) -> bool {
-    if p.note(id) is .Some(i) { p.notes[i].id = to; return true }
-    let .Some(i) = p.index(id) else { return false }
-    p.objects[i].id = to
-    for k in 0..p.objects.len() {
-        if p.objects[k].follows == .Some(id) { p.objects[k].follows = .Some(to) }
-        if p.objects[k].guide == .Some(id) { p.objects[k].guide = .Some(to) }
-    }
-    true
-}
+priv fn other_number(mut p: core.Project, id: u64, to: u64) -> bool { if !has(p, id) { return false }; renumber(mut p, id, to); true }
 
 /// A change, ready to be worked into many steps. There can be 200, each with thousands of pins, so most of them stays out of the merging: of everything in `light`, `base` and `theirs` have only the number and what it is inside of.
 struct Weave { base: core.Project, theirs: core.Project, light: Vec<u64>, gone: Vec<u64>, edits: Vec<Edit>, new: core.Project }

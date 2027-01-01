@@ -1,0 +1,31 @@
+namespace core
+
+priv fn dot(name: str) -> Command { .Add { object: Object { id: 0, name: name.clone(), last: 9, pins: [Pin { frame: 0, at: Pose {} }], kind: .Point } } }
+priv fn note(of: u64, frame: u64, text: str) -> Note { Note { id: 0, of, frame, x: 1.0, y: 2.0, w: 3.0, h: 4.0, text: text.clone() } }
+
+test "a subject holds its notes and things together, and lets go of what is deleted" {
+    let h = History {}
+    assert h.do(dot("Sketch"), 50)
+    assert h.do(.Subject { subject: Subject { id: 0, name: "Binoculars" }, notes: [note(0, 9, "the end")] }, 50)
+    assert h.now.subjects[0].id == 2 && h.now.notes[0].of == 2 && h.now.next == 4
+    assert h.do(.Use { of: 2, id: 1, on: true }, 50) && !h.do(.Use { of: 2, id: 1, on: true }, 50) && !h.do(.Use { of: 2, id: 77, on: true }, 50)
+    assert h.do(.Ask { note: note(2, 400, "gone here") }, 50) && !h.do(.Ask { note: note(1, 4, "about an object") }, 50)
+    assert h.do(.Ask { note: note(2, 4, "first") }, 50)
+    assert [n.frame for n in h.now.notes_of(2)] == [4, 9, 49]
+    assert h.do(.Remove { id: 1 }, 50) && h.now.subjects[0].uses.is_empty() && h.undo() && h.now.subjects[0].uses == [1]
+    assert h.do(.Unsubject { id: 2 }, 50) && h.now.notes.is_empty() && h.now.objects.len() == 1
+    assert h.undo() && h.now.notes.len() == 3 && Project.read(h.now.text()) == .Some(h.now.clone())
+}
+
+test "typing a subject's name is one step" {
+    let h = History {}
+    assert h.do(.Subject { subject: Subject { id: 0, name: "" }, notes: [] }, 9)
+    for s in ["P", "Pl", "Player"] { assert h.do(.Resubject { subject: Subject { id: 1, name: s.clone() } }, 9) }
+    assert h.undo() && h.now.subjects[0].name == "" && h.undo() && h.now.subjects.is_empty()
+}
+
+test "a note from 0.15 gets a subject" {
+    let old = "{\"format\":1,\"next\":5,\"notes\":[{\"id\":4,\"frame\":3,\"x\":1.0,\"y\":1.0,\"w\":2.0,\"h\":2.0,\"text\":\"track this\",\"taken\":\"\",\"done\":false,\"said\":\"\"}]}"
+    let .Some(p) = Project.read(old) else { assert false; return }
+    assert p.subjects.len() == 1 && p.subjects[0].id == 5 && p.subjects[0].name == "track this" && p.notes[0].of == 5 && p.next == 6
+}

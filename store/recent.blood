@@ -6,7 +6,7 @@ pub const LOOK_W: u64 = 256
 pub const LOOK_H: u64 = 144
 
 /// `at`: when it was last changed, in nanoseconds. `there`: the video is still where it was. `file`: the project file it belongs to, or "", and `gone`: that isn't there any more. `n`: which of the video's projects it is, or 0 if that isn't known, and `name`: what it is called, or "" if that says nothing.
-@derive(Eq) pub struct Recent { pub dir: str, pub video: str, pub things: u64, pub at: i64, pub there: bool, pub file: str = "", pub gone: bool = false, pub notes: u64 = 0, pub n: u64 = 0, pub name: str = "" }
+@derive(Eq) pub struct Recent { pub dir: str, pub video: str, pub things: u64, pub at: i64, pub there: bool, pub file: str = "", pub gone: bool = false, pub subjects: u64 = 0, pub n: u64 = 0, pub name: str = "" }
 
 /// The newest `most` projects in `root` with something in them or with a name, the newest first.
 pub fn recent(root: str, most: u64) -> Vec<Recent> needs { std.sys.Fs } {
@@ -25,10 +25,10 @@ pub fn recent(root: str, most: u64) -> Vec<Recent> needs { std.sys.Fs } {
         let file = file_of(dir)
         let n = if file.is_empty() && there(p.video) { number_of(root, p.video, dir) } else { 0 }
         let called = n > 0 && named(p, n)
-        if p.objects.is_empty() && p.notes.is_empty() && !called { continue }
+        if p.objects.is_empty() && p.subjects.is_empty() && !called { continue }
         // Without its video its number isn't known, but it may have a name.
         let name = if !file.is_empty() { "" } else if n == 0 { p.name.trim().clone() } else if called || several(root, p.video) { title(p, n) } else { "" }
-        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), notes: p.notes.len(), at, there: find_video(file, p.video) is .Some(_), gone: !file.is_empty() && !there(file), file, n, name })
+        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), subjects: p.subjects.len(), at, there: find_video(file, p.video) is .Some(_), gone: !file.is_empty() && !there(file), file, n, name })
     }
     out
 }
