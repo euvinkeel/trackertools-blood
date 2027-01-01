@@ -32,8 +32,11 @@ pub fn App.leave(mut a: App) {
     a.on = .Some(id)
 }
 
+/// From what is on screen now, gently to what should be.
+fn App.glide(mut a: App) { a.left = a.showing(); a.gone = 0.0 }
+
 /// What is on screen now, as a view.
-priv fn App.showing(a: App) -> core.View { let (x, y) = a.inside(a.wide_at() / 2.0, a.room() / 2.0); core.View { x, y, k: a.zoom() } }
+fn App.showing(a: App) -> core.View { let (x, y) = a.inside(a.wide_at() / 2.0, a.room() / 2.0); core.View { x, y, k: a.zoom() } }
 
 /// The place for the picture, in the window: its left edge and its size, the picture's corner and zoom when all of it fits, and the zoom inside `within`.
 @derive(Copy, Eq) struct Laid { vw: f64 = 0.0, vh: f64 = 0.0, left: f64 = 0.0, wide: f64 = 0.0, room: f64 = 0.0, l: f64 = 0.0, t: f64 = 0.0, fit: f64 = 0.0, deep: f64 = 0.0, within: Option<u64> = .None }
@@ -64,7 +67,9 @@ pub fn App.look_along(mut a: App, dt: f64) {
     if a.gone < 1.0 { a.gone = std.num.min(a.gone + dt / GLIDE, 1.0) }
     let to = a.left
     if a.within is .Some(id) {
-        let held: Option<u64> = match a.grab { .Thing { id, .. } => .Some(id), .Corner { id, .. } => .Some(id), _ => .None }
+        let held: Option<u64> = match a.grab { .Thing { id, .. } => .Some(id), .Corner { id, .. } => .Some(id), .Tug { id, .. } => .Some(id), _ => .None }
+        // The frame changes too while a dot is held, so then the view waits whatever it rides on.
+        if a.grab is .Dot { .. } { return }
         if held is .Some(h) && (h == id || a.h_.now.above(id).contains(h)) { return }
         if a.h_.now.ride(a.paths, id, a.seen(), a.frames.rate()) is .Some(e) { a.eye = e }
         let k = a.depth_zoom() * a.lean.scale

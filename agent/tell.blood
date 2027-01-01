@@ -94,12 +94,8 @@ fn Desk.line(d: Desk, o: core.Object, board: std.sync.Mutex<track.Board>) -> str
 
 /// Where something tracked goes by hand: `frames 20 to 35, 41`.
 fn by_hand(pins: [core.Pin]) -> str {
-    let runs: Vec<(u64, u64)> = []
-    for i in 0..pins.len {
-        let n = runs.len()
-        if n > 0 && (pins[i - 1].joins || pins[i].frame == runs[n - 1].1 + 1) { runs[n - 1].1 = pins[i].frame } else { runs.push((pins[i].frame, pins[i].frame)) }
-    }
-    let s = [if r.0 == r.1 { "${r.0}" } else { "${r.0} to ${r.1}" } for r in runs]
+    let s: Vec<str> = []
+    for r in core.hands(pins) { s.push(if r.0 == r.1 { "${r.0}" } else { "${r.0} to ${r.1}" }) }
     "${if pins.len == 1 { "frame" } else { "frames" }} ${joined(s[0..std.num.min(s.len(), 12)], ", ")}${if s.len() > 12 { " and ${s.len() - 12} more" } else { "" }}"
 }
 

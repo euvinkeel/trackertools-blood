@@ -1,0 +1,222 @@
+namespace app
+
+/// What Jev found: it goes right, 4 pixels each frame, and jumps now and then. On frames 50 to 54 it found nothing.
+priv fn jagged() -> App {
+    let a = opened()
+    a.on = .Some(a.add(core.Object { id: 0, name: "Eye", first: 0, last: 99, kind: .Jev { looks: [], ask: core.Asking {} } }))
+    a.paths.put(core.Path.of(1, 0, [if f >= 50 && f < 55 { .None } else { .Some(core.Seen { at: core.Pose { x: 400.0 + 4.0 * f.to_f64(), y: 300.0 + (if f % 7 == 3 { 40.0 } else { 0.0 }) }, l: 60.0, t: 60.0, r: 60.0, b: 60.0 }) } for f in 0..100u64]))
+    a.settings.panel = true
+    a.settings.tree = true
+    a.fit()
+    a
+}
+priv fn shows(mut a: App, f: u64) { a.player.scrub(a.frames, f); a.player.release(); a.player.shown = .Some(f) }
+priv fn where_(a: App, f: u64) -> (f64, f64) { let s = a.h_.now.place(a.paths, 1, f) ?? core.Seen { at: core.Pose {} }; (s.at.x, s.at.y) }
+priv fn moved_frames(a: App, was: core.Project) -> Vec<u64> { [f for f in 0..100u64 if (a.h_.now.place(a.paths, 1, f) ?? core.Seen { at: core.Pose {} }).at != (was.place(a.paths, 1, f) ?? core.Seen { at: core.Pose {} }).at] }
+priv fn strips_of(a: App) -> Vec<(u64, u64)> { core.hands(a.h_.now.objects[0].pins) }
+/// The place on the timeline of the end of a strip.
+priv fn end_of(a: App, f: u64) -> (f64, f64) { let r = a.rows(); (a.lens.x(f.to_f64()), r.y(0) + r.each - 7.0) }
+priv fn tugs(mut a: App, x: f64, y: f64, to: f64) { a.on(.Hold { x, y, button: .Left }); a.on(.Drag { x: (x + to) / 2.0, y }); a.on(.Drag { x: to, y }); a.on(.Drop) }
+
+test "a dot of the path is dragged: its frame is shown, only that one changes, and it is one undo" {
+    let d = desked(jagged())
+    shows(mut d.s.a, 40)
+    let was = d.s.a.project()
+    let p = where_(d.s.a, 45)
+    assert p.1 == 340.0
+    let (x, y) = d.s.a.outside(p.0, p.1)
+    d.sends(.Move { x: (x + d.s.a.left_()).to_f32(), y: (y + TOP).to_f32() })
+    assert d.s.a.mend.lit == .Some((1, 45))
+    d.sends(.Down { x: (x + d.s.a.left_()).to_f32(), y: (y + TOP).to_f32() })
+    assert d.s.a.player.aim == 45 && d.s.a.mend.dot == .Some((1, 45)) && d.s.a.h_.now == was
+    let (tx, ty) = d.s.a.outside(p.0 + 3.0, 300.0)
+    d.sends(.Move { x: (tx + d.s.a.left_()).to_f32(), y: (ty + TOP).to_f32() })
+    d.sends(.Up { x: (tx + d.s.a.left_()).to_f32(), y: (ty + TOP).to_f32() })
+    let now = where_(d.s.a, 45)
+    assert std.f64.abs(now.0 - p.0 - 3.0) < 0.1 && std.f64.abs(now.1 - 300.0) < 0.1
+    assert moved_frames(d.s.a, was) == [45]
+    // The dot stays selected: Backspace gives the frame back, and doesn't delete the tracker, not at the second press either.
+    d.key(.Backspace)
+    assert d.s.a.h_.now.objects.len() == 1 && moved_frames(d.s.a, was).is_empty()
+    d.key(.Delete)
+    assert d.s.a.h_.now.objects.len() == 1 && d.s.a.note == "This frame goes by the tracker already."
+    d.ctrl(122u32)
+    assert moved_frames(d.s.a, was) == [45]
+    d.ctrl(122u32)
+    assert d.s.a.h_.now == was
+    // On another frame no dot is selected, and the key is for the tracker again.
+    d.key(.Right)
+    assert d.s.a.mend.dot is .None
+    d.key(.Delete)
+    assert d.s.a.h_.now.objects.is_empty()
+}
+
+test "the thing itself is dragged on the shown frame, and a click on it changes and selects nothing else" {
+    let d = desked(jagged())
+    shows(mut d.s.a, 20)
+    let was = d.s.a.project()
+    let p = where_(d.s.a, 20)
+    d.pulls(p.0 + 15.0, p.1 - 50.0, p.0 + 15.0, p.1 - 50.0)
+    assert d.s.a.h_.now == was && d.s.a.on == .Some(1) && d.s.a.mend.dot is .None
+    d.pulls(p.0 - 15.0, p.1 - 50.0, p.0 + 45.0, p.1 - 50.0)
+    assert moved_frames(d.s.a, was) == [20] && std.f64.abs(where_(d.s.a, 20).0 - p.0 - 60.0) < 0.1 && d.s.a.player.aim == 20
+    // Locked, it has no dots to grab.
+    d.s.a.on(.Lock { id: 1 })
+    let (x, y) = d.s.a.outside(where_(d.s.a, 24).0, where_(d.s.a, 24).1)
+    assert d.s.a.dot_at(x, y) is .None
+    d.s.a.on(.Mend { what: .All })
+    assert d.s.a.note == "It is locked." && moved_frames(d.s.a, was) == [20]
+}
+
+test "the wheel brings neighbours along, less and less, and every drag starts alone" {
+    let a = jagged()
+    shows(mut a, 30)
+    let was = a.project()
+    let p = where_(a, 30)
+    let (x, y) = a.outside(p.0, p.1)
+    let zoom = a.zoom()
+    a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} })
+    a.on(.Move { x, y: y + 30.0, mods: ui.Mods {} })
+    for _ in 0..2u64 { a.on(.Look { x, y, by: 1.2, mods: ui.Mods {} }) }
+    let n = a.beside()
+    assert n > 0 && a.zoom() == zoom
+    a.on(.Let)
+    let all = moved_frames(a, was)
+    assert all == [f for f in 30 - n..31 + n]
+    assert where_(a, 31).1 - 340.0 < where_(a, 30).1 - p.1 || n == 1
+    a.on(.Undo)
+    assert a.h_.now == was
+    a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} })
+    a.on(.Move { x, y: y + 30.0, mods: ui.Mods {} })
+    assert moved_frames(a, was) == [30]
+    a.on(.Escape)
+    assert a.h_.now == was && a.grab is .Nothing
+}
+
+test "the ends of a strip take frames in and give them back, and two that meet are one" {
+    let a = jagged()
+    a.on(.Mend { what: .Here })
+    shows(mut a, 10)
+    a.on(.Undo)
+    a.on(.Mend { what: .Here })
+    shows(mut a, 30)
+    a.on(.Mend { what: .Here })
+    assert strips_of(a) == [(10, 10), (30, 30)]
+    let was = a.project()
+    let (x, y) = end_of(a, 11)
+    assert a.hand_at(x, y) == .Some((1, 10, 10, false))
+    tugs(mut a, x, y, a.lens.x(21.0))
+    assert strips_of(a) == [(10, 20), (30, 30)]
+    // Smooth inside: the jump on frame 17 is gone, and the end is where the tracker was.
+    assert where_(a, 17).1 < 310.0 && where_(a, 20) == (480.0, 300.0) && where_(a, 24).1 == 340.0
+    a.on(.Undo)
+    assert a.h_.now == was
+    a.on(.Redo)
+    // Over the other one, they are one, and nothing else is pinned.
+    tugs(mut a, end_of(a, 21).0, y, a.lens.x(31.0))
+    assert strips_of(a) == [(10, 30)] && [p.frame for p in a.h_.now.objects[0].pins] == [10, 20, 30]
+    // Back in, from both ends.
+    tugs(mut a, end_of(a, 31).0, y, a.lens.x(26.0))
+    tugs(mut a, end_of(a, 10).0, y, a.lens.x(15.0))
+    assert strips_of(a) == [(15, 25)] && where_(a, 24).1 < 310.0 && where_(a, 10) == (440.0, 340.0)
+    // Never to nothing, and outwards to the left over frames where nothing was found.
+    tugs(mut a, end_of(a, 15).0, y, a.lens.x(90.0))
+    assert strips_of(a) == [(25, 25)]
+    shows(mut a, 60)
+    a.on(.Mend { what: .Here })
+    tugs(mut a, end_of(a, 60).0, y, a.lens.x(52.0))
+    assert strips_of(a) == [(25, 25), (52, 60)]
+    let gap = where_(a, 52)
+    assert gap.0 > 596.0 && gap.0 < 620.0
+}
+
+test "the sidebar gives one frame, a stretch or all of it back" {
+    let a = jagged()
+    for f in [10u64, 20] { shows(mut a, f); a.on(.Mend { what: .Here }) }
+    tugs(mut a, end_of(a, 11).0, end_of(a, 11).1, a.lens.x(21.0))
+    shows(mut a, 40)
+    a.on(.Mend { what: .Here })
+    assert strips_of(a) == [(10, 20), (40, 40)]
+    // In the middle of a stretch the one frame goes back.
+    shows(mut a, 15)
+    a.on(.Mend { what: .Here })
+    assert strips_of(a) == [(10, 14), (16, 20), (40, 40)] && !a.by_hand(1, 15)
+    a.on(.Undo)
+    a.on(.Mend { what: .Back })
+    assert strips_of(a) == [(40, 40)]
+    a.on(.Undo)
+    a.on(.Mend { what: .All })
+    assert strips_of(a).is_empty()
+    a.on(.Undo)
+    assert strips_of(a) == [(10, 20), (40, 40)]
+    // Where nothing was found it goes between the places around.
+    shows(mut a, 52)
+    a.on(.Mend { what: .Here })
+    assert where_(a, 52).0 > 596.0 && where_(a, 52).0 < 620.0
+}
+
+test "from inside the tracker itself the view holds still while a dot is dragged" {
+    let a = jagged()
+    shows(mut a, 30)
+    a.on(.Into)
+    a.look_along(1.0)
+    a.on = .Some(1)
+    let p = where_(a, 33)
+    let (x, y) = a.outside(p.0, p.1)
+    a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} })
+    for i in 1..11u64 {
+        a.on(.Move { x: x + i.to_f64() * 3.0, y, mods: ui.Mods {} })
+        a.player.shown = .Some(33)
+        a.look_along(0.016)
+    }
+    let q = a.outside(where_(a, 33).0, where_(a, 33).1)
+    assert std.f64.abs(q.0 - x - 30.0) < 0.01 && std.f64.abs(q.1 - y) < 0.01
+    a.on(.Let)
+    // Then it goes there gently.
+    a.look_along(0.001)
+    let r = a.outside(where_(a, 33).0, where_(a, 33).1)
+    assert std.f64.abs(r.0 - q.0) < 1.0
+    a.look_along(1.0)
+    assert std.f64.abs(a.outside(where_(a, 33).0, where_(a, 33).1).0 - a.wide_at() / 2.0) < 0.01
+}
+
+test "Manual is placed by hand, inside something it goes along, and with Shift it doesn't" {
+    let a = jagged()
+    shows(mut a, 30)
+    a.on(.Into)
+    a.look_along(1.0)
+    for shift in [false, true] {
+        a.on(.Use { tool: .Point })
+        assert a.how() == "It will move with Eye. Shift: on the video itself."
+        a.on(.Press { x: 300.0, y: 200.0, button: .Left, clicks: 1, mods: ui.Mods { shift } })
+        a.on(.Let)
+        a.placed = false
+    }
+    let all = [(o.name.clone(), o.follows) for o in a.h_.now.objects]
+    assert all.contains(("Manual 1", .Some(1))) && all.contains(("Manual 2", .None))
+    shows(mut a, 52)
+    a.on(.Use { tool: .Point })
+    assert a.how().starts_with("Eye isn't on this frame")
+}
+
+test "a stretch of many frames is dragged along fast enough, and all of it draws in a narrow sidebar" {
+    let at: Vec<i64> = [i * 16_667 for i in 0..3000i64]
+    let a = jagged()
+    a.frames = core.Frames { at: move at }
+    a.settings.right = 200.0
+    a.h_.now.objects[0].last = 2999
+    a.paths.put(core.Path.of(1, 0, [.Some(core.Seen { at: core.Pose { x: 400.0 + (f % 300).to_f64(), y: 300.0 }, l: 9.0, t: 9.0, r: 9.0, b: 9.0 }) for f in 0..3000u64]))
+    a.h_.now.objects[0].pins = [core.Pin { frame: f * 2, at: core.Pose { x: 400.0, y: 300.0 }, joins: f % 50 < 30 } for f in 0..1000u64]
+    shows(mut a, 1501)
+    let p = where_(a, 1501)
+    let (x, y) = a.outside(p.0, p.1)
+    a.on(.Press { x, y, button: .Left, clicks: 1, mods: ui.Mods {} })
+    for _ in 0..40u64 { a.on(.Look { x, y, by: 1.2, mods: ui.Mods {} }) }
+    let t = std.perf.now_ns()
+    for i in 1..11u64 { a.on(.Move { x: x + 9.0 * i.to_f64(), y, mods: ui.Mods {} }) }
+    // 4 ms each when this was written.
+    assert (std.perf.now_ns() - t) / 10_000_000 < 60
+    assert a.beside() == 180 && std.f64.abs(where_(a, 1501).0 - p.0 - 90.0 / a.zoom()) < 0.01
+    let d = desked(move a)
+    d.shows()
+}

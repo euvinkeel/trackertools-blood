@@ -57,8 +57,8 @@ pub enum Msg {
     Jev { what: Query }
     /// Something on the setup screen.
     Kit { what: Fitting }
-    /// The AI agents, notes for them, the subjects, the video's projects, and whether the pin here is a guess.
-    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Project { what: Titled }, Guess
+    /// The AI agents, notes for them, the subjects, the video's projects, whether the pin here is a guess, and what of a tracker goes by hand.
+    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Project { what: Titled }, Guess, Mend { what: Mended }
 }
 
 /// Work only the window's loop can do.
@@ -83,6 +83,10 @@ pub enum Msg {
     Thing { id: u64, x: f64, y: f64, sx: f64, sy: f64, moved: bool }
     /// Frame `frame` of a sketch, held `x`, `y` from its point. The frames around it come along.
     Tug { id: u64, frame: u64, x: f64, y: f64, sx: f64, sy: f64, moved: bool }
+    /// Frame `frame` of a tracker, held `x`, `y` from its point. Only that one is put right.
+    Dot { id: u64, frame: u64, x: f64, y: f64, sx: f64, sy: f64, moved: bool }
+    /// An end of a stretch by hand, from frame `from` to `to`, held at `x` on the timeline.
+    Hand { id: u64, from: u64, to: u64, left: bool, x: f64, moved: bool }
     /// A corner of an image: its place when taken, and the mouse then.
     Corner { id: u64, at: core.Pose, x: f64, y: f64 }
     /// Something is followed by hand.
@@ -194,6 +198,7 @@ pub struct App {
     pub held: Option<str> = .None
     pub extra: str = ""
     pub around: Around = Around {}
+    pub mend: Mending = Mending {}
     pub noting: Noting = Noting {}
     pub sub: Annotating = Annotating {}
     pub binder: Binder = Binder {}
@@ -251,6 +256,7 @@ pub fn App.start(mut a: App, move p: core.Project) {
     a.list = Listing {}
     a.tracks = Tracks {}
     a.around = Around {}
+    a.mend = Mending {}
     a.noting = Noting {}
     a.sub = Annotating {}
     a.note = ""
@@ -269,6 +275,7 @@ priv fn App.stuck(a: App, msg: Msg) -> bool {
     if !a.h_.now.objects[i].locked { return false }
     let dial: Option<Dial> = match msg {
         .Delete | .Unpin | .Rub | .Free => return true
+        .Mend { what } => return !(what is .Del)
         .Jev { what } => return a.jevved() is .Some(_) && what.changes()
         .Dial { what, .. } => .Some(what), .Grip { what, .. } => .Some(what), .Undial { what } => .Some(what)
         _ => .None
@@ -355,7 +362,7 @@ pub fn App.do(mut a: App, c: core.Command) -> bool {
     a.h_.do(c, a.frames.len())
 }
 
-/// `Point 3`: the first number no object of that name has.
+/// `Manual 3`: the first number no object of that name has.
 pub fn App.named(a: App, what: str) -> str {
     for n in 1..100000u64 {
         let s = "$what $n"
@@ -366,11 +373,13 @@ pub fn App.named(a: App, what: str) -> str {
     what.clone()
 }
 
-/// Adds an object and selects it.
-pub fn App.add(mut a: App, move o: core.Object) -> u64 {
+/// Adds an object and selects it. Made inside something, it belongs there.
+pub fn App.add(mut a: App, move o: core.Object) -> u64 { a.add_in(move o, a.within) }
+
+/// The same, but it belongs to `up`, or to the video itself.
+fn App.add_in(mut a: App, move o: core.Object, up: Option<u64>) -> u64 {
     let id = a.h_.now.next
-    // Made inside something, it belongs there.
-    if a.within is .Some(up) {
+    if up is .Some(up) {
         if o.tracked() { o.guide = .Some(up) }
         else if o.pins.len() > 0 && a.h_.now.path(a.paths, up, o.pins[0].frame) is .Some(on) { o.follows = .Some(up); o.pins = [core.Pin { frame: o.pins[0].frame, at: on.at.within(o.pins[0].at) }] }
     }
@@ -412,7 +421,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     a.card_before(msg)
     match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Subject { what: .Roll { .. } } | .Reveal => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
-    if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
+    if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete | .Mend { .. } => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
     if a.stuck(msg) { a.note = "It is locked."; return }
     match move msg {
         .Home => if a.home { if !a.name.is_empty() { a.home = false } } else { a.player.rest(); a.asks.push(.Home) }
@@ -460,10 +469,10 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Pan { by } => { a.lens = core.Lens { from: a.lens.from + by * a.lens.each, each: a.lens.each }.settle(a.frames.len(), a.lanes()) }
         .Roll { by } => { let r = a.rows(); a.rolled = std.num.max(r.from + by, 0.0); a.rolled = a.rows().from }
         // While something is followed the picture holds still.
-        .Look { x, y, by, mods } => if a.pulling() is .Some(_) { a.reach_by(by) } else if a.live.on { return } else if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else if a.within is .Some(_) { a.lean_in(x, y, by) } else { let at = a.place(); a.look = a.look.zoom(x - at.0, y - at.1, by).settle(at, a.wide_at(), a.room()) }
+        .Look { x, y, by, mods } => if a.grab is .Dot { .. } { a.mend_by(by) } else if a.pulling() is .Some(_) { a.reach_by(by) } else if a.live.on { return } else if mods.cmd && a.tool is .Paint { a.turn_knob(.Brush, by > 1.0) } else if a.within is .Some(_) { a.lean_in(x, y, by) } else { let at = a.place(); a.look = a.look.zoom(x - at.0, y - at.1, by).settle(at, a.wide_at(), a.room()) }
         .Press { x, y, button, clicks, mods } => if a.w > 0 && ready { a.press(x, y, button, clicks, mods) }
         .Move { x, y, mods } => a.move_to(x, y, mods)
-        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else if was is .Box { x, y } { a.box_end(x, y) } else { let _ = a.h_.let_go(); if was is .Tug { .. } { a.work() } } }
+        .Let => { let was = a.grab; a.grab = .Nothing; if was is .Follow { a.follow_end() } else if was is .Brush { a.brush_end() } else if was is .Box { x, y } { a.box_end(x, y) } else if was is .Dot { id, frame, moved, .. } { a.dot_end(id, frame, moved) } else { let _ = a.h_.let_go(); if was is .Tug { .. } { a.work() } } }
         .Hold { x, y, button } => if ready { a.hold(x, y, button) }
         .Drag { x, y } => a.drag(x, y)
         .Drop => a.drop()
@@ -485,6 +494,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Subject { what } => a.subject_on(move what)
         .Project { what } => a.project_on(move what)
         .Guess => a.guess()
+        .Mend { what } => a.mend_on(what)
         .Install => a.asks.push(.Get { film: false, dots: true })
         .Kit { what } => a.fit_on(what)
         .Retry => a.asks.push(.Retry)
@@ -500,12 +510,13 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Escape => {
             if a.dial_back() { return }
             // One thing at a time: the tool, then what is selected, then one level up.
-            if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else if a.within is .Some(_) { a.leave() } else { a.subject_on(.Shut) } }
+            if a.grab is .Nothing { if !(a.tool is .Select) { a.tool = .Select } else if a.mend.dot is .Some(_) { a.mend.dot = .None } else if a.on is .Some(_) { a.on = .None } else if a.noting.on is .Some(_) { a.noting.on = .None } else if a.within is .Some(_) { a.leave() } else { a.subject_on(.Shut) } }
             // A drag given up leaves everything as it was.
             else { a.h_.cancel(); a.own_pace(); a.live = Live {}; a.paint.stroke = .None; a.grab = .Nothing; a.landing = .Nowhere; a.player.release(); a.work() }
         }
     }
     a.note_after()
+    a.mend_after()
     a.subject_after()
     // What was just folded, or taken away from there, has no row from now on.
     if !a.folded.is_empty() || a.tracks.shut > 0 { a.fit() }
@@ -563,7 +574,7 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
     match a.tool {
         .Point => {
             let f = a.seen()
-            let _ = a.add(core.Object { id: 0, name: a.named("Point"), first: 0, last: a.frames.len() - 1, pins: [core.Pin { frame: f, at: core.Pose { x: px, y: py } }], kind: .Point })
+            let _ = a.add_in(core.Object { id: 0, name: a.named("Manual"), first: 0, last: a.frames.len() - 1, pins: [core.Pin { frame: f, at: core.Pose { x: px, y: py } }], kind: .Point }, if mods.shift { .None } else { a.within })
             a.tool = .Select
             a.placed = true
         }
@@ -572,11 +583,13 @@ priv fn App.press(mut a: App, x: f64, y: f64, button: ui.Button, clicks: u32, mo
         .Pattern | .Jev | .Note => { if a.player.motion is .Play { .. } { a.player.toggle(a.frames, a.speed) }; a.paint.fresh = mods.shift; a.grab = .Box { x: px, y: py } }
         _ => {
             if a.corner(x, y) is .Some(c) { a.h_.hold(); a.grab = .Corner { id: c.0, at: c.1, x: px, y: py }; return }
+            if a.dot_at(x, y) is .Some(f) { a.dot_start(a.on ?? 0, f, px, py, x, y, true); return }
             if a.on is .Some(id) && a.tug_at(id, x, y) is .Some(f) { a.tug_start(id, f, px, py, x, y); return }
             match a.under(px, py) {
                 .Some(id) => {
                     a.on = .Some(id)
                     if a.pulls(id) { a.tug_start(id, a.seen(), px, py, x, y); return }
+                    if a.mends(id) { a.dot_start(id, a.seen(), px, py, x, y, false); return }
                     if a.h_.now.place(a.paths, id, a.seen()) is .Some(s) { a.h_.hold(); a.grab = .Thing { id, x: px - s.at.x, y: py - s.at.y, sx: x, sy: y, moved: false } }
                 }
                 .None => { if clicks == 2 { a.look = core.Look {}; a.lean = core.Look {} } else { a.on = .None; a.noting.on = a.note_edge_at(x, y) } }
@@ -605,6 +618,12 @@ priv fn App.move_to(mut a: App, x: f64, y: f64, mods: ui.Mods) {
             a.grab = .Tug { id, frame, x: dx, y: dy, sx, sy, moved: true }
             a.tug_on()
         }
+        .Dot { id, frame, x: dx, y: dy, sx, sy, moved } => {
+            if !moved && std.f64.abs(x - sx) + std.f64.abs(y - sy) < 4.0 { return }
+            a.grab = .Dot { id, frame, x: dx, y: dy, sx, sy, moved: true }
+            a.dot_on()
+        }
+        .Nothing => { a.mend.lit = a.lit_at(x, y) }
         .Corner { id, at, x: gx, y: gy } => {
             let was = std.f64.sqrt((gx - at.x) * (gx - at.x) + (gy - at.y) * (gy - at.y))
             let now = std.f64.sqrt((px - at.x) * (px - at.x) + (py - at.y) * (py - at.y))
@@ -620,6 +639,7 @@ priv fn App.move_to(mut a: App, x: f64, y: f64, mods: ui.Mods) {
 priv fn App.hold(mut a: App, x: f64, y: f64, button: ui.Button) {
     if !(button is .Left) { return }
     if a.roll_bar(x, y) { a.grab = .Roll { y, from: a.rows().from }; return }
+    if a.hand_at(x, y) is .Some(h) { a.on = .Some(h.0); a.h_.hold(); a.grab = .Hand { id: h.0, from: h.1, to: h.2, left: h.3, x, moved: false }; return }
     if a.rows().hit(a.h_.now, a.lens, x, y) is .Some(h) {
         a.on = .Some(h.0)
         if a.h_.now.index(h.0) is .Some(i) && a.h_.now.objects[i].locked { return }
@@ -637,6 +657,7 @@ priv fn App.drag(mut a: App, x: f64, y: f64) {
     a.tracks.mouse = .Some((x, y))
     match a.grab {
         .Roll { y: y0, from } => { a.rolled = from + (y - y0) * a.rows().all.len().to_f64() * a.rows().each / a.rows_tall(); a.rolled = a.rows().from }
+        .Hand { .. } => a.hand_on(x)
         .Scrub => if !a.flag_rests(x) { a.player.scrub(a.frames, a.frame_at(x)) }
         .Bar { id, grip, at, y: y0, up } => {
             let n = a.frames.len()

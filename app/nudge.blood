@@ -87,11 +87,12 @@ fn App.pulling(a: App) -> Option<(u64, u64, f64, f64)> {
 
 /// The wheel while something is pulled: how far around it comes along.
 fn App.reach_by(mut a: App, by: f64) {
-    let to = a.settings.reach * by
-    a.settings.reach = if by > 1.0 { std.num.min(std.num.max(to, 0.05), REACH) } else if to < 0.045 { 0.0 } else { to }
+    a.settings.reach = reached(a.settings.reach, by)
     a.asks.push(.Settings)
     a.tug_on()
 }
+/// A reach of `now` seconds after a turn of the wheel.
+priv fn reached(now: f64, by: f64) -> f64 { let to = now * by; if by > 1.0 { std.num.min(std.num.max(to, 0.05), REACH) } else if to < 0.045 { 0.0 } else { to } }
 /// Seconds, at most.
 pub const REACH: f64 = 3.0
 
@@ -104,10 +105,14 @@ pub fn App.reach_words(a: App) -> str {
 priv fn reach_note(a: App, mut v: ui.View<Msg>, room: f64) {
     if a.pulling() is .None { return }
     let .Some(m) = a.mouse else { return }
-    let text = "Reach ${a.reach_words()}  ·  wheel"
+    tag(a, mut v, "reach", "Reach ${a.reach_words()}  ·  wheel", m.0 + 18.0, m.1 + 20.0, room)
+}
+
+/// A few words over the picture, moved so that all of them show.
+priv fn tag(a: App, mut v: ui.View<Msg>, key: str, text: str, x: f64, y: f64, room: f64) {
     let long = v.measure_text(text, small()).to_f64() + 18.0
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.stack("reach", ui.Box { style: over, pad: at_pad(std.num.clamp(m.0 + 18.0, 4.0, std.num.max(a.wide_at() - long - 4.0, 4.0)), std.num.clamp(m.1 + 20.0, 4.0, std.num.max(room - 30.0, 4.0))), w: .Hug, h: .Hug }) { mut v =>
+    v.stack(key, ui.Box { style: over, pad: at_pad(std.num.clamp(x, 4.0, std.num.max(a.wide_at() - long - 4.0, 4.0)), std.num.clamp(y, 4.0, std.num.max(room - 30.0, 4.0))), w: .Hug, h: .Hug }) { mut v =>
         v.decorative()
         v.row("note", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 16u8, 0.86)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Hug, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v => v.text("text", text, words(mut v, BRIGHT)) }
     }
@@ -115,12 +120,13 @@ priv fn reach_note(a: App, mut v: ui.View<Msg>, room: f64) {
 
 /// On the timeline: a hill over the frames that come along.
 priv fn hill(a: App, mut c: ui.canvas.Ctx, rows: core.Rows) {
-    let .Some(p) = a.pulling() else { return }
+    let p = a.pulling() ?? (0, 0, 0.0, 0.0)
+    let reach = a.settings.reach * a.frames.rate()
+    if a.grab is .Dot { id, frame, moved: true, .. } && a.mend.reach > 0.0 { p = (id, frame, 0.0, 0.0); reach = a.mend.reach * a.frames.rate() }
     let .Some(i) = a.h_.now.index(p.0) else { return }
     let .Some(row) = rows.row(i) else { return }
     let foot = rows.y(row) - HEAD + rows.each - 4.0
     let top = rows.each - 8.0
-    let reach = a.settings.reach * a.frames.rate()
     let mid = p.1.to_f64() + 0.5
     let was = (a.lens.x(mid - reach - 1.0), foot)
     for k in 1..49u64 {

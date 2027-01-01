@@ -81,8 +81,7 @@ pub fn App.brush_end(mut a: App) {
         let all = strokes.clone()
         all.push(b.clone())
         // A correction made by hand on this frame gives way to the new paint.
-        let pins: Vec<core.Pin> = []
-        for p in a.h_.now.objects[i].pins { if p.frame != b.frame { pins.push(p) } }
+        let pins = core.unpinned(a.h_.now.objects[i].pins, b.frame, b.frame)
         let _ = a.do(.Remake { id, kind: .Paint { strokes: move all, dots }, first: std.num.min(a.h_.now.objects[i].first, b.frame), last: std.num.max(a.h_.now.objects[i].last, b.frame), pins: move pins })
     } else {
         let (first, last) = a.reach(b.frame)

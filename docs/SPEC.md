@@ -111,7 +111,7 @@ This is the part that has to feel great, so it comes first. DaVinci Resolve is t
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ▣ Open │ Select Sketch Paint Pattern Point Media │ a hint       ▣ │
+│ ▣ Open │ Select Sketch Paint Pattern Manual Media │ a hint      ▣ │
 ├────────────┬──────────────────────────────────────┬──────────────┤
 │ Video      │                                      │ Sketch 1     │
 │ ├ Sketch 1 │               video                  │ Delay    ──●─│
@@ -149,7 +149,7 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | Space, or J K L | Play, or shuttle |
 | Q / E, or , and . | Slower and faster, also while following something |
 | Left / Right, with Shift | Step a frame, or ten |
-| S / P / T / G / D / M | Sketch / Paint / Pattern / Jev / Point / Media |
+| S / P / T / G / D / M | Sketch / Paint / Pattern / Jev / Manual / Media |
 | [ and ], or Ctrl+wheel | Brush size |
 | F2 | Rename |
 | Tab, Enter, or a double click | Go inside the object |
@@ -178,12 +178,12 @@ Everything on the timeline is an object: a bar with a start, an end, and a posit
 | **Paint** | Something you painted over | CoTracker |
 | **Pattern** | Something that looks the same each time, like a cursor or a logo | Matching its pixels |
 | **Jev** | Something you showed on a few frames | Jev, an AI model, looking where your sketch says |
-| **Point** | A dot you place by hand | Your keys, smoothly joined |
+| **Manual** | A dot you place by hand | Your keys, smoothly joined |
 | **Media** | An image, GIF or video | Placed by hand, or follows another object |
 
 - Press M to add Media. (Blood can't take files dropped on a window on Windows yet.) Drag a bar to move it, drag an end to trim it. Ends snap to the playhead and to other bars.
 - **Any object can follow any other.** Drag a logo's bar onto "Car" and the logo sticks to the car. This one rule replaces the Rust app's subjects, members, layers and nested views.
-- **You can always correct by hand.** Drag any object on the video to pin it on that frame. The path bends to pass through the pin. A sketch is pulled instead (section 6).
+- **You can always correct by hand.** Drag any object on the video to pin it on that frame. The path of a Manual dot or an image bends to pass through the pin. On a tracker only that frame changes: drag the thing, or any dot of its path, and the wheel brings neighbours along. What goes by hand is a bright strip on its bar. Drag an end of the strip and everything inside goes by hand, smoothly from pin to pin. A sketch is pulled instead (section 6).
 
 ```
 Project { video, objects, in, out }
@@ -328,7 +328,7 @@ tt pin   clip.ttp --object car --frame 240 --at 812,440
 tt track clip.ttp --object car
 ```
 
-**What was built.** `tt-mcp` offers the same work as 17 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
+**What was built.** `tt-mcp` offers the same work as 18 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
 
 **Working together.** You and several agents can be in one project. Everything here goes through the project's folder, there is no server.
 

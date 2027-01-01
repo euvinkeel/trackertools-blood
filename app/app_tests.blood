@@ -302,7 +302,7 @@ test "Ctrl+C copies the selected object's motion, and says how much of it was se
     press(mut s, .Char { ch: 99 }, ui.Mods { cmd: true })
     assert s.a.asks.contains(Ask.Copy)
     let assert .Some(m) = s.a.motion("C:/clips/a.mp4")
-    assert m.0.contains("trackertools-motion") && m.1.contains("Point 1") && !m.1.contains("not seen")
+    assert m.0.contains("trackertools-motion") && m.1.contains("Manual 1") && !m.1.contains("not seen")
 }
 
 test "after a sharp picture, a jump asks for the proxy's pictures again" {

@@ -34,8 +34,7 @@ pub fn App.box_end(mut a: App, x: f64, y: f64) {
 
 priv fn App.look_again(mut a: App, id: u64, looks: Vec<core.Example>, first: u64, last: u64) {
     let .Some(i) = a.h_.now.index(id) else { return }
-    let pins: Vec<core.Pin> = []
-    for p in a.h_.now.objects[i].pins { if p.frame != a.seen() { pins.push(p) } }
+    let pins = core.unpinned(a.h_.now.objects[i].pins, a.seen(), a.seen())
     let _ = a.do(.Remake { id, kind: .Pattern { looks: looks.clone() }, first, last, pins: move pins })
     a.work()
 }

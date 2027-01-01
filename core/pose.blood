@@ -106,3 +106,40 @@ pub fn pin_in(mut pins: Vec<Pin>, p: Pin) {
     pins.push(p)
     pins.sort_by { a, b => a.frame.cmp(b.frame) }
 }
+
+/// Every stretch of frames that goes by hand: its first frame and its last. Those without a frame between them are one.
+pub fn hands(pins: [Pin]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..pins.len {
+        let n = out.len()
+        let f = pins[i].frame
+        if n > 0 && (pins[i - 1].joins || f == out[n - 1].1 + 1) { out[n - 1].1 = f } else { out.push((f, f)) }
+    }
+    out
+}
+
+/// The pins without those from `from` to `to`. A stretch by hand that loses its end ends one pin sooner.
+pub fn unpinned(pins: [Pin], from: u64, to: u64) -> Vec<Pin> {
+    let left: Vec<Pin> = []
+    for k in pins {
+        if k.frame < from || k.frame > to { left.push(k); continue }
+        if !k.joins && !left.is_empty() && left[left.len() - 1].joins { left[left.len() - 1].joins = false }
+    }
+    left
+}
+
+/// The pins with the frames from `from` to `to` given back to the tracker. A stretch by hand that goes on before or after them gets an end there, where it was.
+pub fn given_back(pins: [Pin], from: u64, to: u64) -> Vec<Pin> {
+    let all = pins.to_vec()
+    let ends: Vec<u64> = [to + 1]
+    if from > 0 { ends.push(from - 1) }
+    for f in ends {
+        let .Some(h) = taken_over(pins, f) else { continue }
+        if pins[h.0].frame != f && between(pins[h.0..h.1], f.to_f64()) is .Some(at) { pin_in(mut all, Pin { frame: f, at, guess: guessed(pins[h.0..h.1], f), joins: f > to }) }
+    }
+    let left: Vec<Pin> = []
+    for k in all { if k.frame < from { left.push(k) } }
+    if !left.is_empty() { left[left.len() - 1].joins = false }
+    for k in all { if k.frame > to { left.push(k) } }
+    left
+}

@@ -1,0 +1,37 @@
+namespace core
+
+priv fn put(f: u64, x: f64, joins: bool = false) -> Pin { Pin { frame: f, at: Pose { x }, joins } }
+priv fn by(pins: [Pin], f: u64) -> Option<f64> { let .Some(h) = taken_over(pins, f) else { return .None }; if between(pins[h.0..h.1], f.to_f64()) is .Some(p) { .Some(p.x) } else { .None } }
+
+test "what goes by hand comes as stretches, and neighbours are one" {
+    assert hands([]).is_empty()
+    assert hands([put(3, 0.0), put(4, 0.0), put(9, 0.0, true), put(20, 0.0), put(21, 0.0), put(23, 0.0)]) == [(3, 4), (9, 21), (23, 23)]
+}
+
+test "frames given back in the middle of a stretch cut it in two, and nothing else moves far" {
+    let pins = [put(2, 5.0), put(10, 100.0, true), put(20, 200.0, true), put(30, 300.0), put(40, 7.0)]
+    let cut = given_back(pins, 14, 15)
+    assert hands(cut) == [(2, 2), (10, 13), (16, 30), (40, 40)]
+    assert by(cut, 14) is .None && by(cut, 15) is .None && by(cut, 13) == by(pins, 13) && by(cut, 16) == by(pins, 16) && by(cut, 20) == .Some(200.0)
+    // At a pin, over an end, and all of it.
+    assert hands(given_back(pins, 20, 20)) == [(2, 2), (10, 19), (21, 30), (40, 40)]
+    assert hands(given_back(pins, 25, 35)) == [(2, 2), (10, 24), (40, 40)]
+    assert hands(given_back(pins, 10, 30)) == [(2, 2), (40, 40)]
+    assert hands(given_back(pins, 0, 99)).is_empty()
+    // Where the tracker counts already, nothing changes.
+    assert given_back(pins, 5, 7) == pins.to_vec()
+}
+
+test "a stretch that loses its last pin doesn't reach out to the next one" {
+    assert hands(unpinned([put(1, 0.0, true), put(5, 0.0), put(9, 0.0)], 5, 5)) == [(1, 1), (9, 9)]
+    assert hands(unpinned([put(1, 0.0, true), put(5, 0.0, true), put(9, 0.0)], 5, 5)) == [(1, 9)]
+}
+
+test "giving frames back is a step of its own, and only for something tracked" {
+    let h = History {}
+    assert h.do(.Add { object: Object { id: 0, name: "j", last: 49, pins: [put(10, 1.0, true), put(20, 2.0)], kind: .Jev { looks: [], ask: Asking {} } } }, 50)
+    assert h.do(.GiveBack { id: 1, from: 12, to: 13 }, 50) && h.now.objects[0].pins.len() == 4
+    assert h.undo() && h.now.objects[0].pins.len() == 2
+    assert h.do(.Add { object: Object { id: 0, name: "m", last: 49, pins: [put(10, 1.0)], kind: .Point } }, 50)
+    assert !h.do(.GiveBack { id: 2, from: 10, to: 10 }, 50)
+}

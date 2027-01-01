@@ -18,6 +18,8 @@ namespace core
     SetPins { id: u64, pins: Vec<Pin> }, DropPins { id: u64, from: u64, to: u64 }
     /// For something tracked: whether the way from each pin in these frames to the next one goes by hand.
     Join { id: u64, from: u64, to: u64, on: bool }
+    /// For something tracked: these frames go by the tracker again, also in the middle of a stretch by hand.
+    GiveBack { id: u64, from: u64, to: u64 }
     /// Follows `on` from now on. `pins` are its own pins, measured from `on`.
     Follow { id: u64, on: Option<u64>, pins: Vec<Pin> }
     /// Puts something tracked inside another object.
@@ -114,15 +116,15 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         .DropPin { id, frame } => return p.after(.DropPins { id, from: frame, to: frame }, count)
         .DropPins { id, from, to } => {
             let .Some(i) = p.index(id) else { return .None }
-            let left: Vec<Pin> = []
-            for k in p.objects[i].pins {
-                if k.frame < from || k.frame > to { left.push(k); continue }
-                // A stretch by hand that loses its end ends one pin sooner.
-                if !k.joins && !left.is_empty() && left[left.len() - 1].joins { left[left.len() - 1].joins = false }
-            }
+            let left = unpinned(p.objects[i].pins, from, to)
             // Something placed by hand needs a place.
             if left.is_empty() && !p.objects[i].tracked() { return .None }
             q.objects[i].pins = move left
+        }
+        .GiveBack { id, from, to } => {
+            let .Some(i) = p.index(id) else { return .None }
+            if !p.objects[i].tracked() { return .None }
+            q.objects[i].pins = given_back(p.objects[i].pins, from, to)
         }
         .Follow { id, on, pins } => {
             let .Some(i) = p.index(id) else { return .None }

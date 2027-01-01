@@ -3,6 +3,14 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.18, 2026-12-31
+
+- Put a tracker right, frame by frame: select it and drag any dot of its path. Only that frame changes. Turn the wheel while you drag to bring the frames around it along.
+- What goes by hand is a bright strip on the tracker's bar. Drag an end of it, and everything inside goes by hand. "Back to the tracker" gives it back.
+- Point is called Manual now. Nothing else about it changed.
+- Agents work faster: they can send many steps in one call.
+- Agents check a path as if the camera were locked on the thing, and know that games and recordings whip round.
+
 ## 0.17, 2026-12-31
 
 - Subjects: give what you track a name, in the list under the tree. Its annotation holds your notes, sketches, trackers and pictures of it together.

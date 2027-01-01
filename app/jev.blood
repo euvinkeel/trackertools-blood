@@ -157,8 +157,7 @@ fn App.jev_again(mut a: App, id: u64, looks: Vec<core.Example>, ask: core.Asking
     let .Some(i) = a.h_.now.index(id) else { return }
     let (first, last) = (std.num.min(a.h_.now.objects[i].first, ask.from), std.num.max(a.h_.now.objects[i].last, ask.to))
     for e in looks { first = std.num.min(first, e.frame); last = std.num.max(last, e.frame) }
-    let pins: Vec<core.Pin> = []
-    for p in a.h_.now.objects[i].pins { if off != .Some(p.frame) { pins.push(p) } }
+    let pins = if off is .Some(f) { core.unpinned(a.h_.now.objects[i].pins, f, f) } else { a.h_.now.objects[i].pins.clone() }
     let _ = a.do(.Remake { id, kind: .Jev { looks: looks.clone(), ask }, first, last, pins: move pins })
     a.jev_paths()
 }

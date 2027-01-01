@@ -111,3 +111,14 @@ test "inside a sketch its settings are there without selecting it, and what is f
     a.on(.Dial { what: .Steady, to: 0.1 })
     assert a.note == "It is locked."
 }
+
+test "from inside a sketch the view holds still while that sketch is pulled" {
+    let a = drawn_by_hand()
+    a.on(.Into)
+    a.look_along(1.0)
+    a.on = .Some(1)
+    let p = spot(a, 100)
+    take_hold(mut a, p.0, p.1)
+    for i in 1..11u64 { a.on(.Move { x: p.0, y: p.1 + i.to_f64() * 4.0, mods: ui.Mods {} }); a.look_along(0.016) }
+    assert std.f64.abs(spot(a, 100).1 - p.1 - 40.0) < 1.5
+}

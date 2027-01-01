@@ -19,6 +19,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             crumbs(a, mut v)
             annotating(a, mut v)
             reach_note(a, mut v, room)
+            dot_note(a, mut v, room)
         } else {
             v.stack("hello", ui.Box { pad: at_pad(24.0, 20.0), ..all }) { mut v =>
                 v.text("hint", if a.trouble is .Some(why) { why.clone() } else if a.name.is_empty() { "Open a video: Ctrl+O" } else { "Opening ${a.name}" }, v.style(ui.Style { color: .Some(grey(150u8)), font: ui.Font.sized(15.0, 0u8) }))
@@ -32,8 +33,10 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             .Wheel { dy, .. } => .Send(.Look { x, y, by: if dy < 0.0 { 1.2 } else { 1.0 / 1.2 }, mods: e.mods })
             .Down { .. } | .Move if a.on_draft(x, y) => .Pass
             .Down { button, clicks } => .Send(.Press { x, y, button, clicks, mods: e.mods })
-            .Move => if a.tool is .Select && a.grab is .Nothing { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
+            .Move => if a.tool is .Select && a.grab is .Nothing && a.lit_at(x, y) == a.mend.lit { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
             .Up { .. } | .Cancel => .Send(.Let)
+            // Nothing is near the mouse any more.
+            .Leave => if a.mend.lit is .Some(_) { .Send(.Move { x: -999.0, y: -999.0, mods: e.mods }) } else { .Pass }
             _ => .Pass
         }
     }
@@ -104,7 +107,8 @@ priv fn images(a: App, mut v: ui.View<Msg>) {
 priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
     let f = a.seen()
     let all = ui.Size { w: a.wide_at().to_f32(), h: room.to_f32() }
-    if a.on is .Some(id) && a.drawn(id) {
+    if a.on is .Some(id) && a.drawn(id) && a.mends(id) { dot_path(a, mut v, id, all) }
+    else if a.on is .Some(id) && a.drawn(id) {
         v.canvas("path", all) { mut c, _ =>
             let ink = tint(id)
             let was: Option<(f64, f64)> = .None
@@ -144,7 +148,7 @@ priv fn marks(a: App, mut v: ui.View<Msg>, room: f64) {
                         if s.r + s.l > 0.0 && (on || o.tracked()) {
                             let q = if o.tracked() { corners(core.Seen { at: core.Pose { x: s.at.x, y: s.at.y }, ..s }) } else { corners(s) }
                             // Found is a line, hidden is dashed, and where Jev guessed it to be is dotted.
-                            let (dash, part): (f32, f32) = if a.guessed(o.id, f) { (5.0, 0.35) } else if s.sure { (0.0, 1.0) } else { (8.0, 0.5) }
+                            let (dash, part): (f32, f32) = if a.guessed(o.id, f) && !o.placed(f) { (5.0, 0.35) } else if s.sure { (0.0, 1.0) } else { (8.0, 0.5) }
                             let line = ui.canvas.StrokeStyle { width: if on { 1.75 } else { 1.0 }, ink: ink.with_alpha((if on { 1.0f32 } else { 0.7 }) * soft), dash_period: dash, dash_duty: part, caps: if dash == 0.0 { 0u32 } else { ui.CAP_DASH } }
                             for i in 0..4u64 {
                                 let p = a.outside(q[i].0, q[i].1)

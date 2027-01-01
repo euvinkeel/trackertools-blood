@@ -92,13 +92,14 @@ fn App.put_between(mut a: App, id: u64, on: Option<u64>, before: Option<u64>) {
 priv fn App.on_bar(a: App) -> Option<(u64, core.Grip)> {
     match a.grab {
         .Bar { id, grip, .. } => .Some((id, grip))
-        .Nothing => if a.tracks.mouse is .Some(m) && m.0 >= 0.0 && !a.roll_bar(m.0, m.1) { a.rows().hit(a.h_.now, a.lens, m.0, m.1) } else { .None }
+        .Nothing => if a.tracks.mouse is .Some(m) && m.0 >= 0.0 && !a.roll_bar(m.0, m.1) { if a.hand_at(m.0, m.1) is .Some(h) { .Some((h.0, core.Grip.Body)) } else { a.rows().hit(a.h_.now, a.lens, m.0, m.1) } } else { .None }
         _ => .None
     }
 }
 
 /// Is the mouse on an end that can be dragged?
 pub fn App.on_end(a: App) -> bool {
+    if a.grab is .Hand { .. } || a.grab is .Nothing && a.tracks.mouse is .Some(m) && a.hand_at(m.0, m.1) is .Some(_) { return true }
     let .Some(h) = a.on_bar() else { return false }
     if h.1 is .Body { return false }
     if a.h_.now.index(h.0) is .Some(i) { !a.h_.now.objects[i].locked } else { false }
@@ -337,7 +338,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
     v.stack("rows", ui.Box { pad: at_pad(0.0, HEAD), w: .Hug, h: .Hug }) { mut v =>
         v.stack("area", ui.Box { style: clip, w: .Fixed { pt: area.w }, h: .Fixed { pt: area.h } }) { mut v =>
             if a.h_.now.objects.is_empty() {
-                v.row("empty", ui.Box { pad: at_pad(10.0, 0.0), w: .Hug, h: .Fixed { pt: rows.each.to_f32() }, align: .Center }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, G for Jev, D for a point, M for an image.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
+                v.row("empty", ui.Box { pad: at_pad(10.0, 0.0), w: .Hug, h: .Fixed { pt: rows.each.to_f32() }, align: .Center }) { mut v => v.text("hint", "Nothing here yet. Press S to sketch, P to paint, T to box a pattern, G for Jev, D to place by hand, M for an image.", v.style(ui.Style { color: .Some(grey(110u8)), font: small() })) }
             }
             for row in from..end {
                 let i = rows.all[row]
@@ -358,6 +359,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
                 if x > -30_000.0 && long < 60_000.0 { v.stack("strip", ui.Box { pad: at_pad(x, rows.y(from) - HEAD), w: .Hug, h: .Hug }) { mut v => v.image("strip", ui.Size { w: long.to_f32(), h: (rows.each * s.rows.len().to_f64()).to_f32() }, ui.ImageId.external(MOVES)) } }
             }
             guesses(a, mut v, rows, from, end)
+            strips(a, mut v, rows, from, end)
             glowing(a, mut v, rows, from, end)
             for row in from..end {
                 let i = rows.all[row]
@@ -379,7 +381,7 @@ priv fn bars(a: App, mut v: ui.View<Msg>) {
             asked(a, mut v, rows, from, end)
             pins(a, mut v, rows, from, end)
             guests_at(a, mut v, rows, from, end)
-            if a.pulling() is .Some(_) { v.canvas("hill", area) { mut c, _ => hill(a, mut c, rows) } }
+            if a.pulling() is .Some(_) || a.grab is .Dot { .. } { v.canvas("hill", area) { mut c, _ => hill(a, mut c, rows) } }
             // Both ends of the bar under the mouse can be dragged; the one it is on is bright.
             if over is .Some(h) && held is .None && a.h_.now.index(h.0) is .Some(i) && !a.h_.now.objects[i].locked && rows.row(i) is .Some(row) {
                 let (l, r) = a.ends(i)
@@ -444,6 +446,8 @@ fn App.pin_marks(a: App, rows: core.Rows, from: u64, end: u64, near: f64) -> Vec
             .Jev { looks, .. } => for e in looks { a.mark(mut at, e.frame, y, light, near) }
             _ => {}
         }
+        // What goes by hand has a strip of its own.
+        if a.mends(a.h_.now.objects[i].id) { continue }
         // Something that never moves has one pin, which says nothing, unless it is a guess.
         let some = a.h_.now.objects[i].pins.len()
         let placed = !a.h_.now.objects[i].tracked()
