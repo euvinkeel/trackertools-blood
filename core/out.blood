@@ -26,7 +26,7 @@ priv fn short(v: f64, digits: u64) -> str { let p = std.f64.pow(10.0, digits.to_
 pub fn Project.track(p: Project, paths: Paths, id: u64) -> Vec<(u64, Seen)> {
     let out: Vec<(u64, Seen)> = []
     let .Some(i) = p.index(id) else { return out }
-    for f in p.objects[i].first..p.objects[i].last + 1 { if p.place(paths, id, f) is .Some(s) && s.sure { out.push((f, s)) } }
+    for f in p.objects[i].first..p.objects[i].last + 1 { if p.place(paths, id, f) is .Some(s) && (s.sure || p.objects[i].placed(f)) { out.push((f, s)) } }
     out
 }
 

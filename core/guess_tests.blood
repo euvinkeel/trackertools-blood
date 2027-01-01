@@ -16,3 +16,14 @@ test "a guess stays one when its bar is moved, and when it is put inside somethi
     let off = on.after(c, 200) ?? on
     assert off.objects[off.index(1) ?? 0].pins[0].guess
 }
+
+test "what somebody worked out is exported, what a tracker was unsure of isn't" {
+    let p = Project {}.after(.Add { object: Object { id: 0, name: "t", last: 5, kind: .Pattern { looks: [] } } }, 6) ?? Project {}
+    let paths = Paths {}
+    paths.put(Path.of(1, 0, [.Some(Seen { at: Pose { x: 1.0 } }), .Some(Seen { at: Pose { x: 2.0 }, sure: false }), .None, .None, .None, .None]))
+    assert [k.0 for k in p.track(paths, 1)] == [0]
+    let q = p.after(.SetPins { id: 1, pins: [Pin { frame: 2, at: Pose { x: 3.0 }, guess: true, joins: true }, Pin { frame: 4, at: Pose { x: -9.0 }, guess: true }] }, 6) ?? p
+    assert [k.0 for k in q.track(paths, 1)] == [0, 2, 3, 4]
+    let hand = by_hand([Pin { frame: 20, at: Pose {} }, Pin { frame: 40, at: Pose { x: 9.0 }, guess: true }])
+    assert hand.track(paths, 1).len() == 81
+}

@@ -106,6 +106,9 @@ namespace core
 
 pub fn Object.there(o: Object, f: u64) -> bool { f >= o.first && f <= o.last }
 
+/// Does its place on `f` come from somebody's own pins, and not from a tracker? Such a place counts, even where it is only worked out.
+pub fn Object.placed(o: Object, f: u64) -> bool { !o.tracked() || taken_over(o.pins, f) is .Some(_) }
+
 /// Measured from the video, so its path can't slide along the timeline.
 pub fn Object.tracked(o: Object) -> bool { match o.kind { .Point => false, .Media { .. } => false, _ => true } }
 

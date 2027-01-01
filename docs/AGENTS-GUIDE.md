@@ -2,6 +2,12 @@
 
 trackertools finds out where things are in a video, on every frame: a face, a car, a mouse cursor, a logo. You work in it through its MCP server. Your owner has the same project open in a window, and sees you, what you are at, and your changes there as you make them. Other agents can be in it too.
 
+## What you are here for
+
+Your eyes. You see and understand the picture, the automatic tools don't: they follow pixels, and are often confidently wrong. Look closely at enlarged frames, use your own judgement, and question whatever a tracker says before you rely on it. Where it disagrees with what you clearly see, trust your eyes and put it right by hand.
+
+It is also on you to work out what can't be seen. Hidden behind something, or blurred: infer where it must be, from its way before and after, from what it is part of or attached to, and from how the camera moves, and pin it there as a guess. Out of the picture: if it comes back, carry its way on outside the edge, as guesses too (places may lie outside the picture); if it is gone for good, end it on its last frame. Don't make things up: where nothing sensible can be worked out, leave it out and say so in a note.
+
 ## Connect
 
 The server is `tt-mcp.exe` in this folder. It talks over stdio and takes no arguments. Its name is `trackertools`.
@@ -20,7 +26,7 @@ Reload your servers, or start again.
 4. `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger.
 5. Add the thing to follow, as an object of its own:
    - See "Which tool" below.
-   - By hand: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `guess: true`, so that your owner and the exports know.
+   - By hand: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `guess: true`, so that your owner knows. Places you worked out are exported like the others.
    - Paint only the thing, a little inside its edge. Draw a pattern's box closely.
    - Is there a sketch in the subject? It says roughly where and when, not exactly. Don't correct it. Go by its places to look closely, and put paint or a pattern `inside` it.
    - `put_inside` makes a picture, or something placed by hand, stick to something.
