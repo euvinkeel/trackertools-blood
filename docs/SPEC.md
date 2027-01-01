@@ -30,7 +30,7 @@ ECS pays off with many thousands of objects changing every frame. You have tens.
 | Piece | Why | How it's contained |
 |---|---|---|
 | FFmpeg | Reads every video format. The Rust app uses it too. | A separate program. Blood starts it and reads its output. |
-| CoTracker | Our program for it is Blood (`track/brain`). The network itself runs on Microsoft's ONNX Runtime and DirectML, two DLLs. The older one, in Python with PyTorch, is still there. | A separate program behind one small protocol, the same for both. |
+| CoTracker | Our program for it is Blood (`track/brain`). The network itself runs on Microsoft's ONNX Runtime, with DirectML on Windows, and with WebGPU and CoreML on a Mac. The older one, in Python with PyTorch, is still there. | A separate program behind one small protocol, the same for both. |
 
 ---
 
@@ -377,15 +377,17 @@ The file isn't signed, so Windows may warn about it the first time.
 
 One code for both. What the systems call differently is in `core/system.blood` (names, paths, keys) and in `win` (everything the system is asked for), and the rest of the app doesn't know which one it is on. Macs with Apple's chip and macOS 15 or later.
 
-- **The app** is `trackertools.app`, 3 MB as a zip. The program for agents and their guide lie inside it, in the same form as in the one file for Windows, and are put into the data folder the same way.
+- **The app** is `trackertools.app`, 4 MB as a zip. The other programs, CoTracker's graphs and the guide for agents lie inside it, in the same form as in the one file for Windows, and are put into the data folder the same way.
 - **The data folder** is `~/Library/Application Support/trackertools-blood`.
 - **FFmpeg** is the one on PATH or in Homebrew's folder, or else 9.1 from Martin Riedl (57 MB), signed by him.
-- **CoTracker** isn't there yet. Painting works, and is kept, but isn't followed. Setup, the paint settings and the tool for agents say so, and nothing is downloaded for it.
+- **CoTracker** is the same program, on Microsoft's ONNX Runtime for Macs (24 MB) and Meta's weights. The dots are solved on the graphics chip, through WebGPU. The pictures are looked at by Apple's Neural Engine, through CoreML, which is four times as fast and leaves the graphics chip alone. The same button gets it all.
 - The app has no signature from Apple, so a Mac asks before it opens it the first time.
 
-**[measured, on an M4 Pro]** 300 random jumps in each of five clips, among them one with gaps, one cut in the middle and one in 4K: no wrong picture. A jump took 1 to 3 ms on average. Proxies were built at 993 frames a second in 1080p60 and at 332 in 4K60. With a made-up user folder and no FFmpeg, setup took 12 seconds.
+**[measured, on an M4 Pro]** 300 random jumps in each of five clips, among them one with gaps, one cut in the middle and one in 4K: no wrong picture. A jump took 1 to 3 ms on average. Proxies were built at 993 frames a second in 1080p60 and at 332 in 4K60. With a made-up user folder and no FFmpeg, FFmpeg was there after 15 seconds, and all 183 MB in under a minute. A download that was cut off went on where it was.
 
-Not tried, because it would take over the owner's screen or speakers: a real window, the real trackpad, real file windows, dragging from the Finder, and sound by ear.
+**[measured, paint on an M4 Pro]** In 720p: 20 frames a second with 100 dots, 16 with 195, 10 with 205 (solved in two groups), 3 with 819. A thing that hides takes longer, because it is searched for. The graphics chip was about 60% busy, and CoTracker took about 700 MB of memory. On the same clip, the result was within 0.04 pixels of Windows' graph on the processor for half of the frames, and within 0.18 for all where it was sure.
+
+Not tried, because it would take over the owner's screen or speakers: a real window, and how smooth it stays while paint is followed; the real trackpad, real file windows, Show in Finder, dragging from the Finder, and sound by ear. Not tried either: other Macs than the M4 Pro.
 
 ---
 

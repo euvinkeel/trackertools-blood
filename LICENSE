@@ -5,6 +5,7 @@ trackertools is under the MIT License below, except for the parts that come from
     track/brain/make.py
     track/brain/look.onnx
     track/brain/solve.onnx
+    track/brain/solve-mac.onnx
 
 Those are under CC BY-NC 4.0, see track/LICENSE-cotracker.md: credit Meta, and no commercial use.
 The same goes for the weights, which the app downloads from Meta's own page. They aren't in here.

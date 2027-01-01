@@ -15,6 +15,10 @@ fn film() -> Vec<File> { if core.on_mac() { ffmpeg_mac() } else { [ffmpeg()] } }
 fn runtime() -> File { File { url: "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl", size: 25_111_930, sum: "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614" } }
 /// Microsoft's C++ runtime, which ONNX Runtime needs. Beside it, nothing has to be installed in Windows.
 fn cpp() -> File { File { url: "https://files.pythonhosted.org/packages/98/33/be9ef68901200813fc174a06758b4ae48ca4eb58fa783280dd879d5fd048/msvc_runtime-14.51.36231-cp312-cp312-win_amd64.whl", size: 2_052_033, sum: "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222" } }
+/// The same for a Mac: ONNX Runtime with WebGPU, which works on the graphics chip, and CoreML. It needs nothing else.
+fn runtime_mac() -> File { File { url: "https://files.pythonhosted.org/packages/19/73/b087b915380a99c8fe84959799d7b7bff0fa03c13b886906f775fc8e1f18/onnxruntime_webgpu-1.27.0-cp313-cp313-macosx_14_0_arm64.whl", size: 24_082_339, sum: "3f4d31350f9dc2c9b03b395c14c80cd95969522c9a6f27b59896916a959c3a18" } }
+/// What runs CoTracker, without Meta's file.
+fn engine() -> Vec<File> { if core.on_mac() { [runtime_mac()] } else { [runtime(), cpp()] } }
 /// Meta's own file.
 fn weights() -> File { File { url: "https://huggingface.co/facebook/cotracker3/resolve/bf55ea50d4390e1820a267f131cd6587240fb2c5/scaled_online.pth", size: track.WEIGHTS_SIZE, sum: "205d34789f19699d64b22cf93f9b697f15f28d4025240e31532e504109837218" } }
 
@@ -23,4 +27,8 @@ fn File.called(f: File) -> str { let all = f.url.split("/"); all[all.len() - 1].
 
 /// Megabytes, as shown to people.
 pub fn mb(bytes: u64) -> u64 { (bytes + 500_000) / 1_000_000 }
-pub fn part_size(p: Part) -> u64 { match p { .Film => { let all: u64 = 0; for f in film() { all += f.size }; all }, .Dots => runtime().size + cpp().size + weights().size } }
+pub fn part_size(p: Part) -> u64 {
+    let all: u64 = match p { .Film => 0, .Dots => weights().size }
+    for f in match p { .Film => film(), .Dots => engine() } { all += f.size }
+    all
+}

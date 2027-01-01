@@ -13,7 +13,7 @@ pub fn main() -> u8 {
         defer { let _ = std.sync.Mutex.into_inner(move box) }
         try {
             let config = mcp.Session.Config.new("trackertools", "0.1.0")
-            config.instructions = .Some(if track.made() { ABOUT } else { "$ABOUT\n\n${track.NOT_MADE} Use patterns and points." })
+            config.instructions = .Some(ABOUT)
             let session = mcp.Session.new(move config, mcp.Catalog.new(tools: hands()?)?)?
             let runner = mcp.stdio.Runner.new()
             let desk = Desk { root: root.clone() }

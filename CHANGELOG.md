@@ -5,7 +5,7 @@ The numbers go on from 0.5, the last one of the old app.
 
 ## 0.17, 2026-12-31
 
-- There is an app for Macs with Apple's chip. Everything works there but following paint: CoTracker doesn't run on a Mac yet.
+- There is an app for Macs with Apple's chip. Setup gets FFmpeg and CoTracker with the same one button, 183 MB in all.
 - On a Mac's trackpad two fingers move the picture, and zoom it with Cmd. On the timeline they move along, and zoom up and down.
 
 ## 0.16, 2026-12-31

@@ -21,13 +21,15 @@ test "Blood's CoTracker is used once all of it is there, else Python's" {
         assert !h.there()
         leave(h.weights, "abcd")?
         assert h.brain() == .Some(.Python)
-        for f in ["look", "solve", "match"] { leave("$dir/app/track/brain/$f.onnx", "")? }
+        for f in graphs() { leave("$dir/app/track/brain/$f.onnx", "")? }
         leave("$dir/app/${core.program("tt-brain")}", "")?
         // What is installed goes on working. A new install gets Blood's.
-        assert h.brain() == .Some(.Python) && h.download() == "27 MB"
-        leave("$dir/data/cotracker/runtime/onnxruntime.dll", "")?
-        assert h.brain() == .Some(.Python)
-        for f in ["DirectML", "msvcp140", "msvcp140_1", "vcruntime140", "vcruntime140_1"] { leave("$dir/data/cotracker/runtime/$f.dll", "")? }
+        assert h.brain() == .Some(.Python) && h.download() == (if core.on_mac() { "24 MB" } else { "27 MB" })
+        let parts: Vec<str> = if core.on_mac() { ["libonnxruntime.dylib"] } else { ["onnxruntime.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] }
+        for f in parts {
+            assert h.brain() == .Some(.Python)
+            leave("$dir/data/cotracker/runtime/$f", "")?
+        }
         assert h.download() == "0 MB"
         assert h.brain() == .Some(.Blood) && h.command(.Blood)[0] == "$dir/app/${core.program("tt-brain")}"
         assert (Home { force: .Some(.Python), ..h.clone() }).brain() == .Some(.Python)
@@ -42,7 +44,7 @@ test "what came packed in the app is found in the data folder" {
         defer std.r#test.TempDir.close_quiet(move temp)
         let dir = temp.path().replace("\\", "/")
         leave("$dir/data/program/${core.program("tt-brain")}", "")?
-        for f in ["look", "solve", "match"] { leave("$dir/data/program/track/brain/$f.onnx", "")? }
+        for f in graphs() { leave("$dir/data/program/track/brain/$f.onnx", "")? }
         let h = home("$dir/data", "$dir/Downloads/trackertools.exe")
         assert h.command(.Blood)[0] == "$dir/data/program/${core.program("tt-brain")}" && h.graphs == "$dir/data/program/track/brain"
         // While developing, what lies beside the app is newer.

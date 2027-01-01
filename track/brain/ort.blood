@@ -1,12 +1,12 @@
 /// Calls ONNX Runtime, whose DLL is loaded while running. No C.
 namespace brain
 
-/// The Windows functions this needs.
+/// The functions this needs of Windows, or of macOS.
 pub shareable extern service Sys {
-    fn load(path: u64, file: u64, flags: u32) -> u64 = "LoadLibraryExW"
-    fn find(dll: u64, name: u64) -> u64 = "GetProcAddress"
-    fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
-    fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
+    @target(os: "windows") fn load(path: u64, file: u64, flags: u32) -> u64 = "LoadLibraryExW"
+    @target(os: "windows") fn find(dll: u64, name: u64) -> u64 = "GetProcAddress"
+    @target(os: "windows") fn alloc(at: u64, bytes: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
+    @target(os: "windows") fn release(at: u64, bytes: u64, kind: u32) -> i32 = "VirtualFree"
     fn copy(to: u64, from: u64, bytes: u64) -> u64 = "memcpy"
     fn put(to: u64, from: [u8]) -> u64 = "memcpy"
     fn put_f32(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
@@ -14,13 +14,22 @@ pub shareable extern service Sys {
     fn get(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memcpy"
     fn get_f32(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
     fn get_f16(@ptr mut to: [f16], from: u64, bytes: u64) -> u64 = "memcpy"
-    fn ticks(mut now: u64) -> i32 = "QueryPerformanceCounter"
-    fn ticks_a_second(mut n: u64) -> i32 = "QueryPerformanceFrequency"
-    fn sleep(ms: u32) = "Sleep"
-    fn priority(process: u64, class: u32) -> i32 = "SetPriorityClass"
+    @target(os: "windows") fn ticks(mut now: u64) -> i32 = "QueryPerformanceCounter"
+    @target(os: "windows") fn ticks_a_second(mut n: u64) -> i32 = "QueryPerformanceFrequency"
+    @target(os: "windows") fn sleep(ms: u32) = "Sleep"
+    @target(os: "windows") fn priority(process: u64, class: u32) -> i32 = "SetPriorityClass"
+
+    @target(os: "macos") fn mac_load(path: u64, how: i32) -> u64 = "dlopen"
+    @target(os: "macos") fn mac_find(lib: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @target(os: "macos") fn mac_alloc(n: u64, each: u64) -> u64 = "calloc"
+    @target(os: "macos") fn mac_release(at: u64) = "free"
+    @target(os: "macos") fn mac_ticks(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    @target(os: "macos") fn mac_sleep(us: u32) -> i32 = "usleep"
+    @target(os: "macos") fn mac_priority(what: i32, who: u32, nice: i32) -> i32 = "setpriority"
+    @target(os: "macos") fn mac_asks(name: std.ffi.CStr, mut out: u64, mut long: u64, new: u64, size: u64) -> i32 = "sysctlbyname"
 }
 
-/// Calls through an address. In Windows' x64 convention every argument here takes one 8-byte place, numbers and addresses alike.
+/// Calls through an address. In Windows' x64 convention, and a Mac's for the first eight, every argument here takes one 8-byte place, numbers and addresses alike.
 pub shareable extern service Call {
     @indirect fn c0(f: u64) -> u64
     @indirect fn c1(f: u64, a: u64) -> u64
@@ -58,19 +67,25 @@ priv const PROVIDER_API: u64 = 195
 /// In DirectML's own table.
 priv const APPEND_DML: u64 = 5
 
-@derive(Eq, Copy, Show) pub enum Backend { Card, Processor { threads: u64 } }
+/// `Pictures`: what is quickest at looking at pictures, which on a Mac isn't the graphics card.
+@derive(Eq, Copy, Show) pub enum Backend { Card, Pictures, Processor { threads: u64 } }
 /// The numbers are ONNX's.
 @derive(Copy) enum Kind { F32, F16, Bool }
 
 /// ONNX Runtime, loaded. `room` is memory that stays where it is, for names and lists handed over. `weights` is the folder with Meta's file. `pace`: the rests between the goes on the graphics card.
 struct Ort { api: u64, env: u64, memory: u64, room: u64, used: u64 = 0, weights: str, pace: Pause = Pause {} }
-struct Graph { at: u64, ins: Vec<str>, outs: Vec<str> }
+/// `rests`: it works on the graphics card, which has to rest after it.
+struct Graph { at: u64, rests: bool, ins: Vec<str>, outs: Vec<str> }
 /// Numbers for a graph, in memory of our own.
 @derive(Copy) struct Tensor { value: u64, at: u64, bytes: u64 }
 
 priv const ROOM: u64 = 65536
 
-priv fn read(at: u64) -> u64 needs { Sys } {
+/// Memory that stays where it is, all zeros. 0: there is none left.
+priv fn take(bytes: u64) -> u64 needs { Sys } { if std.os.target() is .MacOs { return Sys.mac_alloc(bytes, 1) }; Sys.alloc(0, bytes, 0x3000, 4) }
+priv fn give(at: u64) needs { Sys } { if std.os.target() is .MacOs { Sys.mac_release(at); return }; let _ = Sys.release(at, 0, 0x8000) }
+
+fn read(at: u64) -> u64 needs { Sys } {
     let b: Vec<u8> = Vec.filled(8, 0u8)
     let _ = Sys.get(mut b, at, 8)
     std.bytes.load_u64_le(b, 0)
@@ -109,20 +124,20 @@ priv fn Ort.keep(mut o: Ort, b: [u8]) -> u64 needs { Sys } fails { Wrong } {
     o.used += (b.len + 15) / 16 * 16
     at
 }
-priv fn Ort.name(mut o: Ort, s: str) -> u64 needs { Sys } fails { Wrong } {
+fn Ort.name(mut o: Ort, s: str) -> u64 needs { Sys } fails { Wrong } {
     let b = std.bytes.Bytes.from_vec(std.bytes.of_str(s))
     b.push_byte(0u8)
     o.keep(b.view_of())?
 }
-priv fn Ort.list(mut o: Ort, v: [u64]) -> u64 needs { Sys } fails { Wrong } {
+fn Ort.list(mut o: Ort, v: [u64]) -> u64 needs { Sys } fails { Wrong } {
     let b = std.bytes.Bytes.new()
     for x in v { b.push_u64_le(x) }
     o.keep(b.view_of())?
 }
-priv fn Ort.f(o: Ort, i: u64) -> u64 needs { Sys } { read(o.api + i * 8) }
+fn Ort.f(o: Ort, i: u64) -> u64 needs { Sys } { read(o.api + i * 8) }
 
 /// Every call answers 0, or a status that says what went wrong.
-priv fn Ort.ok(o: Ort, status: u64) needs { Sys, Call } fails { Wrong } {
+fn Ort.ok(o: Ort, status: u64) needs { Sys, Call } fails { Wrong } {
     if status == 0 { return }
     let why = text(Call.c1(o.f(ERROR_MESSAGE), status))
     let _ = Call.c1(o.f(RELEASE_STATUS), status)
@@ -135,18 +150,23 @@ priv fn Ort.dll(mut o: Ort, path: str) -> u64 needs { Sys } fails { Wrong } {
     Sys.load(o.keep(wide(path.replace("/", "\\")).view_of())?, 0, 0x1100)
 }
 
-/// Loads ONNX Runtime from the folder `dir`.
-fn open(dir: str, weights: str) -> Ort needs { Sys, Call } fails { Wrong } {
-    let room = Sys.alloc(0, ROOM, 0x3000, 4)
-    if room == 0 { fail Wrong { why: "This computer has no memory left." } }
-    let o = Ort { api: 0, env: 0, memory: 0, room, weights: weights.clone() }
+/// Where ONNX Runtime's first function is.
+priv fn Ort.base(mut o: Ort, dir: str) -> u64 needs { Sys } fails { Wrong } {
     // Windows has a DirectML.dll of its own, often an older one. The first one loaded is the one used.
     if o.dll("$dir/DirectML.dll")? == 0 { fail Wrong { why: "Windows can't load DirectML.dll. It needs Windows 10 or later with DirectX 12." } }
     let dll = o.dll("$dir/onnxruntime.dll")?
     if dll == 0 { fail Wrong { why: "Windows can't load onnxruntime.dll." } }
-    let get = Sys.find(dll, o.name("OrtGetApiBase")?)
+    Sys.find(dll, o.name("OrtGetApiBase")?)
+}
+
+/// Loads ONNX Runtime from the folder `dir`.
+fn open(dir: str, weights: str) -> Ort needs { Sys, Call } fails { Wrong } {
+    let room = take(ROOM)
+    if room == 0 { fail Wrong { why: "This computer has no memory left." } }
+    let o = Ort { api: 0, env: 0, memory: 0, room, weights: weights.clone() }
+    let get = if std.os.target() is .MacOs { o.mac_base(dir)? } else { o.base(dir)? }
     if get != 0 { o.api = Call.c1(read(Call.c0(get)), API) }
-    if o.api == 0 { fail Wrong { why: "This onnxruntime.dll is too old." } }
+    if o.api == 0 { fail Wrong { why: "This ONNX Runtime is too old." } }
     let out = o.list([0])?
     // 4: only what is fatal is logged. Errors come back from the calls.
     o.ok(Call.c3(o.f(CREATE_ENV), 4, o.name("trackertools")?, out))?
@@ -174,7 +194,7 @@ priv fn Ort.opened(mut o: Ort, how: u64, model: [u8], on: Backend, sizes: Vec<(s
     o.ok(Call.c3(o.f(SET_ENTRY), how, o.name("session.model_external_initializers_file_folder_path")?, o.name(o.weights)?))?
     match on {
         .Processor { threads } => o.ok(Call.c2(o.f(SET_THREADS), how, threads))?
-        .Card => {
+        _ => if std.os.target() is .MacOs { o.mac_part(how, on)? } else {
             // What DirectML asks for: one thing at a time. The processor's threads would only wait.
             o.ok(Call.c1(o.f(NO_MEM_PATTERN), how))?
             o.ok(Call.c2(o.f(SET_EXECUTION_MODE), how, 0))?
@@ -184,12 +204,12 @@ priv fn Ort.opened(mut o: Ort, how: u64, model: [u8], on: Backend, sizes: Vec<(s
             o.ok(Call.c2(read(read(out) + APPEND_DML * 8), how, o.list([1u64 | (1u64 << 32)])?))?
         }
     }
-    let at = Sys.alloc(0, model.len, 0x3000, 4)
+    let at = take(model.len)
     if at == 0 { fail Wrong { why: "This computer has no memory left." } }
-    defer { let _ = Sys.release(at, 0, 0x8000) }
+    defer { give(at) }
     let _ = Sys.put(at, model)
     o.ok(Call.c5(o.f(CREATE_SESSION), o.env, at, model.len, how, out))?
-    Graph { at: read(out), ins: ins.clone(), outs: outs.clone() }
+    Graph { at: read(out), rests: !(on is .Pictures && std.os.target() is .MacOs), ins: ins.clone(), outs: outs.clone() }
 }
 
 fn Ort.close(o: Ort, g: Graph) needs { Sys, Call } { let _ = Call.c1(o.f(RELEASE_SESSION), g.at) }
@@ -199,7 +219,7 @@ fn Ort.tensor(mut o: Ort, kind: Kind, shape: [u64]) -> Tensor needs { Sys, Call 
     o.used = 0
     let (number, bytes) = match kind { .F32 => (1u64, 4u64), .F16 => (10u64, 2u64), .Bool => (9u64, 1u64) }
     for n in shape { bytes = bytes * n }
-    let at = Sys.alloc(0, bytes, 0x3000, 4)
+    let at = take(bytes)
     if at == 0 { fail Wrong { why: "This computer has no memory left." } }
     let out = o.list([0])?
     o.ok(Call.c7(o.f(TENSOR_OVER), o.memory, at, bytes, o.list(shape)?, shape.len, number, out))?
@@ -221,11 +241,12 @@ fn Pause.went(mut p: Pause, start: u64, end: u64) {
     p.ended = end
 }
 
-priv fn ticks() -> u64 needs { Sys } { let now: u64 = 0; let _ = Sys.ticks(mut now); now }
+priv fn ticks() -> u64 needs { Sys } { if std.os.target() is .MacOs { return mac_now() }; let now: u64 = 0; let _ = Sys.ticks(mut now); now }
 
 /// Lets everything else on this computer go first, and starts resting between goes. What Windows won't do is left. To be called once DirectX is loaded: before that, Windows knows no graphics priority for this program.
 fn Ort.calm(mut o: Ort) needs { Sys, Call } fails { Wrong } {
     o.used = 0
+    if std.os.target() is .MacOs { mac_behind(); o.pace = Pause { second: 1_000_000_000, ended: ticks() }; return }
     // This program. BELOW_NORMAL_PRIORITY_CLASS
     let me = std.u64.MAX
     let _ = Sys.priority(me, 0x4000)
@@ -254,11 +275,11 @@ fn Ort.run(mut o: Ort, g: Graph, ins: [Tensor]) -> Vec<Tensor> needs { Sys, Call
     let none: Vec<u64> = Vec.filled(g.outs.len(), 0)
     let out = o.list(none)?
     let (names, values, wanted) = (o.list(a)?, o.list(v)?, o.list(b)?)
-    let ms = o.pace.wait(ticks())
-    if ms > 0u32 { Sys.sleep(ms) }
+    let ms = if g.rests { o.pace.wait(ticks()) } else { 0u32 }
+    if ms > 0u32 { if std.os.target() is .MacOs { mac_wait(ms) } else { Sys.sleep(ms) } }
     let start = ticks()
     let status = Call.c8(o.f(RUN), g.at, 0, names, values, v.len(), wanted, b.len(), out)
-    o.pace.went(start, ticks())
+    if g.rests { o.pace.went(start, ticks()) }
     o.ok(status)?
     let made: Vec<Tensor> = []
     for i in 0..g.outs.len() {
@@ -273,13 +294,14 @@ fn Ort.run(mut o: Ort, g: Graph, ins: [Tensor]) -> Vec<Tensor> needs { Sys, Call
 /// Gives back an answer.
 fn Ort.drop(o: Ort, t: Tensor) needs { Sys, Call } { let _ = Call.c1(o.f(RELEASE_VALUE), t.value) }
 /// Gives back a tensor of our own.
-fn Ort.free(o: Ort, t: Tensor) needs { Sys, Call } { o.drop(t); let _ = Sys.release(t.at, 0, 0x8000) }
+fn Ort.free(o: Ort, t: Tensor) needs { Sys, Call } { o.drop(t); give(t.at) }
 
 /// The graphics card DirectML will use: its name and how many bytes are free on it for us. None without a card that DirectX 12 can use.
 @derive(Eq, Show) struct Card { name: str, free: u64 }
 
 /// Asks Windows. Calls DXGI's objects through their tables, by the places in Microsoft's dxgi1_6.h.
 fn Ort.card(mut o: Ort) -> Option<Card> needs { Sys, Call } fails { Wrong } {
+    if std.os.target() is .MacOs { return .Some(mac_card()) }
     o.used = 0
     let dll = Sys.load(o.keep(wide("dxgi.dll").view_of())?, 0, 0x800)
     let make = if dll == 0 { 0 } else { Sys.find(dll, o.name("CreateDXGIFactory1")?) }

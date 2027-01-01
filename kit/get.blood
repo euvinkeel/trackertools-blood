@@ -90,7 +90,7 @@ priv fn Place.get_dots(p: Place, board: std.sync.Mutex<Board>) -> Option<str> ne
     let work = "${h.dir}/work"
     let before: u64 = 0
     let have = h.runs()
-    for f in [runtime(), cpp()] {
+    for f in engine() {
         if !have && p.fetch(board, .Dots, f, "$work/${f.called()}", before) is .Some(why) { return .Some(why) }
         before += f.size
     }
@@ -100,11 +100,17 @@ priv fn Place.get_dots(p: Place, board: std.sync.Mutex<Board>) -> Option<str> ne
         // All of it beside its place first, and moved there when it is complete.
         let new = "$work/new"
         drop_tree(new)
-        let zip = "$work/${runtime().called()}"
-        if p.unpack(board, zip, new, 2, ["onnxruntime/capi/onnxruntime.dll", "onnxruntime/capi/DirectML.dll"]) is .Some(why) { return .Some(why) }
-        if p.step(board, [p.tar(), "-xf", zip, "-C", new.clone(), "--strip-components", "1", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]) is .Some(why) { return .Some(why) }
-        let deep = "msvc_runtime-14.51.36231.data/data/Scripts"
-        if p.step(board, [p.tar(), "-xf", "$work/${cpp().called()}", "-C", new.clone(), "--strip-components", "3", "$deep/msvcp140.dll", "$deep/msvcp140_1.dll", "$deep/vcruntime140.dll", "$deep/vcruntime140_1.dll"]) is .Some(why) { return .Some(why) }
+        let zip = "$work/${engine()[0].called()}"
+        let lib = "libonnxruntime.1.27.0.dylib"
+        let libs: Vec<str> = if core.on_mac() { ["onnxruntime/capi/$lib"] } else { ["onnxruntime/capi/onnxruntime.dll", "onnxruntime/capi/DirectML.dll"] }
+        if p.unpack(board, zip, new, 2, libs) is .Some(why) { return .Some(why) }
+        if p.unpack(board, zip, new, 1, ["onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]) is .Some(why) { return .Some(why) }
+        if core.on_mac() {
+            if !moved("$new/$lib", "$new/libonnxruntime.dylib") { return .Some("Can't write to $new.") }
+        } else {
+            let deep = "msvc_runtime-14.51.36231.data/data/Scripts"
+            if p.unpack(board, "$work/${cpp().called()}", new, 3, ["$deep/msvcp140.dll", "$deep/msvcp140_1.dll", "$deep/vcruntime140.dll", "$deep/vcruntime140_1.dll"]) is .Some(why) { return .Some(why) }
+        }
         drop_tree(h.runtime)
         if !moved(new, h.runtime) { return .Some("Can't write to ${h.runtime}. A virus scanner may hold it. Try again.") }
     }

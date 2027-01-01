@@ -1,9 +1,5 @@
-/// Finds CoTracker, all in one folder of the app. `kit` puts it there. There are two that do the same: one in Blood, on Microsoft's ONNX Runtime and DirectML, and one in Python with PyTorch. Both read Meta's own file of weights.
+/// Finds CoTracker, all in one folder of the app. `kit` puts it there. There are two that do the same: one in Blood, on Microsoft's ONNX Runtime, and one in Python with PyTorch. Both read Meta's own file of weights.
 namespace track
-
-/// Is there a CoTracker for this computer at all? On a Mac there isn't yet.
-pub fn made() -> bool { !core.on_mac() }
-pub const NOT_MADE: str = "Paint can't be followed on a Mac yet, because CoTracker doesn't run there."
 
 /// Meta's file, in bytes.
 pub const WEIGHTS_SIZE: u64 = 101_695_610
@@ -19,7 +15,7 @@ pub fn home(root: str, own: str) -> Home needs { std.sys.Fs, std.sys.Env } {
     let dir = "$root/cotracker"
     // What runs the model lies beside the app, or, while developing, in the repo above it.
     let near = beside(root, own, core.program("tt-brain"))
-    let up = if video.there("${near}track/worker.py") || video.there("${near}track/brain/solve.onnx") { near.clone() } else { "${near}../" }
+    let up = if video.there("${near}track/worker.py") || video.there("${near}track/brain/look.onnx") { near.clone() } else { "${near}../" }
     // The system's own tar and curl. Another program's, such as Git's, may come first on PATH, and its tar can't read a zip.
     let sys = if core.on_mac() { "/usr/bin" } else { "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32" }
     Home {
@@ -38,14 +34,22 @@ pub fn beside(root: str, own: str, program: str) -> str needs { std.sys.Fs } {
     if !video.there("$near$program") && video.there("$root/program/$program") { "$root/program/" } else { near }
 }
 
+/// The graphs, by their names. What a Mac's graphics chip can't do is done another way in the last one.
+pub fn graphs() -> Vec<str> { ["look", "match", if core.on_mac() { "solve-mac" } else { "solve" }] }
+
 /// The program and its graphs come with the app, or don't.
-priv fn Home.comes(h: Home) -> bool needs { std.sys.Fs } { video.there(h.own) && video.there("${h.graphs}/look.onnx") && video.there("${h.graphs}/solve.onnx") && video.there("${h.graphs}/match.onnx") }
+priv fn Home.comes(h: Home) -> bool needs { std.sys.Fs } {
+    let all = video.there(h.own)
+    for g in graphs() { all = all && video.there("${h.graphs}/$g.onnx") }
+    all
+}
 
 /// Meta's file, all of it.
 pub fn Home.taught(h: Home) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(h.weights)?.len == h.size } catch { std.sys.IoError { .. } => false } }
 
-/// ONNX Runtime and DirectML, and Microsoft's C++ runtime, which they need: beside them, or in Windows.
+/// ONNX Runtime. On Windows also DirectML, and Microsoft's C++ runtime, which they need: beside them, or in Windows.
 pub fn Home.runs(h: Home) -> bool needs { std.sys.Fs } {
+    if core.on_mac() { return video.there("${h.runtime}/libonnxruntime.dylib") }
     let all = true
     for f in ["onnxruntime.dll", "DirectML.dll"] { all = all && video.there("${h.runtime}/$f") }
     for f in ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] { all = all && (video.there("${h.runtime}/$f") || video.there("${h.sys}/$f")) }
@@ -67,7 +71,7 @@ pub fn Home.brain(h: Home) -> Option<Brain> needs { std.sys.Fs } {
 pub fn Home.there(h: Home) -> bool needs { std.sys.Fs } { h.brain() is .Some(_) }
 
 /// How much there is to download, in words.
-pub fn Home.download(h: Home) -> str needs { std.sys.Fs } { "${(if h.runs() { 0u64 } else { 27 }) + (if h.taught() { 0u64 } else { 102 })} MB" }
+pub fn Home.download(h: Home) -> str needs { std.sys.Fs } { "${(if h.runs() { 0u64 } else if core.on_mac() { 24u64 } else { 27u64 }) + (if h.taught() { 0u64 } else { 102 })} MB" }
 
 /// The program that follows dots, and what it is told at its start.
 fn Home.command(h: Home, b: Brain) -> Vec<str> {
