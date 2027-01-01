@@ -1,0 +1,144 @@
+/// Reads pictures out of a NUT stream as it arrives. FFmpeg writes that one as fast as it can decode, and it tells each picture's time exactly.
+namespace render
+
+/// What a picture's first byte says about it.
+@derive(Copy) struct Code { flags: u64, mul: u64, lsb: u64, pts: i64, res: u64, head: u64 }
+
+priv const SECOND: (u64, u64) = (1, 1)
+
+struct Nut {
+    held: std.bytes.Bytes, at: u64 = 0
+    /// The picture that `next` told of, or as much of it as has come, and how many bytes are still to come.
+    px: Vec<u8> = [], left: u64 = 0, time: i64 = 0
+    codes: Vec<Code> = []
+    /// Beginnings that many packets share and that are left out. Only small pictures do that.
+    heads: Vec<Vec<u8>> = []
+    /// Seconds in a step of the time, as a fraction, and how many low bits of it are written.
+    bases: Vec<(u64, u64)> = [], base: (u64, u64) = SECOND, low: u64 = 0, pts: i64 = 0
+    begun: bool = false
+}
+
+fn Nut.new() -> Nut { Nut { held: std.bytes.Bytes.new() } }
+
+fn Nut.feed(mut n: Nut, bytes: [u8]) { n.held.consume(n.at); n.at = 0; n.held.push_bytes(bytes) }
+
+/// Walks along the stream's numbers. `short`: it ran out of them.
+@derive(Copy) priv struct Walk { b: [u8], p: u64, short: bool = false }
+
+priv fn Walk.num(mut w: Walk) -> u64 {
+    let v: u64 = 0
+    while w.p < w.b.len {
+        let k = w.b[w.p]
+        w.p += 1
+        v = (v << 7) | (k & 127u8).to_u64()
+        if k < 128u8 { return v }
+    }
+    w.short = true
+    0
+}
+
+/// A number that can be less than zero.
+priv fn Walk.signed(mut w: Walk) -> i64 { let v = w.num() + 1; if (v & 1) == 1 { -(v >> 1).to_i64() } else { (v >> 1).to_i64() } }
+
+/// The time of the next picture in microseconds, or none until more bytes come. The picture is in `px`, and may be taken from there.
+fn Nut.next(mut n: Nut) -> Option<i64> {
+    while true {
+        if n.left > 0 {
+            let some = std.num.min(n.left, n.held.len() - n.at)
+            n.px.push_bytes(n.held.view_range(n.at, n.at + some))
+            n.at += some
+            n.left -= some
+            return if n.left == 0 { .Some(n.time) } else { .None }
+        }
+        let w = Walk { b: n.held.view_range(n.at, n.held.len()), p: 0 }
+        // The file begins with its name.
+        if !n.begun { if w.b.len < 25 { return .None }; n.begun = true; n.at += 25; continue }
+        if w.b.len < 9 { return .None }
+        if w.b[0] == 78u8 {
+            // A packet about the stream: eight bytes of name, its length, and what it says.
+            w.p = 8
+            let size = w.num()
+            if size > 4096 { w.p += 4 }
+            if w.short || w.p + size > w.b.len { return .None }
+            let end = w.p + size
+            match w.b[1] { 77u8 => n.main(mut w), 83u8 => n.stream(mut w), 75u8 => { let t = w.num(); let k = std.num.max(n.bases.len(), 1); n.pts = n.same_time((t / k).to_i64(), if n.bases.is_empty() { n.base } else { n.bases[t % k] }) }, _ => {} }
+            n.at += end
+            continue
+        }
+        let first = w.b[0].to_u64()
+        w.p = 1
+        if first >= n.codes.len() { n.at += 1; continue }
+        let c = n.codes[first]
+        let flags = c.flags
+        if (flags & 4096) != 0 { flags = flags ^ w.num() }
+        if (flags & 16) != 0 { w.num() }
+        let pts = n.pts + c.pts
+        if (flags & 8) != 0 {
+            let v = w.num().to_i64()
+            let all = (1u64 << n.low).to_i64()
+            pts = if v < all { let from = n.pts - (all - 1) / 2; ((v - from) & (all - 1)) + from } else { v - all }
+        }
+        let size = c.lsb + (if (flags & 32) != 0 { c.mul * w.num() } else { 0 })
+        if (flags & 2048) != 0 { w.num() }
+        let head = if (flags & 1024) != 0 { w.num() } else { c.head }
+        let res = if (flags & 128) != 0 { w.num() } else { c.res }
+        for _ in 0..res { w.num() }
+        if (flags & 64) != 0 { w.p += 4 }
+        if w.short || w.p > w.b.len { return .None }
+        let gone = w.p
+        n.px.clear()
+        if size <= 4096 && head < n.heads.len() { n.px.push_bytes(n.heads[head]) }
+        n.left = size - n.px.len()
+        n.pts = pts
+        n.time = (pts.to_f64() * 1_000_000.0 * n.base.0.to_f64() / n.base.1.to_f64() + (if pts < 0 { -0.5 } else { 0.5 })).to_i64()
+        n.at += gone
+    }
+    .None
+}
+
+priv fn Nut.same_time(n: Nut, t: i64, from: (u64, u64)) -> i64 {
+    if from == n.base { return t }
+    std.f64.floor(t.to_f64() * from.0.to_f64() * n.base.1.to_f64() / (from.1.to_f64() * n.base.0.to_f64())).to_i64()
+}
+
+/// The first packet: the clocks, and what each first byte of a picture means.
+priv fn Nut.main(mut n: Nut, mut w: Walk) {
+    if w.num() > 3 { w.num() }
+    w.num(); w.num()
+    n.bases = []
+    for _ in 0..w.num() { let a = w.num(); n.bases.push((a, w.num())) }
+    n.codes = []
+    let (pts, mul, head) = (0i64, 1u64, 0u64)
+    while n.codes.len() < 256 && !w.short {
+        let flags = w.num()
+        let has = w.num()
+        if has > 0 { pts = w.signed() }
+        if has > 1 { mul = w.num() }
+        if has > 2 { w.num() }
+        let size = if has > 3 { w.num() } else { 0 }
+        let res = if has > 4 { w.num() } else { 0 }
+        let many = if has > 5 { w.num() } else { mul - size }
+        if has > 6 { w.num() }
+        if has > 7 { head = w.num() }
+        for _ in 8..std.num.max(has, 8) { w.num() }
+        let j: u64 = 0
+        while j < many && n.codes.len() < 256 {
+            // The one that packets begin with means nothing.
+            if n.codes.len() == 78 { n.codes.push(Code { flags: 0, mul: 1, lsb: 0, pts: 0, res: 0, head: 0 }); continue }
+            n.codes.push(Code { flags, mul, lsb: size + j, pts, res, head })
+            j += 1
+        }
+    }
+    n.heads = [[]]
+    for _ in 0..w.num() { let long = w.num(); if w.short || w.p + long > w.b.len { return }; n.heads.push(w.b[w.p..w.p + long].to_vec()); w.p += long }
+}
+
+/// About the pictures: which clock they use.
+priv fn Nut.stream(mut n: Nut, mut w: Walk) {
+    w.num(); w.num()
+    let name = w.num()
+    w.p += name
+    let k = w.num()
+    if k < n.bases.len() { n.base = n.bases[k] }
+    n.low = w.num()
+}

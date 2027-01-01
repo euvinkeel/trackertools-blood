@@ -1,0 +1,251 @@
+/// Where the video's picture lies on every finished frame.
+namespace render
+
+/// The sums of an export, worked out once for all its frames.
+pub struct Way {
+    /// The finished size.
+    pub w: u64
+    pub h: u64
+    pub first: u64
+    /// From the video's pixels to the finished ones, for each frame from `first` on.
+    pub shifts: Vec<core.Shift>
+    /// The zoom in use. `hides`: there are no black edges on any frame.
+    pub zoom: f64
+    pub hides: bool
+    /// On how many of the frames the thing wasn't seen. There it is taken to go straight from where it was last seen to where it is seen next.
+    pub unseen: u64
+    /// Frames a second, and the video's frame on each finished one.
+    pub rate: (u64, u64)
+    pub slots: Vec<u64>
+}
+
+/// How long the finished video is, in microseconds.
+pub fn Way.long(w: Way) -> i64 { (w.slots.len().to_f64() * 1_000_000.0 * w.rate.1.to_f64() / w.rate.0.to_f64() + 0.5).to_i64() }
+
+pub fn Way.shift(w: Way, f: u64) -> core.Shift { if w.shifts.is_empty() { core.Shift {} } else { w.shifts[std.num.min(if f > w.first { f - w.first } else { 0 }, w.shifts.len() - 1)] } }
+
+/// The other way round.
+pub fn back(s: core.Shift) -> core.Shift {
+    let d = std.num.max(s.a * s.a + s.b * s.b, 1e-18)
+    let a = s.a / d
+    let b = -s.b / d
+    core.Shift { a, b, x: -(a * s.x - b * s.y), y: -(b * s.x + a * s.y) }
+}
+
+/// All the sums. Only for a plan that isn't `wrong`.
+pub fn Plan.way(p: Plan, s: Source) -> Way {
+    let last = std.num.min(p.last, s.frames.len() - 1)
+    let n = last - p.first + 1
+    let (w, h) = p.look.measure(s.info.width, s.info.height)
+    let rate = if p.rate.0 > 0 && p.rate.1 > 0 { p.rate } else { rate_of(s.frames, s.info.fps) }
+    // A GIF can't go faster: its times are in hundredths of a second.
+    if p.format is .Gif && rate.0 > 50 * rate.1 { rate = (50, 1) }
+    let out = Way { w, h, first: p.first, shifts: Vec.with_capacity<core.Shift>(n), zoom: 1.0, hides: true, unseen: 0, rate, slots: slots(s.frames, p.first, last, rate) }
+    let (sw, sh) = (s.info.width.to_f64(), s.info.height.to_f64())
+    let (fw, fh) = (w.to_f64(), h.to_f64())
+    let same = p.look.size is .Source
+    // The middle of the video, and how big it is when it just covers the finished one.
+    let mid = if same { (fw / 2.0, fh / 2.0) } else { (sw / 2.0, sh / 2.0) }
+    let base = if same { 1.0 } else { std.num.max(fw / sw, fh / sh) }
+    let held = Held { at: [Pose { x: mid.0, y: mid.1 }], rest: Pose { x: mid.0, y: mid.1 }, from: 0 }
+    let free = p.look.hold is .Free
+    if !free {
+        held = hold(p, s)
+        for i in p.first..last + 1 { if i >= p.poses.len() || !p.poses[i].seen { out.unseen += 1 } }
+    }
+    // With `.Place`, where the thing is held, seen from the middle.
+    let far: (f64, f64) = if p.look.hold is .Place { (held.rest.x - mid.0, held.rest.y - mid.1) } else { (0.0, 0.0) }
+    let moved = (p.look.x * fw, p.look.y * fh)
+    let corners: [(f64, f64); 4] = [(0.0, 0.0), (fw, 0.0), (0.0, fh), (fw, fh)]
+    // What is undone on each frame.
+    let all: Vec<Undo> = Vec.with_capacity<Undo>(n)
+    for i in p.first..last + 1 {
+        let k = if free { held.at[0] } else { held.at[i - held.from] }
+        let turn = if p.look.turn && !free { (held.rest.turn - k.turn) * DEGREE } else { 0.0 }
+        let g = if p.look.grow && !free { std.num.max(held.rest.scale, 0.000001) / std.num.max(k.scale, 0.000001) } else { 1.0 }
+        all.push(Undo { x: k.x, y: k.y, c: std.f64.cos(turn), s: std.f64.sin(turn), g })
+    }
+    let zoom = std.num.clamp(p.look.zoom, LEAST, MOST)
+    if p.look.edges is .Zoom {
+        // The further away, the sooner a corner of the finished picture sees past the video's edge. `t`: how far away it may be, one part in the zoom.
+        let t = std.f64.MAX
+        for k in all {
+            let ux = k.x - (k.c * far.0 + k.s * far.1) / k.g
+            let uy = k.y - (k.c * far.1 - k.s * far.0) / k.g
+            for q in corners {
+                let dx = (q.0 - fw / 2.0 - moved.0) / (base * k.g)
+                let dy = (q.1 - fh / 2.0 - moved.1) / (base * k.g)
+                t = std.num.min(t, std.num.min(room(ux, k.c * dx + k.s * dy, sw), room(uy, k.c * dy - k.s * dx, sh)))
+            }
+        }
+        zoom = std.num.clamp(std.num.max(zoom, if t > 0.0 { 1.0 / t } else { MOST }), LEAST, MOST)
+    }
+    out.zoom = zoom
+    let z = base * zoom
+    for k in all {
+        let m = core.Shift { a: k.c * z * k.g, b: k.s * z * k.g, x: 0.0, y: 0.0 }
+        let (x, y) = m.of(k.x, k.y)
+        m.x = fw / 2.0 + moved.0 + far.0 * z - x
+        m.y = fh / 2.0 + moved.1 + far.1 * z - y
+        if p.look.edges is .Stop { m = stop(m, sw, sh, fw, fh) }
+        if out.hides && !covers(m, sw, sh, corners) { out.hides = false }
+        out.shifts.push(m)
+    }
+    out
+}
+
+/// Where the thing is, how the picture is turned back (cosine and sine), and by how much it is resized.
+@derive(Copy) priv struct Undo { x: f64, y: f64, c: f64, s: f64, g: f64 }
+
+priv const DEGREE: f64 = 0.017453292519943295
+
+/// From `u`, going along `v`, how far is it to leave 0 to `size`? Less than nothing if it starts outside.
+priv fn room(u: f64, v: f64, size: f64) -> f64 {
+    if u < 0.0 || u > size { return -1.0 }
+    if v > 1e-12 { (size - u) / v } else if v < -1e-12 { u / -v } else { std.f64.MAX }
+}
+
+/// Does the video cover all of the finished picture?
+priv fn covers(m: core.Shift, sw: f64, sh: f64, corners: [(f64, f64)]) -> bool {
+    let r = back(m)
+    for q in corners {
+        let (x, y) = r.of(q.0, q.1)
+        if x < -0.001 || y < -0.001 || x > sw + 0.001 || y > sh + 0.001 { return false }
+    }
+    true
+}
+
+priv fn kept(v: f64, half: f64, size: f64) -> f64 { if half * 2.0 >= size { size / 2.0 } else { std.num.clamp(v, half, size - half) } }
+
+/// Moves the picture so that the finished one doesn't look past its edges. Where it is too small for that, it lies in the middle.
+priv fn stop(m: core.Shift, sw: f64, sh: f64, fw: f64, fh: f64) -> core.Shift {
+    let r = back(m)
+    let (x, y) = r.of(fw / 2.0, fh / 2.0)
+    // Half of what the finished picture sees of the video.
+    let hx = (std.f64.abs(r.a) * fw + std.f64.abs(r.b) * fh) / 2.0
+    let hy = (std.f64.abs(r.b) * fw + std.f64.abs(r.a) * fh) / 2.0
+    let o = core.Shift { a: m.a, b: m.b, x: 0.0, y: 0.0 }
+    let (px, py) = o.of(kept(x, hx, sw), kept(y, hy, sh))
+    core.Shift { a: m.a, b: m.b, x: fw / 2.0 - px, y: fh / 2.0 - py }
+}
+
+/// What is undone on each frame from `from` on, and `rest`, what the held frame looks like.
+priv struct Held { at: Vec<Pose>, rest: Pose, from: u64 }
+
+priv fn hold(p: Plan, s: Source) -> Held {
+    let fps = s.frames.rate()
+    let most = std.num.max(p.look.smooth, p.look.smooth_turn)
+    // Far enough on both sides that the smoothing doesn't notice where the export begins.
+    let more = (std.num.max(most, 0.0) * fps * 8.0).to_u64() + 2
+    let n = s.frames.len()
+    let from = if p.first > more { p.first - more } else { 0 }
+    let to = std.num.min(std.num.min(p.last, n - 1) + more + 1, n)
+    let whole = filled(p.poses, n)
+    let rest = whole[std.num.min(p.look.at, n - 1)]
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    let z: Vec<f64> = []
+    let t: Vec<f64> = []
+    for i in from..to { let k = whole[i]; x.push(k.x); y.push(k.y); z.push(k.scale); t.push(k.turn) }
+    let a = p.look.smooth * fps
+    x = spring(x, a); y = spring(y, a); z = spring(z, a); t = spring(t, p.look.smooth_turn * fps)
+    let at: Vec<Pose> = []
+    for i in 0..to - from { at.push(Pose { x: x[i], y: y[i], scale: z[i], turn: t[i] }) }
+    if p.look.at >= from && p.look.at < to { rest = at[p.look.at - from] }
+    Held { at, rest, from }
+}
+
+/// A pose for each of `n` frames: where it wasn't seen, straight from the last to the next, and held at both ends. The turn never jumps a full circle.
+fn filled(poses: [Pose], n: u64) -> Vec<Pose> {
+    let out: Vec<Pose> = Vec.with_capacity<Pose>(n)
+    let last: Option<Pose> = .None
+    for i in 0..std.num.min(poses.len, n) {
+        if !poses[i].seen { continue }
+        let k = poses[i]
+        let was = last ?? k
+        k.turn -= 360.0 * std.f64.round((k.turn - was.turn) / 360.0)
+        let gap = (i - out.len() + 1).to_f64()
+        let from = out.len()
+        for j in from..i {
+            let u = if last is .None { 1.0 } else { (j - from + 1).to_f64() / gap }
+            out.push(Pose { x: was.x + (k.x - was.x) * u, y: was.y + (k.y - was.y) * u, turn: was.turn + (k.turn - was.turn) * u, scale: was.scale + (k.scale - was.scale) * u, seen: false })
+        }
+        out.push(k)
+        last = .Some(k)
+    }
+    while out.len() < n { out.push(last ?? Pose {}) }
+    out
+}
+
+/// A spring that follows `v` forwards and then backwards, so it doesn't lag. `lag` is in frames. A steady drift goes through unchanged, also at the ends.
+fn spring(v: [f64], lag: f64) -> Vec<f64> {
+    if lag <= 0.0 || v.len < 3 { return v.to_vec() }
+    let pad = std.num.min((8.0 * lag).to_u64() + 1, v.len - 1)
+    let z = v.len - 1
+    let x: Vec<f64> = Vec.with_capacity<f64>(v.len + pad * 2)
+    for k in 0..pad { x.push(2.0 * v[0] - v[pad - k]) }
+    for k in v { x.push(k) }
+    for k in 1..pad + 1 { x.push(2.0 * v[z] - v[z - k]) }
+    swing(mut x, lag)
+    x.reverse()
+    swing(mut x, lag)
+    x.reverse()
+    x[pad..pad + v.len].to_vec()
+}
+
+priv fn swing(mut x: [f64], lag: f64) {
+    let w = 1.0 / lag
+    let e = std.f64.exp(-w)
+    // It starts as if it had been following a steady drift all along.
+    let k = 1.0 - e + e * w
+    let behind = (x[1] - x[0]) / (1.0 - e - e * w + e * e * w * w / k)
+    let p = x[0] - behind
+    let speed = e * w * w * behind / k
+    for i in 0..x.len {
+        let d = p - x[i]
+        let j = speed + w * d
+        p = x[i] + (d + j) * e
+        speed = (speed - w * j) * e
+        x[i] = p
+    }
+}
+
+/// The frame rate to export at: what the file states if its frames agree, and otherwise what they are really like. Some screen recordings state nonsense.
+pub fn rate_of(f: core.Frames, stated: (u64, u64)) -> (u64, u64) {
+    let n = f.len()
+    let says = if stated.0 > 0 && stated.1 > 0 { stated.0.to_f64() / stated.1.to_f64() } else { 0.0 }
+    if n < 2 { return if says > 0.0 { stated } else { (30, 1) } }
+    let off = says / f.rate()
+    if off > 0.9995 && off < 1.0005 { return stated }
+    let gaps: Vec<i64> = []
+    for i in 1..n { gaps.push(f.at[i] - f.at[i - 1]) }
+    gaps.sort()
+    let gap = std.num.max(gaps[gaps.len() / 2], 1).to_f64()
+    // Times can be rounded to milliseconds.
+    let even = std.f64.abs(gap - f.step()) < 600.0
+    for i in 0..n { if !even || std.f64.abs((f.time(i) - f.time(0)).to_f64() / f.step() - i.to_f64()) > 0.6 { even = false; break } }
+    if even { return f.fraction() }
+    // Some are missing. Most are this far apart.
+    let usual = 1_000_000.0 / gap
+    if says >= usual * 0.9 && says <= usual * 2.1 { return stated }
+    (std.num.max(std.f64.round(usual).to_u64(), 1), 1)
+}
+
+/// The video's frame on each finished one. Finished frames come evenly, at `rate`, and each shows the last frame that has begun by then, so nothing drifts from the sound.
+fn slots(f: core.Frames, first: u64, last: u64, rate: (u64, u64)) -> Vec<u64> {
+    let step = 1_000_000.0 * rate.1.to_f64() / rate.0.to_f64()
+    let began = f.time(first)
+    // The last frame of all lasts as long as the one before it, but a pause there doesn't count twice.
+    let end = if last + 1 < f.len() { f.time(last + 1) } else { f.time(last) + std.num.min(f.step(), if last > 0 { (f.time(last) - f.time(last - 1)).to_f64() } else { f.step() }).to_i64() }
+    let n = std.num.max(std.f64.round((end - began).to_f64() / step).to_u64(), 1)
+    // Times in files are rounded, so a frame may come a little late.
+    let slack = std.num.min(step, f.step()) * 0.49
+    let out: Vec<u64> = Vec.with_capacity<u64>(n)
+    let at = first
+    for i in 0..n {
+        let now = began + (i.to_f64() * step + slack).to_i64()
+        while at < last && f.time(at + 1) <= now { at += 1 }
+        out.push(at)
+    }
+    out
+}

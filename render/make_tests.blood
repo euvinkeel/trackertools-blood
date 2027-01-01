@@ -1,0 +1,393 @@
+/// Real exports of small clips made here, with the real FFmpeg. Without FFmpeg there is nothing to test.
+namespace render
+
+priv const W: u64 = 320
+priv const H: u64 = 240
+
+/// Where the bar is on frame `i`: it moves up to 13 pixels a frame, so a frame that is one too early or late shows at once.
+priv fn bar(i: u64, turns: bool) -> Pose { let u = i.to_f64(); Pose { x: 160.0 + std.f64.sin(u / 4.0) * 52.3, y: 120.0 + std.f64.cos(u / 3.0) * 33.7, turn: if turns { u * 4.0 - 40.0 } else { 0.0 } } }
+priv fn bars(n: u64, turns: bool) -> Vec<Pose> { let v: Vec<Pose> = []; for i in 0..n { v.push(bar(i, turns)) }; v }
+
+/// Runs a program to its end, with `input` written to it, and gives what it wrote.
+priv fn run_it(args: Vec<str>, input: [u8]) -> Vec<u8> needs { std.sys.Process } {
+    let out = std.bytes.Bytes.new()
+    try {
+        let c = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped())?
+        defer std.sys.IoChild.abort(move c)
+        c.write_all(input)?
+        c.close_stdin()
+        while true { match video.pull(mut c, mut out) { .End => break, _ => {} } }
+        assert video.ended_well(mut c)
+    } catch { std.sys.IoError { .. } => { assert false } }
+    out.into_vec()
+}
+
+/// A clip with a light bar, 40 x 20, on a dark ground, whose places are `poses`. `more`: how FFmpeg writes it.
+priv fn clip(t: video.Tools, file: str, poses: [Pose], sound: bool, more: [str]) needs { std.sys.Process } {
+    let px: Vec<u8> = Vec.filled(W * H * poses.len, 40u8)
+    for k in 0..poses.len {
+        let p = poses[k]
+        let (c, s) = (std.f64.cos(p.turn * DEGREE), std.f64.sin(p.turn * DEGREE))
+        for j in 0..H { for i in 0..W {
+            let (dx, dy) = (i.to_f64() + 0.5 - p.x, j.to_f64() + 0.5 - p.y)
+            if dx * dx + dy * dy > 600.0 { continue }
+            let (u, v) = (std.f64.abs(dx * c + dy * s), std.f64.abs(dy * c - dx * s))
+            let in_it = std.num.clamp(20.5 - u, 0.0, 1.0) * std.num.clamp(10.5 - v, 0.0, 1.0)
+            px[(k * H + j) * W + i] = (40.0 + 180.0 * in_it + 0.5).to_u8()
+        } }
+    }
+    let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "${W}x$H", "-r", "30", "-i", "pipe:0"]
+    // A beep in the second half of every second.
+    if sound { for a in ["-f", "lavfi", "-i", "aevalsrc='if(gte(mod(t,1),0.5),0.5*sin(3000*t),0)':s=48000:d=${poses.len.to_f64() / 30.0}"] { args.push(a.clone()) } }
+    for a in more { args.push(a.clone()) }
+    args.push(file.clone())
+    let _ = run_it(args, px)
+}
+priv const SHARPLY: [str; 8] = ["-c:v", "libx264", "-qp", "4", "-g", "12", "-pix_fmt", "yuv420p"]
+
+priv fn apart(n: i64) -> i64 { if n < 0 { -n } else { n } }
+
+priv const NONE: [u8; 0] = []
+/// Every picture of a file, in brightness only.
+priv fn greys(t: video.Tools, file: str) -> Vec<u8> needs { std.sys.Process } { run_it([t.ffmpeg.clone(), "-v", "error", "-i", file.clone(), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"], NONE) }
+
+/// The middle of what is light in picture `k`, and the direction it is longest in, in degrees.
+priv fn find(px: [u8], w: u64, h: u64, k: u64) -> (f64, f64, f64) {
+    let n: f64 = 0.0
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let p = px[k * w * h..(k + 1) * w * h]
+    for j in 0..h { for i in 0..w { let v = p[j * w + i].to_f64() - 110.0; if v > 0.0 { n += v; x += v * (i.to_f64() + 0.5); y += v * (j.to_f64() + 0.5) } } }
+    if n == 0.0 { return (-999.0, -999.0, 0.0) }
+    x = x / n
+    y = y / n
+    let xx: f64 = 0.0
+    let yy: f64 = 0.0
+    let xy: f64 = 0.0
+    for j in 0..h { for i in 0..w { let v = p[j * w + i].to_f64() - 110.0; if v > 0.0 { let (a, b) = (i.to_f64() + 0.5 - x, j.to_f64() + 0.5 - y); xx += v * a * a; yy += v * b * b; xy += v * a * b } } }
+    (x, y, std.f64.atan2(2.0 * xy, xx - yy) / 2.0 / DEGREE)
+}
+
+/// Makes `p` and says how it ended.
+priv fn made(t: video.Tools, p: Plan, s: Source) -> End needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let run = std.sync.Mutex.new(Run {})
+    save(run, t, p, s)
+    let r = std.sync.Mutex.into_inner(move run)
+    assert r.step is .Over
+    if r.end is .Some(.Saved { .. }) { assert r.done == r.of && r.of > 0 }
+    r.end ?? .Stopped
+}
+
+/// A home for the test's files, FFmpeg, and nothing else.
+priv fn with_home(body: |video.Tools, str| -> ()) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let .Some(t) = video.find_tools("") else { return }
+    try {
+        let home = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move home)
+        body(t, home.path().replace("\\", "/"))
+    } catch { std.sys.IoError { .. } => { assert false } }
+}
+
+priv fn there(t: video.Tools, file: str) -> Source needs { std.sys.Process } { let s = open(t, file); assert s is .Some(_); s ?? plain(1, 2, 2) }
+
+/// Is the bar at `x`, `y` on every picture, level, to within half a pixel?
+priv fn stays(px: [u8], w: u64, h: u64, n: u64, x: f64, y: f64) {
+    assert px.len == w * h * n
+    for k in 0..n { let (a, b, turn) = find(px, w, h, k); assert std.f64.abs(a - x) < 0.5; assert std.f64.abs(b - y) < 0.5; assert std.f64.abs(turn) < 1.0 }
+}
+
+test "the thing stays put on every frame" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        for turns in [false, true] {
+            clip(t, "$dir/a.mp4", bars(45, turns), false, SHARPLY)
+            let s = there(t, "$dir/a.mp4")
+            assert s.frames.len() == 45
+            let p = Plan { out: "$dir/out.mp4", over: true, first: 0, last: 44, poses: bars(45, turns), quality: 95 }
+            p.look.smooth_turn = 0.0
+            p.look.at = 10
+            p.look.hold = .Middle
+            assert made(t, p, s) == (End.Saved { path: "$dir/out.mp4" })
+            stays(greys(t, "$dir/out.mp4"), W, H, 45, 160.0, 120.0)
+            // Only a part, from the middle of the clip.
+            p.first = 17
+            p.last = 31
+            p.look.hold = .Place
+            assert made(t, p, s) is .Saved { .. }
+            let at = bar(10, turns)
+            stays(greys(t, "$dir/out.mp4"), W, H, 15, at.x, at.y)
+        }
+    } }
+}
+
+test "uneven frames: each pose lands on its own frame" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        // After ten frames there is a pause, and then they come half as fast.
+        let args: Vec<str> = ["-vf", "setpts='if(lt(N,10),N,5+N*2)/30/TB'", "-fps_mode", "vfr"]
+        for a in SHARPLY { args.push(a.clone()) }
+        clip(t, "$dir/a.mkv", bars(30, false), false, args)
+        let s = there(t, "$dir/a.mkv")
+        assert s.frames.len() == 30 && s.frames.time(10) - s.frames.time(9) == 533_000
+        let p = Plan { out: "$dir/out.mp4", first: 0, last: 29, poses: bars(30, false), quality: 95, rate: (30, 1) }
+        p.look.hold = .Middle
+        assert made(t, p, s) is .Saved { .. }
+        stays(greys(t, "$dir/out.mp4"), W, H, 25 + 38 + 2, 160.0, 120.0)
+        // Nothing held: every finished frame shows the one that was on at that time.
+        p.look.hold = .Free
+        p.out = "$dir/free.mp4"
+        p.first = 5
+        p.last = 12
+        assert made(t, p, s) is .Saved { .. }
+        let px = greys(t, "$dir/free.mp4")
+        let shown: [u64; 26] = [5, 6, 7, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 10, 10, 11, 11, 12, 12]
+        assert px.len() == W * H * 26
+        for k in 0..26u64 { let (x, y, _) = find(px, W, H, k); let want = bar(shown[k], false); assert std.f64.abs(x - want.x) < 0.5 && std.f64.abs(y - want.y) < 0.5 }
+    } }
+}
+
+test "tall, closer, and only a part of it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(20, false), false, SHARPLY)
+        let s = there(t, "$dir/a.mp4")
+        let p = Plan { out: "$dir/out.mp4", first: 3, last: 9, poses: bars(20, false), quality: 95 }
+        p.look = Look { hold: .Middle, size: .Own { w: 180, h: 320 }, zoom: 1.5, x: 0.1, y: -0.2 }
+        assert made(t, p, s) is .Saved { .. }
+        stays(greys(t, "$dir/out.mp4"), 180, 320, 7, 108.0, 96.0)
+        // And smaller than FFmpeg gives it.
+        p.out = "$dir/small.mp4"
+        p.look = Look { hold: .Middle, size: .Own { w: 160, h: 120 } }
+        assert made(t, p, s) is .Saved { .. }
+        stays(greys(t, "$dir/small.mp4"), 160, 120, 7, 80.0, 60.0)
+    } }
+}
+
+test "every format" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(12, true), true, SHARPLY)
+        let s = there(t, "$dir/a.mp4")
+        for f in FORMATS {
+            let p = Plan { out: name_beside("$dir/a.mp4", "held", f, { n => video.there(n) }), first: 2, last: 9, poses: bars(12, true), format: f, quality: 90 }
+            p.look.hold = .Middle
+            p.look.smooth_turn = 0.0
+            p.look.at = 10
+            for i in 0..8u64 { p.marks.push([Mark { form: .Dot, x: 20.0, y: 20.0 + i.to_f64(), reach: 4.0 }]) }
+            assert made(t, p, s) == (End.Saved { path: p.out.clone() })
+            stays(greys(t, if f is .Png { "$dir/a - held/%06d.png" } else { p.out }), W, H, 8, 160.0, 120.0)
+            if f is .Png { assert video.there("$dir/a - held/000002.png") && video.there("$dir/a - held/000009.png") }
+            if f.has_sound() { let i = there(t, p.out).info; assert i.sound && std.f64.abs(i.length.to_f64() / 1e6 - 8.0 / 30.0) < 0.03 }
+            assert !video.there("${p.out}.part")
+        }
+    } }
+}
+
+test "10 bits stay 10 bits, and colours stay the same" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        let formats: [(str, Format); 3] = [("yuv420p10le", .H265), ("yuv422p10le", .ProRes), ("yuv420p", .H264)]
+        for q in formats {
+            let (format, out) = q
+            run_it([t.ffmpeg.clone(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0xC06020:s=128x96:r=30:d=0.2,format=gbrp,scale=out_color_matrix=bt709:out_range=tv,format=$format", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx265", "-x265-params", "lossless=1:log-level=error", "$dir/a.mkv"], NONE)
+            let s = there(t, "$dir/a.mkv")
+            let p = Plan { out: "$dir/out.${out.ending()}", over: true, first: 0, last: 3, format: out, quality: 95 }
+            assert made(t, p, s) is .Saved { .. }
+            let .Some(k) = kind_of(t, p.out) else { assert false; return }
+            assert k.deep() == (format != "yuv420p") && k.space == "bt709" && k.primaries == "bt709" && k.curve == "bt709"
+            let px = run_it([t.ffmpeg.clone(), "-v", "error", "-i", p.out.clone(), "-vf", "scale=in_color_matrix=bt709,format=rgb24", "-f", "rawvideo", "-"], NONE)
+            assert px.len() == 128 * 96 * 3 * 4
+            let m = (50 * 128 + 60) * 3
+            assert apart(px[m].to_i64() - 192) < 4 && apart(px[m + 1].to_i64() - 96) < 4 && apart(px[m + 2].to_i64() - 32) < 4
+        }
+    } }
+}
+
+test "the sound is cut to the same stretch" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        for name in ["a.mp4", "a.mkv"] {
+            clip(t, "$dir/$name", bars(120, false), true, SHARPLY)
+            let s = there(t, "$dir/$name")
+            // From 1.4 s on: the next beep is a tenth of a second in.
+            let p = Plan { out: "$dir/$name.out.mp4", first: 42, last: 101, poses: [] }
+            assert made(t, p, s) is .Saved { .. }
+            let px = run_it([t.ffmpeg.clone(), "-v", "error", "-i", p.out.clone(), "-vn", "-ac", "1", "-ar", "8000", "-f", "u8", "-"], NONE)
+            assert apart(px.len().to_i64() - 16000) < 400
+            let loud = 0u64
+            while loud < px.len() && px[loud] > 110u8 && px[loud] < 146u8 { loud += 1 }
+            assert apart(loud.to_i64() - 800) < 60
+            p.out = "$dir/$name.quiet.mp4"
+            p.sound = false
+            assert made(t, p, s) is .Saved { .. } && !there(t, p.out).info.sound
+        }
+    } }
+}
+
+priv fn rgba_at(px: [u8], k: u64, x: u64, y: u64) -> [i64; 4] { let m = ((k * H + y) * W + x) * 4; [px[m].to_i64(), px[m + 1].to_i64(), px[m + 2].to_i64(), px[m + 3].to_i64()] }
+
+test "only the marks, see-through or on black" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(10, false), true, SHARPLY)
+        // A picture, half see-through, and a GIF with another grey on each frame.
+        run_it([t.ffmpeg.clone(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00@0.5:s=20x20,format=rgba", "-frames:v", "1", "$dir/p.png"], NONE)
+        run_it([t.ffmpeg.clone(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=10:d=1,format=gray,geq=lum='N*25'", "$dir/g.gif"], NONE)
+        let s = there(t, "$dir/a.mp4")
+        let forms: [Format; 4] = [.Png, .ProRes4444, .Webm, .Gif]
+        for f in forms {
+            let p = Plan { out: name_beside("$dir/a.mp4", "marks", f, { _ => false }), first: 0, last: 9, ground: .Clear, films: ["$dir/p.png", "$dir/g.gif"], format: f, quality: 95 }
+            for i in 0..10u64 { p.marks.push([Mark { form: .Dot, x: 100.0, y: 60.0, reach: 20.0, colour: 0xFF0000 }, Mark { form: .Picture { film: 0, n: 0 }, x: 200.0, y: 60.0, scale: 2.0 }, Mark { form: .Picture { film: 1, n: i }, x: 200.0, y: 160.0, scale: 2.0 }]) }
+            assert made(t, p, s) is .Saved { .. }
+            let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error"]
+            if f is .Webm { args.push("-c:v"); args.push("libvpx-vp9") }
+            for a in ["-i", if f is .Png { "${p.out}/%06d.png" } else { p.out }, "-vf", "scale=in_color_matrix=bt709,format=rgba", "-f", "rawvideo", "-"] { args.push(a.clone()) }
+            let px = run_it(args, NONE)
+            assert px.len() == W * H * 40
+            for k in 0..10u64 {
+                let (dot, none, pic, gif) = (rgba_at(px, k, 100, 60), rgba_at(px, k, 20, 200), rgba_at(px, k, 200, 60), rgba_at(px, k, 200, 160))
+                assert dot[0] > 240 && dot[1] < 15 && dot[3] > 250 && none[3] < 3
+                // A GIF's pixels are there or not.
+                if !(f is .Gif) { assert apart(pic[3] - 128) < 6 && pic[1] > 240 }
+                assert gif[3] > 250 && apart(gif[0] - k.to_i64() * 25) < 14
+            }
+        }
+        // On black it can be any format.
+        let p = Plan { out: "$dir/black.mp4", first: 0, last: 9, ground: .Black, quality: 95 }
+        for i in 0..10u64 { let b = bar(i, false); p.marks.push([Mark { form: .Box { l: 20.0, t: 10.0, r: 20.0, b: 10.0 }, thick: 0.0, x: b.x, y: b.y }]) }
+        p.poses = bars(10, false)
+        p.look.hold = .Middle
+        assert made(t, p, s) is .Saved { .. }
+        stays(greys(t, p.out), W, H, 10, 160.0, 120.0)
+        assert !there(t, p.out).info.sound
+    } }
+}
+
+test "a file that is there stays, unless it may be replaced" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(6, false), false, SHARPLY)
+        let s = there(t, "$dir/a.mp4")
+        let old = std.bytes.of_str("mine")
+        try { std.sys.Fs.write_atomic("$dir/b.mp4", old)? } catch { std.sys.IoError { .. } => { assert false } }
+        let p = Plan { out: "$dir/b.mp4", first: 0, last: 5 }
+        assert made(t, p, s) is .Failed { why, .. } && why.contains("already there")
+        let kept = try { std.sys.Fs.stat("$dir/b.mp4")?.len } catch { std.sys.IoError { .. } => 0 }
+        assert kept == 4
+        p.over = true
+        assert made(t, p, s) is .Saved { .. } && there(t, "$dir/b.mp4").frames.len() == 6
+        p.out = "$dir/nowhere/b.mp4"
+        assert made(t, p, s) is .Failed { .. }
+        p.out = "$dir/c.mp4"
+        p.films = ["$dir/gone.png"]
+        assert made(t, p, s) is .Failed { why, .. } && why.contains("gone.png") && !video.there("$dir/c.mp4")
+    } }
+}
+
+test "stopping leaves nothing behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(120, false), true, SHARPLY)
+        let s = there(t, "$dir/a.mp4")
+        for f in [Format.H264, Format.Png] {
+            let p = Plan { out: "$dir/out${if f is .Png { "" } else { ".mp4" }}", first: 0, last: 119, format: f }
+            p.look.size = .Own { w: 1920, h: 1440 }
+            let run = std.sync.Mutex.new(Run {})
+            scope {
+                let job = fork { save(run, t, p, s) }
+                for _ in 0..2000u64 { if (run.with { mut r => r.done >= 5 }) { break }; video.nap(5) }
+                run.with { mut r => r.stop = true }
+                job.join_ok()
+            }
+            let r = std.sync.Mutex.into_inner(move run)
+            assert r.end == .Some(.Stopped) && r.done >= 5 && r.done < 120
+            assert !video.there(p.out) && !video.there("${p.out}.part")
+        }
+    } }
+}
+
+test "a still is the frame as it will be" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(30, true), false, SHARPLY)
+        let s = there(t, "$dir/a.mp4")
+        let p = Plan { out: "", first: 4, last: 29, poses: bars(30, true) }
+        p.look.hold = .Middle
+        p.look.smooth_turn = 0.0
+        p.look.at = 10
+        for i in 4..30u64 { p.marks.push([Mark { form: .Dot, x: bar(i, true).x + 60.0, y: bar(i, true).y, colour: 0xFF0000 }]) }
+        let k = Stills {}
+        for f in [4u64, 19, 29] {
+            let .Some(one) = still(mut k, t, p, s, f, 160) else { assert false; return }
+            assert one.w == 160 && one.h == 120
+            let grey: Vec<u8> = []
+            for i in 0..160 * 120u64 { grey.push(one.px[i * 4 + 1]) }
+            let (x, y, turn) = find(grey, 160, 120, 0)
+            assert std.f64.abs(x - 80.0) < 0.4 && std.f64.abs(y - 60.0) < 0.4 && std.f64.abs(turn) < 1.0
+        }
+        // The caller's own picture is taken instead of the file's.
+        k.give(s.path, 9, Vec.filled(4 * 4 * 4, 255u8), 4, 4)
+        p.look.hold = .Free
+        p.marks = []
+        let .Some(one) = still(mut k, t, p, s, 9, 64) else { assert false; return }
+        assert one.w == 64 && one.px[(24 * 64 + 30) * 4] == 255u8
+    } }
+}
+
+test "files that are a little different" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        let kinds: [(str, Vec<str>); 5] = [
+            // It doesn't begin at zero.
+            ("late.mkv", ["-output_ts_offset", "7.3"])
+            ("late.ts", ["-bsf:v", "h264_mp4toannexb"])
+            // All of the numbers from 0 to 255, as cameras and phones do.
+            ("full.mkv", ["-vf", "scale=out_range=pc", "-color_range", "pc"])
+            // An odd rate.
+            ("odd.mp4", ["-vf", "setpts=N*1001/24000/TB", "-r", "24000/1001"])
+            ("odd.mkv", ["-vf", "setpts=N*1001/60000/TB", "-r", "60000/1001"])
+        ]
+        for q in kinds {
+            let (name, extra) = q
+            let args: Vec<str> = SHARPLY.to_vec()
+            for a in extra { args.push(a.clone()) }
+            clip(t, "$dir/$name", bars(40, false), true, args)
+            let s = there(t, "$dir/$name")
+            assert s.frames.len() == 40
+            let p = Plan { out: "$dir/$name.out.mp4", first: 13, last: 30, poses: bars(40, false), quality: 95 }
+            p.look.hold = .Middle
+            assert made(t, p, s) is .Saved { .. }
+            let px = greys(t, p.out)
+            stays(px, W, H, 18, 160.0, 120.0)
+            // The ground is as dark as it was.
+            assert apart(px[W * 120 + 100].to_i64() - 40) < 3
+        }
+        // Stored on its side, and with odd sizes.
+        clip(t, "$dir/a.mp4", bars(10, false), false, SHARPLY)
+        run_it([t.ffmpeg.clone(), "-v", "error", "-display_rotation", "90", "-i", "$dir/a.mp4", "-c", "copy", "$dir/side.mp4"], NONE)
+        let s = there(t, "$dir/side.mp4")
+        assert s.info.width == H && s.info.height == W
+        let p = Plan { out: "$dir/up.mp4", first: 0, last: 9, quality: 95 }
+        for k in bars(10, false) { p.poses.push(Pose { x: k.y, y: W.to_f64() - k.x }) }
+        p.look.hold = .Middle
+        assert made(t, p, s) is .Saved { .. }
+        let px = greys(t, p.out)
+        for k in 0..10u64 { let (x, y, _) = find(px, H, W, k); assert std.f64.abs(x - 120.0) < 0.5 && std.f64.abs(y - 160.0) < 0.5 }
+        run_it([t.ffmpeg.clone(), "-v", "error", "-i", "$dir/a.mp4", "-vf", "format=yuv444p,crop=301:221:0:0:exact=1", "-c:v", "ffv1", "$dir/uneven.mkv"], NONE)
+        let o = there(t, "$dir/uneven.mkv")
+        assert o.info.width == 301
+        p = Plan { out: "$dir/odd_out.mp4", first: 0, last: 9, poses: bars(10, false), quality: 95 }
+        p.look.hold = .Middle
+        assert made(t, p, o) is .Saved { .. }
+        stays(greys(t, p.out), 300, 220, 10, 150.0, 110.0)
+    } }
+}
+
+test "a frame that can't be read shows the one before it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { with_home { t, dir =>
+        clip(t, "$dir/a.mp4", bars(20, false), false, SHARPLY)
+        let s = there(t, "$dir/a.mp4")
+        let poses = bars(20, false)
+        // Two that FFmpeg won't give: one in the middle, and the last.
+        let at: Vec<i64> = []
+        let more: Vec<Pose> = []
+        for i in 0..20u64 { at.push(s.frames.at[i]); more.push(poses[i]); if i == 8 { at.push(s.frames.at[8] + 16_000); more.push(Pose { x: 5.0, y: 5.0 }) } }
+        at.push(s.frames.at[19] + 33_000)
+        more.push(Pose { x: 9.0, y: 9.0 })
+        let odd = Source { path: s.path.clone(), info: s.info, frames: core.Frames { at } }
+        let p = Plan { out: "$dir/out.mp4", first: 2, last: 21, poses: more, quality: 95, rate: (60, 1) }
+        p.look.hold = .Middle
+        assert made(t, p, odd) is .Saved { .. }
+        let px = greys(t, p.out)
+        stays(px, W, H, px.len() / (W * H), 160.0, 120.0)
+    } }
+}

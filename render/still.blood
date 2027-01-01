@@ -1,0 +1,78 @@
+/// One finished frame, small and quick, to look at while choosing.
+namespace render
+
+/// Keeps what was read for the last still, so that the next one of the same frame needs no FFmpeg.
+pub struct Stills {
+    films: Vec<Film> = []
+    /// The video's picture, and which frame of which file it is.
+    eye: Sheet = Sheet {}, path: str = "", f: u64 = 0
+    /// What the file that was read last is like.
+    kind: Option<Kind> = .None, of: str = ""
+}
+
+/// The longest side of the video's picture that is kept.
+priv const SHARP: u64 = 1920
+
+/// Gives the picture of frame `f`, if the caller has it already: RGBA, of any size. Then FFmpeg isn't needed for it.
+pub fn Stills.give(mut k: Stills, path: str, f: u64, move px: Vec<u8>, w: u64, h: u64) {
+    if px.len() != w * h * 4 || w == 0 || h == 0 { return }
+    k.eye = Sheet { px: move px, w, h }
+    k.path = path.clone()
+    k.f = f
+}
+
+/// Frame `f` as `p` makes it, with its longer side at most `most` pixels long. None if it can't be made or read.
+pub fn still(mut k: Stills, t: video.Tools, p: Plan, s: Source, f: u64, most: u64) -> Option<Sheet> needs { std.sys.Process, std.tasks.Tasks } {
+    if p.trouble(s) is .Some(_) { return .None }
+    let f = std.num.clamp(f, p.first, std.num.min(p.last, s.frames.len() - 1))
+    let way = p.way(s)
+    let small = std.num.min(std.num.max(most, 16).to_f64() / std.num.max(way.w, way.h).to_f64(), 1.0)
+    let w = std.num.max((way.w.to_f64() * small + 0.5).to_u64(), 1)
+    let h = std.num.max((way.h.to_f64() * small + 0.5).to_u64(), 1)
+    let seen = p.ground is .Video
+    if seen && !k.look(t, s, f) { return .None }
+    let same = k.films.len() >= p.films.len()
+    for i in 0..p.films.len() { if same && k.films[i].s.path != p.films[i] { same = false } }
+    if !same {
+        k.films = []
+        for path in p.films { let .Some(film) = open_film(t, path) else { k.films = []; return .None }; k.films.push(move film) }
+    }
+    k.films.truncate(p.films.len())
+    let marks: Vec<Mark> = []
+    // The video's own picture is drawn like an added one, under all the others.
+    let (wide, high) = (s.info.width.to_f64(), s.info.height.to_f64())
+    if seen { marks.push(Mark { form: .Picture { film: k.films.len(), n: 0 }, x: wide / 2.0, y: high / 2.0 }) }
+    if f - p.first < p.marks.len() { for m in p.marks[f - p.first] {
+        if m.form is .Picture { film, n } && (film >= k.films.len() || !k.films[film].go(t, n, { => false })) { continue }
+        marks.push(m)
+    } }
+    if seen {
+        let eye = std.mem.take(mut k.eye)
+        eye.wide = wide
+        eye.high = high
+        k.films.push(Film { s: Source { path: "", info: s.info, frames: core.Frames { at: [0] } }, kind: Kind {}, w: eye.w, h: eye.h, still: true, sheet: move eye })
+    }
+    let to = way.shift(f).then(core.Shift { a: small, b: 0.0, x: 0.0, y: 0.0 })
+    let out: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    wipe(p.ground is .Clear, mut out)
+    let all = lay_out(marks, to, k.films, w, h)
+    draw_ink(all, k.films, Part { w, h }, mut out)
+    if seen { let n = k.films.len() - 1; k.eye = std.mem.take(mut k.films[n].sheet); k.films.truncate(n) }
+    .Some(Sheet { px: move out, w, h, wide: w.to_f64(), high: h.to_f64() })
+}
+
+/// Gets the video's picture ready.
+priv fn Stills.look(mut k: Stills, t: video.Tools, s: Source, f: u64) -> bool needs { std.sys.Process } {
+    if k.eye.w > 0 && k.f == f && k.path == s.path { return true }
+    if k.of != s.path { k.kind = kind_of(t, s.path); k.of = s.path.clone() }
+    let .Some(kind) = k.kind else { return false }
+    let less = std.num.min(SHARP.to_f64() / std.num.max(s.info.width, s.info.height).to_f64(), 1.0)
+    let w = std.num.max((s.info.width.to_f64() * less + 0.5).to_u64(), 1)
+    let h = std.num.max((s.info.height.to_f64() * less + 0.5).to_u64(), 1)
+    let px: Vec<u8> = []
+    let (matrix, _) = kind.matrix()
+    read(t, s, Wish { a: f, b: f, filter: "scale=$w:$h:in_color_matrix=$matrix,format=rgba", format: "rgba", bytes: w * h * 4 }, { => false }) { _, _, mut got => px = std.mem.take(mut got); true }
+    let got = !px.is_empty()
+    k.give(s.path, f, move px, w, h)
+    got
+}

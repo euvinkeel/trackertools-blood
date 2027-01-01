@@ -1,0 +1,192 @@
+/// Marks and added pictures, drawn on the finished frame.
+namespace render
+
+/// What a mark looks like. Box: this far from its place to each side. Target: a checker with a smaller one on its right, for another program's tracker to follow. Picture: picture number `n` of `Plan.films[film]`, its middle at the mark's place, `scale` times its own size.
+@derive(Copy, Eq, Show) pub enum Form { Dot, Ring, Cross, Box { l: f64, t: f64, r: f64, b: f64 }, Target, Picture { film: u64, n: u64 } }
+
+/// Something drawn on one frame. Places and sizes are in pixels of the video, and it moves, turns and grows with the video's picture.
+@derive(Copy, Eq, Show) pub struct Mark {
+    pub form: Form
+    pub x: f64
+    pub y: f64
+    /// Degrees, clockwise.
+    pub turn: f64 = 0.0
+    pub scale: f64 = 1.0
+    /// How far a dot, ring, cross or target reaches from its middle, and how thick lines are. A ring or box with a thickness of 0 is filled.
+    pub reach: f64 = 12.0
+    pub thick: f64 = 3.0
+    /// 0xRRGGBB, and how solid it is, from 0 to 1.
+    pub colour: u32 = 0xFFFFFF
+    pub solid: f64 = 1.0
+}
+
+/// A picture to draw: RGBA, and how big it is meant to be.
+@derive(std.Default) pub struct Sheet { pub px: Vec<u8> = [], pub w: u64 = 0, pub h: u64 = 0, pub wide: f64 = 0.0, pub high: f64 = 0.0 }
+
+/// A part of the finished frame, from `x`, `y` on.
+@derive(Copy, Eq, Show) pub struct Part { pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0 }
+
+/// A mark as it lies on the finished frame: where, turned how far (cosine and sine), how many finished pixels one of its own takes, and the pixels it can reach.
+@derive(Copy) struct Laid { m: Mark, x: f64, y: f64, c: f64, s: f64, k: f64, x0: u64, y0: u64, x1: u64, y1: u64 }
+
+/// Lays marks on a finished frame of `w` x `h`, and leaves out those that can't be seen.
+fn lay_out(marks: [Mark], s: core.Shift, films: [Film], w: u64, h: u64) -> Vec<Laid> {
+    let out: Vec<Laid> = []
+    let big = s.scale()
+    for m in marks {
+        if m.solid <= 0.0 { continue }
+        let k = big * m.scale
+        let (x, y) = s.of(m.x, m.y)
+        let turn = s.turn() + m.turn * DEGREE
+        let (c, sn) = (std.f64.cos(turn), std.f64.sin(turn))
+        let edge = m.thick / 2.0
+        let (l, t, r, b): (f64, f64, f64, f64) = match m.form {
+            .Dot => (m.reach, m.reach, m.reach, m.reach)
+            .Ring | .Cross => (m.reach + edge, m.reach + edge, m.reach + edge, m.reach + edge)
+            .Box { l, t, r, b } => (l + edge, t + edge, r + edge, b + edge)
+            .Target => (m.reach, m.reach, m.reach * 3.5, m.reach)
+            .Picture { film, .. } => if film < films.len && films[film].sheet.w > 0 { (films[film].sheet.wide / 2.0, films[film].sheet.high / 2.0, films[film].sheet.wide / 2.0, films[film].sheet.high / 2.0) } else { continue }
+        }
+        let (xa, xb, ya, yb) = (x, x, y, y)
+        let corners: [(f64, f64); 4] = [(-l, -t), (r, -t), (-l, b), (r, b)]
+        for q in corners {
+            let qx = x + (q.0 * c - q.1 * sn) * k
+            let qy = y + (q.0 * sn + q.1 * c) * k
+            xa = std.num.min(xa, qx); xb = std.num.max(xb, qx); ya = std.num.min(ya, qy); yb = std.num.max(yb, qy)
+        }
+        // A pixel more, for soft edges.
+        let (x0, y0) = (std.num.clamp(xa - 1.0, 0.0, w.to_f64()).to_u64(), std.num.clamp(ya - 1.0, 0.0, h.to_f64()).to_u64())
+        let (x1, y1) = (std.num.clamp(xb + 2.0, 0.0, w.to_f64()).to_u64(), std.num.clamp(yb + 2.0, 0.0, h.to_f64()).to_u64())
+        if x1 > x0 && y1 > y0 && k > 0.0 { out.push(Laid { m, x, y, c, s: sn, k, x0, y0, x1, y1 }) }
+    }
+    out
+}
+
+/// The part of the frame that the marks can reach, from even numbers to even numbers.
+fn reached(all: [Laid]) -> Part {
+    if all.len == 0 { return Part {} }
+    let (x0, y0, x1, y1) = (all[0].x0, all[0].y0, all[0].x1, all[0].y1)
+    for m in all { x0 = std.num.min(x0, m.x0); y0 = std.num.min(y0, m.y0); x1 = std.num.max(x1, m.x1); y1 = std.num.max(y1, m.y1) }
+    x0 = x0 / 2 * 2
+    y0 = y0 / 2 * 2
+    Part { x: x0, y: y0, w: (x1 + 1) / 2 * 2 - x0, h: (y1 + 1) / 2 * 2 - y0 }
+}
+
+/// Draws rows of `part` into `out`, RGBA, from row `from` on. What is there stays underneath.
+fn draw_rows(all: [Laid], films: [Film], part: Part, from: u64, mut out: [u8]) {
+    let line = part.w * 4
+    if line == 0 { return }
+    let rows = out.len / line
+    for m in all {
+        let y0 = std.num.max(m.y0, part.y + from)
+        let y1 = std.num.min(m.y1, part.y + from + rows)
+        let x0 = std.num.max(m.x0, part.x)
+        let x1 = std.num.min(m.x1, part.x + part.w)
+        let (r, g, b) = (((m.m.colour >> 16) & 255u32).to_f32(), ((m.m.colour >> 8) & 255u32).to_f32(), (m.m.colour & 255u32).to_f32())
+        let film: u64 = if m.m.form is .Picture { film, .. } { film } else { 0 }
+        let solid = std.num.min(m.m.solid, 1.0).to_f32()
+        for y in y0..std.num.max(y1, y0) {
+            let p = (y - part.y - from) * line
+            let dy = y.to_f64() + 0.5 - m.y
+            for x in x0..std.num.max(x1, x0) {
+                let dx = x.to_f64() + 0.5 - m.x
+                // From the mark's middle, turned back, in finished pixels.
+                let u = dx * m.c + dy * m.s
+                let v = dy * m.c - dx * m.s
+                let c: (f32, f32, f32, f32) = match m.m.form {
+                    .Picture { .. } => films[film].sheet.sample(u / m.k, v / m.k, m.k)
+                    .Target => m.target(u, v)
+                    _ => (r, g, b, soft(m.off(u, v)))
+                }
+                if c.3 > 0.0f32 { over(mut out, p + (x - part.x) * 4, c, c.3 * solid) }
+            }
+        }
+    }
+}
+
+/// How much of a pixel is inside, when its middle is `off` pixels outside the edge.
+@inline priv fn soft(off: f64) -> f32 { std.num.clamp(0.5 - off, 0.0, 1.0).to_f32() }
+
+/// How far outside a box from -l, -t to r, b.
+@inline priv fn outside(u: f64, v: f64, l: f64, t: f64, r: f64, b: f64) -> f64 { std.num.max(std.num.max(-l - u, u - r), std.num.max(-t - v, v - b)) }
+
+priv fn Laid.off(m: Laid, u: f64, v: f64) -> f64 {
+    let r = m.m.reach * m.k
+    let e = m.m.thick * m.k / 2.0
+    match m.m.form {
+        .Dot => std.f64.sqrt(u * u + v * v) - r
+        .Ring => { let d = std.f64.sqrt(u * u + v * v) - r; if e > 0.0 { std.f64.abs(d) - e } else { d } }
+        .Cross => std.num.min(outside(u, v, r, e, r, e), outside(u, v, e, r, e, r))
+        .Box { l, t, r, b } => { let d = outside(u, v, l * m.k, t * m.k, r * m.k, b * m.k); if e > 0.0 { std.f64.abs(d) - e } else { d } }
+        _ => 1.0
+    }
+}
+
+/// Two checkers with a white rim. Trackers hold on to where their squares meet.
+priv fn Laid.target(m: Laid, u: f64, v: f64) -> (f32, f32, f32, f32) {
+    let r = m.m.reach * m.k
+    let inside: f32 = 0.0
+    let light: f32 = 0.0
+    let two: [(f64, f64); 2] = [(0.0, r), (r * 3.0, r / 2.0)]
+    for q in two {
+        let (at, size) = q
+        if outside(u - at, v, size, size, size, size) > 1.0 { continue }
+        let rim = std.num.max(size / 6.0, 1.5)
+        for k in 0..16u64 {
+            let x = u - at + ((k % 4).to_f64() - 1.5) / 4.0
+            let y = v + ((k / 4).to_f64() - 1.5) / 4.0
+            let d = outside(x, y, size, size, size, size)
+            if d > 0.0 { continue }
+            inside += 0.0625f32
+            if d > -rim || (x < 0.0) == (y < 0.0) { light += 0.0625f32 }
+        }
+    }
+    if inside == 0.0f32 { return (0.0f32, 0.0f32, 0.0f32, 0.0f32) }
+    let c = light / inside * 255.0f32
+    (c, c, c, inside)
+}
+
+/// The picture's colour at `u`, `v` from its middle, in the pixels it is meant to have. One of those takes `k` finished pixels.
+priv fn Sheet.sample(s: Sheet, u: f64, v: f64, k: f64) -> (f32, f32, f32, f32) {
+    let edge = soft(outside(u, v, s.wide / 2.0, s.high / 2.0, s.wide / 2.0, s.high / 2.0) * k)
+    if edge <= 0.0f32 { return (0.0f32, 0.0f32, 0.0f32, 0.0f32) }
+    let kx = s.w.to_f64() / s.wide
+    let ky = s.h.to_f64() / s.high
+    // A finished pixel covers this many of the picture's. More than one is looked at in several places.
+    let covers = std.num.max(kx, ky) / k
+    let n = std.num.clamp(std.f64.ceil(covers - 0.3), 1.0, 8.0).to_u64()
+    let sum: (f32, f32, f32, f32) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for j in 0..n { for i in 0..n {
+        let du = ((i.to_f64() + 0.5) / n.to_f64() - 0.5) / k
+        let dv = ((j.to_f64() + 0.5) / n.to_f64() - 0.5) / k
+        let x = (u + du + s.wide / 2.0) * kx - 0.5
+        let y = (v + dv + s.high / 2.0) * ky - 0.5
+        let x0 = std.f64.floor(x)
+        let y0 = std.f64.floor(y)
+        let fx = (x - x0).to_f32()
+        let fy = (y - y0).to_f32()
+        for c in 0..4u64 {
+            let (px, py) = (x0.to_i64() + (c & 1).to_i64(), y0.to_i64() + (c >> 1).to_i64())
+            let p = (std.num.clamp(py, 0, s.h.to_i64() - 1).to_u64() * s.w + std.num.clamp(px, 0, s.w.to_i64() - 1).to_u64()) * 4
+            let a = s.px[p + 3].to_f32() * (if (c & 1) == 0 { 1.0f32 - fx } else { fx }) * (if (c >> 1) == 0 { 1.0f32 - fy } else { fy })
+            // See-through pixels have no say in the colour.
+            sum.0 += s.px[p].to_f32() * a
+            sum.1 += s.px[p + 1].to_f32() * a
+            sum.2 += s.px[p + 2].to_f32() * a
+            sum.3 += a
+        }
+    } }
+    if sum.3 <= 0.0f32 { return (0.0f32, 0.0f32, 0.0f32, 0.0f32) }
+    (sum.0 / sum.3, sum.1 / sum.3, sum.2 / sum.3, sum.3 / (n * n).to_f32() / 255.0f32 * edge)
+}
+
+/// Lays a colour over the pixel at `p`.
+@inline priv fn over(mut out: [u8], p: u64, c: (f32, f32, f32, f32), a: f32) {
+    let under = out[p + 3].to_f32() / 255.0f32 * (1.0f32 - a)
+    let all = a + under
+    if all <= 0.0f32 { return }
+    out[p] = ((c.0 * a + out[p].to_f32() * under) / all + 0.5f32).to_u8()
+    out[p + 1] = ((c.1 * a + out[p + 1].to_f32() * under) / all + 0.5f32).to_u8()
+    out[p + 2] = ((c.2 * a + out[p + 2].to_f32() * under) / all + 0.5f32).to_u8()
+    out[p + 3] = (all * 255.0f32 + 0.5f32).to_u8()
+}

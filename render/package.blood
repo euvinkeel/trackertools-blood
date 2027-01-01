@@ -1,0 +1,11 @@
+/// Makes finished videos.
+Package {
+    name: "render"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Process, .Env]
+    test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "core", source: .Workspace }
+        Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+    ]
+}

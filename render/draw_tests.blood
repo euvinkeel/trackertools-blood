@@ -1,0 +1,159 @@
+/// Pictures that are moved and drawn on, without any file.
+namespace render
+
+/// A picture with some pattern, so that every pixel's place shows.
+priv fn pattern(c: Cut) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(c.size())
+    for k in 0..3u64 {
+        let (w, h) = c.plane(k)
+        for j in 0..h { for i in 0..w {
+            let n = 100.0 + 50.0 * std.f64.sin(i.to_f64() * 0.11 + k.to_f64()) + 40.0 * std.f64.cos(j.to_f64() * 0.13)
+            if c.deep { let u = (n * 4.0 + 0.5).to_u16(); v.push((u & 255u16).to_u8()); v.push((u >> 8).to_u8()) } else { v.push((n + 0.5).to_u8()) }
+        } }
+    }
+    v
+}
+
+/// The number at `i`, `j` of plane `k`.
+priv fn value(px: [u8], c: Cut, k: u64, i: u64, j: u64) -> f64 { let (w, _) = c.plane(k); let p = px[c.at(k)..c.at(k + 1)]; if c.deep { std.bytes.load_u16_le(p, (j * w + i) * 2).to_f64() / 4.0 } else { p[j * w + i].to_f64() } }
+
+priv fn cuts() -> Vec<Cut> { [Cut { w: 160, h: 96 }, Cut { w: 160, h: 96, half_h: false }, Cut { w: 160, h: 96, half_w: false, half_h: false }, Cut { w: 160, h: 96, deep: true }, Cut { w: 160, h: 96, half_h: false, deep: true }] }
+
+test "a picture that isn't moved stays the same to the last bit" {
+    provide { std.tasks.PoolTasks } {
+        for c in cuts() {
+            let px = pattern(c)
+            let out = Vec.filled<u8>(c.size(), 7u8)
+            warp(px, c, c, core.Shift {}, 160, 96, mut out)
+            assert out == px
+        }
+    }
+}
+
+test "moved by whole pixels it is only moved, and the rest is black" {
+    provide { std.tasks.PoolTasks } {
+        for c in cuts() {
+            let px = pattern(c)
+            let out = Vec.filled<u8>(c.size(), 7u8)
+            warp(px, c, c, core.Shift { x: 12.0, y: -6.0 }, 160, 96, mut out)
+            for k in 0..3u64 {
+                let (w, h) = c.plane(k)
+                let (dx, dy) = (12 * w / 160, 6 * h / 96)
+                for j in 0..h { for i in 0..w {
+                    let want = if i < dx || j + dy >= h { if k == 0 { 16.0 } else { 128.0 } } else { value(px, c, k, i - dx, j + dy) }
+                    assert value(out, c, k, i, j) == want
+                } }
+            }
+        }
+    }
+}
+
+test "turned and resized, every pixel comes from the right place" {
+    provide { std.tasks.PoolTasks } {
+        for c in cuts() {
+            let px = pattern(c)
+            for turn in [0.0f64, 0.35, -2.0] { for big in [1.0f64, 1.7] {
+                let s = core.Shift { a: std.f64.cos(turn) * big, b: std.f64.sin(turn) * big, x: 0.0, y: 0.0 }
+                let (x, y) = s.of(80.0, 48.0)
+                s.x = 80.3 - x
+                s.y = 48.6 - y
+                let out = Vec.filled<u8>(c.size(), 7u8)
+                warp(px, c, c, s, 160, 96, mut out)
+                for k in 0..3u64 {
+                    let (w, h) = c.plane(k)
+                    let (fx, fy) = (160.0 / w.to_f64(), 96.0 / h.to_f64())
+                    // Colours stand level with the left one of two columns, and between two rows.
+                    for j in 0..h { for i in 0..w {
+                        let (u, v) = back(s).of(i.to_f64() * fx + 0.5, (j.to_f64() + 0.5) * fy)
+                        if u < 4.0 || v < 4.0 || u > 156.0 || v > 92.0 { continue }
+                        let want = 100.0 + 50.0 * std.f64.sin((u - 0.5) / fx * 0.11 + k.to_f64()) + 40.0 * std.f64.cos((v / fy - 0.5) * 0.13)
+                        assert std.f64.abs(value(out, c, k, i, j) - want) < 1.6
+                    } }
+                }
+            } }
+        }
+    }
+}
+
+test "a picture that FFmpeg made smaller lies in the same place" {
+    provide { std.tasks.PoolTasks } {
+        let c = Cut { w: 160, h: 96 }
+        let px = pattern(c)
+        // The video is twice as large as what FFmpeg gave, and is shown at half its size.
+        let out = Vec.filled<u8>(c.size(), 7u8)
+        warp(px, c, c, core.Shift { a: 0.5, b: 0.0, x: 0.0, y: 0.0 }, 320, 192, mut out)
+        assert out[0..160 * 96] == px[0..160 * 96]
+    }
+}
+
+test "one colour stays one colour, also at a tenth of the size" {
+    provide { std.tasks.PoolTasks } {
+        let c = Cut { w: 160, h: 96 }
+        let px = Vec.filled<u8>(c.size(), 90u8)
+        let out = Vec.filled<u8>(c.size(), 7u8)
+        warp(px, c, c, core.Shift { a: 0.1, b: 0.02, x: 70.0, y: 40.0 }, 160, 96, mut out)
+        assert value(out, c, 0, 75, 45) == 90.0 && value(out, c, 0, 5, 5) == 16.0 && value(out, c, 1, 5, 5) == 128.0
+    }
+}
+
+/// The colour at `x`, `y` after drawing `marks` on nothing.
+priv fn drawn_at(marks: [Mark], films: [Film], s: core.Shift, x: u64, y: u64) -> [u8; 4] {
+    let out = Vec.filled<u8>(100 * 80 * 4, 0u8)
+    draw_rows(lay_out(marks, s, films, 100, 80), films, Part { w: 100, h: 80 }, 0, mut out)
+    let p = (y * 100 + x) * 4
+    [out[p], out[p + 1], out[p + 2], out[p + 3]]
+}
+
+test "marks" {
+    let none: Vec<Film> = []
+    let here = core.Shift {}
+    let red = Mark { form: .Dot, x: 50.0, y: 40.0, reach: 10.0, colour: 0xFF0000 }
+    assert drawn_at([red], none, here, 50, 40) == [255u8, 0u8, 0u8, 255u8] && drawn_at([red], none, here, 62, 40) == [0u8, 0u8, 0u8, 0u8]
+    let ring = Mark { form: .Ring, ..red }
+    assert drawn_at([ring], none, here, 50, 40)[3] == 0u8 && drawn_at([ring], none, here, 60, 40)[3] == 255u8
+    let cross = Mark { form: .Cross, ..red }
+    assert drawn_at([cross], none, here, 58, 40)[3] == 255u8 && drawn_at([cross], none, here, 57, 47)[3] == 0u8
+    // A box further to the right than to the left, turned a quarter: now it is further down.
+    let box = Mark { form: .Box { l: 5.0, t: 5.0, r: 25.0, b: 5.0 }, turn: 90.0, thick: 0.0, ..red }
+    assert drawn_at([box], none, here, 50, 62)[3] == 255u8 && drawn_at([box], none, here, 62, 40)[3] == 0u8 && drawn_at([box], none, here, 50, 30)[3] == 0u8
+    // It goes with the picture.
+    assert drawn_at([red], none, core.Shift { a: 0.5, x: 10.0, y: 0.0 }, 35, 20)[3] == 255u8
+    // Half see-through, over another one.
+    let blue = Mark { colour: 0x0000FF, solid: 0.5, ..red }
+    assert drawn_at([red, blue], none, here, 50, 40) == [128u8, 0u8, 128u8, 255u8]
+    assert drawn_at([blue], none, here, 50, 40) == [0u8, 0u8, 255u8, 128u8]
+    // The target's middle is where its squares meet.
+    let target = Mark { form: .Target, ..red }
+    assert drawn_at([target], none, here, 47, 37)[0] != drawn_at([target], none, here, 53, 37)[0]
+}
+
+test "a picture as a mark" {
+    let px: Vec<u8> = []
+    for i in 0..200u64 { let left = i % 20 < 10; px.push(if left { 255u8 } else { 0u8 }); px.push(0u8); px.push(if left { 0u8 } else { 255u8 }); px.push(255u8) }
+    let film = Film { s: Source { path: "", info: video.Info {}, frames: core.Frames { at: [0] } }, kind: Kind {}, w: 20, h: 10, still: true, sheet: Sheet { px, w: 20, h: 10, wide: 20.0, high: 10.0 } }
+    let m = Mark { form: .Picture { film: 0, n: 0 }, x: 50.0, y: 40.0, scale: 2.0 }
+    let films = [film]
+    assert drawn_at([m], films, core.Shift {}, 35, 40) == [255u8, 0u8, 0u8, 255u8] && drawn_at([m], films, core.Shift {}, 65, 40) == [0u8, 0u8, 255u8, 255u8]
+    assert drawn_at([m], films, core.Shift {}, 72, 40)[3] == 0u8 && drawn_at([m], films, core.Shift {}, 50, 52)[3] == 0u8
+    m.turn = 180.0
+    assert drawn_at([m], films, core.Shift {}, 35, 40) == [0u8, 0u8, 255u8, 255u8]
+}
+
+test "ink on a video's picture" {
+    provide { std.tasks.PoolTasks } {
+        for c in cuts() {
+            let out = Vec.filled<u8>(c.size(), 0u8)
+            warp(pattern(c), c, c, core.Shift { x: 500.0 }, 160, 96, mut out)
+            let none: Vec<Film> = []
+            let all = lay_out([Mark { form: .Box { l: 20.0, t: 20.0, r: 20.0, b: 20.0 }, x: 80.0, y: 48.0, thick: 0.0, colour: 0xFF0000 }], core.Shift {}, none, 160, 96)
+            let part = reached(all)
+            let ink = Vec.filled<u8>(part.w * part.h * 4, 0u8)
+            draw_ink(all, none, part, mut ink)
+            blend(ink, part, c, Weights { r: 0.2126, b: 0.0722 }, mut out)
+            let (w, h) = c.plane(1)
+            // Pure red in BT.709.
+            assert std.f64.abs(value(out, c, 0, 80, 48) - 62.6) < 0.6 && std.f64.abs(value(out, c, 1, w / 2, h / 2) - 102.3) < 0.6 && std.f64.abs(value(out, c, 2, w / 2, h / 2) - 240.0) < 0.6
+            assert value(out, c, 0, 20, 48) == 16.0 && value(out, c, 2, 2, 2) == 128.0
+        }
+    }
+}

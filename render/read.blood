@@ -1,0 +1,222 @@
+/// Frames of a file through FFmpeg, each known by its own time.
+namespace render
+
+/// Reads what there is to know about a video. None: FFmpeg can't read it.
+pub fn open(t: video.Tools, path: str) -> Option<Source> needs { std.sys.Process } {
+    let .Some(info) = video.probe(t, path) { false } else { return .None }
+    let .Some(frames) = video.times(t, path) else { return .None }
+    .Some(Source { path: path.clone(), info, frames: move frames })
+}
+
+/// How a file keeps its pictures and colours.
+@derive(Eq) struct Kind {
+    w: u64 = 0, h: u64 = 0, codec: str = "", format: str = ""
+    /// The names FFmpeg has for its colours, or "".
+    space: str = "", primaries: str = "", curve: str = ""
+    /// It says that it is see-through, in a way only some decoders see.
+    marked: bool = false
+    /// The names of the file's kind, and seconds: a file with one picture has none.
+    holder: str = "", long: bool = false, count: u64 = 0
+}
+
+fn read_kind(text: str) -> Kind {
+    let k = Kind {}
+    for line in text.lines() {
+        let at = line.find("=") ?? continue
+        let v = line[at + 1..line.len()].trim().clone()
+        if v.is_empty() || v == "unknown" || v == "N/A" { continue }
+        match line[0..at].clone() {
+            "width" => { if k.w == 0 { k.w = std.num.parse_u64(v) ?? 0 } }
+            "height" => { if k.h == 0 { k.h = std.num.parse_u64(v) ?? 0 } }
+            "codec_name" => k.codec = v
+            "pix_fmt" => k.format = v
+            "color_space" => k.space = v
+            "color_primaries" => k.primaries = v
+            "color_transfer" => k.curve = v
+            "nb_frames" => k.count = std.num.parse_u64(v) ?? 0
+            "TAG:alpha_mode" => k.marked = v == "1"
+            "format_name" => k.holder = v
+            "duration" => k.long = true
+            _ => {}
+        }
+    }
+    k
+}
+
+fn kind_of(t: video.Tools, path: str) -> Option<Kind> needs { std.sys.Process } {
+    let .Some(text) = said([t.ffprobe.clone(), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,width,height,color_space,color_primaries,color_transfer,nb_frames,duration:stream_tags=alpha_mode:format=format_name,duration", "-of", "default=nw=1", path.clone()]) else { return .None }
+    let k = read_kind(text)
+    if k.w == 0 || k.h == 0 { .None } else { .Some(k) }
+}
+
+/// A program's whole output as text. None if it failed.
+fn said(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let child = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .None }
+    defer std.sys.IoChild.abort(move child)
+    let into = std.bytes.Bytes.new()
+    while true { match video.pull(mut child, mut into) { .End => break, _ => {} } }
+    if video.ended_well(mut child) { .Some(std.text.from_utf8_lossy(into.view_of())) } else { .None }
+}
+
+/// More than 8 bits?
+fn Kind.deep(k: Kind) -> bool { for d in ["p10", "p12", "p14", "p16", "p010", "p016", "48", "64", "gray1", "x2rgb10", "x2bgr10"] { if k.format.contains(d) { return true } }; false }
+fn Kind.rgb(k: Kind) -> bool { k.space == "gbr" || k.format.contains("rgb") || k.format.contains("bgr") || k.format.contains("gbr") || k.format.starts_with("pal") }
+
+/// The name FFmpeg's scaler has for its colours, and the name to write in the finished file.
+fn Kind.matrix(k: Kind) -> (str, str) {
+    if k.space.starts_with("bt2020") { return ("bt2020", "bt2020nc") }
+    if k.space == "bt470bg" { return ("bt470", "bt470bg") }
+    if k.space == "smpte170m" || k.space == "smpte240m" || k.space == "fcc" { return (k.space.clone(), k.space.clone()) }
+    // A file that says nothing is taken as the app takes it.
+    if k.space.is_empty() && k.h < 720 && !k.rgb() { ("smpte170m", "smpte170m") } else { ("bt709", "bt709") }
+}
+
+fn Kind.weights(k: Kind) -> Weights {
+    match k.matrix().1 {
+        "bt2020nc" => Weights { r: 0.2627, b: 0.0593 }
+        "bt709" => Weights { r: 0.2126, b: 0.0722 }
+        "smpte240m" => Weights { r: 0.212, b: 0.087 }
+        "fcc" => Weights { r: 0.3, b: 0.11 }
+        _ => Weights { r: 0.299, b: 0.114 }
+    }
+}
+
+/// How many pixels its colours are wide and high, as far as the finished file can keep them.
+fn Kind.cut(k: Kind, w: u64, h: u64, f: Format) -> Cut {
+    let full = k.rgb() || k.format.contains("444")
+    let wide = full || k.format.contains("422")
+    let keeps = match f { .ProRes4444 | .Png => 2u64, .ProRes | .Dnxhr => 1u64, _ => 0u64 }
+    Cut { w, h, half_w: !(full && keeps == 2), half_h: !(wide && keeps > 0), deep: k.deep() && !(f is .H264 || f is .Webm || f is .Gif || f is .Png) }
+}
+
+/// The program that reads its transparency, if FFmpeg's usual one doesn't.
+fn Kind.decoder(k: Kind) -> str { if !k.marked { "" } else if k.codec == "vp8" { "libvpx" } else if k.codec == "vp9" { "libvpx-vp9" } else { "" } }
+
+/// Is it one picture?
+fn Kind.still(k: Kind) -> bool { k.count == 1 || !k.long || k.holder.starts_with("image2") || k.holder.contains("_pipe") }
+
+/// `us` as seconds, for FFmpeg.
+fn seconds(us: i64) -> str {
+    let v = std.num.max(us, 0)
+    let part = "${v % 1_000_000}"
+    while part.len() < 6 { part = "0$part" }
+    "${v / 1_000_000}.$part"
+}
+
+/// Frames to read, and how they are wanted: `filter` ends in the size, and `format` is FFmpeg's name for the pixels. `bytes`: how long one frame then is.
+struct Wish { a: u64, b: u64, filter: str, format: str, bytes: u64, decoder: str = "" }
+
+/// A minute is added to every time, as the stream can't have times before zero.
+priv const LATER: i64 = 60_000_000
+
+priv fn reading(t: video.Tools, s: Source, w: Wish, from: i64) -> Vec<str> {
+    let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin"]
+    if from > s.info.start { args.push("-ss"); args.push(seconds(from - s.info.start)) }
+    if !w.decoder.is_empty() { args.push("-c:v"); args.push(w.decoder.clone()) }
+    for a in ["-copyts", "-i", s.path.clone(), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "${w.filter},setpts=PTS+60/TB", "-fps_mode", "passthrough", "-c:v", "rawvideo", "-pix_fmt", w.format.clone(), "-f", "nut", "-"] { args.push(a.clone()) }
+    args
+}
+
+/// How reading ended. Stopped: nobody wanted more.
+@derive(Copy, Eq, Show) enum Ended { All, Stopped, Failed }
+
+/// Hands on frames `a` to `b`: the frame's number, the number of the frame whose picture it is, and its pixels, which may be taken. A frame that FFmpeg can't decode shows the one before it, or at the start the one after. No pixels: the same picture as the last time. `each` says whether it wants more, and `stop` is asked while waiting.
+fn read(t: video.Tools, s: Source, w: Wish, stop: || -> bool, each: |u64, u64, mut Vec<u8>| -> bool) -> Ended needs { std.sys.Process } {
+    // How far before the frame to start. It grows when a file seeks badly.
+    let lead: i64 = 0
+    while true {
+        let from = s.frames.time(w.a) - (s.frames.step() / 2.0).to_i64() - lead
+        let child = std.sys.spawn_io(std.sys.argv_command(reading(t, s, w, from)), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .Failed }
+        defer std.sys.IoChild.abort(move child)
+        let nut = Nut.new()
+        let into = std.bytes.Bytes.new()
+        let next = w.a
+        let of: Option<u64> = .None
+        let none: Vec<u8> = []
+        let again = false
+        while !again && next <= w.b {
+            into.clear()
+            match video.pull(mut child, mut into) { .Data => {}, .Wait => { if stop() { return .Stopped }; continue }, .End => break }
+            nut.feed(into.view_of())
+            while nut.next() is .Some(us) {
+                if nut.px.len() != w.bytes { continue }
+                let f = s.frames.nearest(us - LATER)
+                // Before the first one.
+                if f < next && next > w.a { continue }
+                if of is .None && f > w.a && from > s.info.start { again = true; break }
+                while next < f && next <= w.b {
+                    if of is .Some(k) { if !each(next, k, mut none) { return .Stopped } } else { if !each(next, f, mut nut.px) { return .Stopped }; of = .Some(f) }
+                    next += 1
+                }
+                if next == f { if of == .Some(f) { if !each(f, f, mut none) { return .Stopped } } else if !each(f, f, mut nut.px) { return .Stopped }; next += 1 }
+                if next > w.b { return .All }
+                of = .Some(f)
+            }
+        }
+        if again || of is .None {
+            if from <= s.info.start { return .Failed }
+            lead = if lead == 0 { 3_000_000 } else { lead * 4 }
+            continue
+        }
+        if !video.ended_well(mut child) { return .Failed }
+        while next <= w.b { if !each(next, of ?? w.a, mut none) { return .Stopped }; next += 1 }
+        return .All
+    }
+    .Failed
+}
+
+/// Pictures of a file that is laid on the video. It reads a piece at a time, so a long one needs no more memory than a short one.
+struct Film { s: Source, kind: Kind, w: u64, h: u64, still: bool, from: u64 = 0, px: Vec<Vec<u8>> = [], sheet: Sheet = Sheet {}, now: Option<u64> = .None }
+
+/// The most memory one film's pictures take.
+priv const HELD: u64 = 400_000_000
+
+/// Opens the file. None: FFmpeg can't read it.
+fn open_film(t: video.Tools, path: str) -> Option<Film> needs { std.sys.Process } {
+    let .Some(kind) = kind_of(t, path) else { return .None }
+    let .Some(info) = video.probe(t, path) { false } else { return .None }
+    let still = kind.still()
+    let frames = if still { core.Frames { at: [0] } } else { video.times(t, path) ?? core.Frames { at: [0] } }
+    // Turned upright, if it was stored on its side.
+    .Some(Film { s: Source { path: path.clone(), info, frames: move frames }, kind, w: info.width, h: info.height, still })
+}
+
+/// Gets picture `n` ready in `sheet`. False if it can't be had.
+fn Film.go(mut f: Film, t: video.Tools, n: u64, stop: || -> bool) -> bool needs { std.sys.Process } {
+    let last = f.s.frames.len() - 1
+    let want = if f.still { 0 } else { std.num.min(n, last) }
+    if f.now == .Some(want) { return true }
+    // The last one goes back to the others.
+    if f.now is .Some(k) { f.px[k - f.from] = std.mem.take(mut f.sheet.px); f.now = .None }
+    if want < f.from || want >= f.from + f.px.len() {
+        let bytes = f.w * f.h * 4
+        let many = std.num.clamp(HELD / std.num.max(bytes, 1), 1, 120)
+        // All of it if it fits. Otherwise from here on.
+        let a = if last < many { 0 } else { want }
+        f.px = []
+        f.from = a
+        let (w, h) = (f.w, f.h)
+        let (matrix, _) = f.kind.matrix()
+        let wish = Wish { a, b: std.num.min(a + many - 1, last), filter: "scale=$w:$h:in_color_matrix=$matrix,format=rgba", format: "rgba", bytes, decoder: f.kind.decoder() }
+        let got: Vec<Vec<u8>> = []
+        let how = if f.still { picture(t, f.s.path, wish, mut got) } else { read(t, f.s, wish, stop, { _, _, mut px => let one = if px.is_empty() && !got.is_empty() { got[got.len() - 1].clone() } else { std.mem.take(mut px) }; got.push(move one); true }) }
+        if !(how is .All) || got.is_empty() { return false }
+        f.px = move got
+    }
+    let i = want - f.from
+    if i >= f.px.len() { return false }
+    f.sheet = Sheet { px: std.mem.take(mut f.px[i]), w: f.w, h: f.h, wide: f.w.to_f64(), high: f.h.to_f64() }
+    f.now = .Some(want)
+    true
+}
+
+/// An image file's one picture, which has no time.
+priv fn picture(t: video.Tools, path: str, w: Wish, mut out: Vec<Vec<u8>>) -> Ended needs { std.sys.Process } {
+    let child = std.sys.spawn_io(std.sys.argv_command([t.ffmpeg.clone(), "-v", "error", "-nostdin", "-i", path.clone(), "-map", "0:v:0", "-frames:v", "1", "-vf", w.filter.clone(), "-f", "rawvideo", "-pix_fmt", "rgba", "-"]), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return .Failed }
+    defer std.sys.IoChild.abort(move child)
+    let b = std.bytes.Bytes.with_capacity(w.bytes + 65536)
+    while true { match video.pull(mut child, mut b) { .End => break, _ => {} } }
+    if b.len() != w.bytes { return .Failed }
+    out.push(b.into_vec())
+    .All
+}

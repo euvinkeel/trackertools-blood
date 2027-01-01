@@ -1,0 +1,304 @@
+/// Moves, turns and resizes a picture. Each of its planes is drawn by rows, so many processors can share the work.
+namespace render
+
+/// A picture as FFmpeg gives it: a plane of brightness, then two of colour, which can be half as wide and half as high. `deep`: 10 bits in two bytes instead of 8.
+@derive(Copy, Eq, Show) pub struct Cut { pub w: u64, pub h: u64, pub half_w: bool = true, pub half_h: bool = true, pub deep: bool = false }
+
+fn Cut.each(c: Cut) -> u64 { if c.deep { 2 } else { 1 } }
+/// The width and height of plane `k`.
+fn Cut.plane(c: Cut, k: u64) -> (u64, u64) { if k == 0 { (c.w, c.h) } else { (if c.half_w { (c.w + 1) / 2 } else { c.w }, if c.half_h { (c.h + 1) / 2 } else { c.h }) } }
+/// Where plane `k` begins, in bytes. Plane 3 begins at the end.
+fn Cut.at(c: Cut, k: u64) -> u64 { let (w, h) = c.plane(1); (if k == 0 { 0 } else { c.w * c.h + (k - 1) * w * h }) * c.each() }
+fn Cut.size(c: Cut) -> u64 { c.at(3) }
+fn Cut.format(c: Cut) -> str { "yuv4${if c.half_w { "2" } else { "4" }}${if c.half_h { "0" } else if c.half_w { "2" } else { "4" }}p${if c.deep { "10le" } else { "" }}" }
+
+/// Reads and writes the numbers of a plane.
+trait Depth { fn get(d: Self, p: [u8], i: u64) -> f32; fn put(d: Self, mut p: [u8], i: u64, v: f32); fn most(d: Self) -> f32; fn four(d: Self, p: [u8], i: u64) -> simd<f32, 4> }
+@derive(Copy) struct Eight {}
+@derive(Copy) struct Ten {}
+impl Depth for Eight {
+    @inline fn get(_d: Eight, p: [u8], i: u64) -> f32 { p[i].to_f32() }
+    @inline fn put(_d: Eight, mut p: [u8], i: u64, v: f32) { p[i] = (v + 0.5f32).to_u8() }
+    @inline fn most(_d: Eight) -> f32 { 255.0f32 }
+    @inline fn four(_d: Eight, p: [u8], i: u64) -> simd<f32, 4> { let a = p[i..i + 4]; std.simd.i32x4.to_f32(std.simd.i32x4.from_array([a[0].to_i32(), a[1].to_i32(), a[2].to_i32(), a[3].to_i32()])) }
+}
+impl Depth for Ten {
+    @inline fn get(_d: Ten, p: [u8], i: u64) -> f32 { std.bytes.load_u16_le(p, i * 2).to_f32() }
+    @inline fn put(_d: Ten, mut p: [u8], i: u64, v: f32) { std.bytes.store_u16_le_slice(mut p, i * 2, std.num.min(v + 0.5f32, 1023.0f32).to_u16()) }
+    // 8 bits times four, so 1020: a white of 235 is one of 940.
+    @inline fn most(_d: Ten) -> f32 { 1020.0f32 }
+    @inline fn four(_d: Ten, p: [u8], i: u64) -> simd<f32, 4> { let a = p[i * 2..i * 2 + 8]; std.simd.i32x4.to_f32(std.simd.i32x4.from_array([std.bytes.load_u16_le(a, 0).to_i32(), std.bytes.load_u16_le(a, 2).to_i32(), std.bytes.load_u16_le(a, 4).to_i32(), std.bytes.load_u16_le(a, 6).to_i32()])) }
+}
+
+/// From the middle of finished pixel `i`, `j` of a plane to the place in the source's plane, counted from the middle of its first pixel: x is `ax i + bx j + x`.
+@derive(Copy) struct Grid { ax: f64, bx: f64, x: f64, ay: f64, by: f64, y: f64
+    /// Places in the source's plane to pixels of its brightness, for finding its edges: `ex` a place, and `ox` more.
+    ex: f64, ox: f64, ey: f64, oy: f64
+    /// How many finished pixels one of the source's takes.
+    big: f64
+}
+
+/// `r` goes from finished pixels to the video's, `wide` x `high` of them, and `from` is how FFmpeg gave them.
+fn Cut.grid(from: Cut, to: Cut, k: u64, r: core.Shift, wide: f64, high: f64) -> Grid {
+    // Colours stand between two rows, but level with the left one of two columns.
+    let (ex, ox): (f64, f64) = if k > 0 && from.half_w { (2.0, 0.5) } else { (1.0, 0.5) }
+    let (ey, oy): (f64, f64) = if k > 0 && from.half_h { (2.0, 1.0) } else { (1.0, 0.5) }
+    let (fx, gx): (f64, f64) = if k > 0 && to.half_w { (2.0, 0.5) } else { (1.0, 0.5) }
+    let (fy, gy): (f64, f64) = if k > 0 && to.half_h { (2.0, 1.0) } else { (1.0, 0.5) }
+    let kx = from.w.to_f64() / wide
+    let ky = from.h.to_f64() / high
+    let (x, y) = r.of(gx, gy)
+    Grid {
+        ax: r.a * fx * kx / ex, bx: -r.b * fy * kx / ex, x: (x * kx - ox) / ex
+        ay: r.b * fx * ky / ey, by: r.a * fy * ky / ey, y: (y * ky - oy) / ey
+        ex, ox, ey, oy, big: 1.0 / std.num.max(r.scale() * std.num.max(kx, ky), 0.000001)
+    }
+}
+
+/// The parts that four neighbours have in a place `t` of the way from the second to the third. Sharper than going straight between two.
+@inline priv fn parts(t: f32) -> (f32, f32, f32, f32) {
+    let u = 1.0f32 - t
+    (-0.5f32 * t * u * u, 1.0f32 + t * t * (1.5f32 * t - 2.5f32), 1.0f32 + u * u * (1.5f32 * u - 2.5f32), -0.5f32 * u * t * t)
+}
+
+/// How much of a finished pixel the picture covers, `at` pixels from its first edge.
+@inline priv fn cover(at: f64, size: f64, big: f64) -> f32 { std.num.clamp(std.num.min(at, size - at) * big + 0.5, 0.0, 1.0).to_f32() }
+
+/// What every row needs to know of each column, when nothing is turned: where its first neighbour is (the source's row has two pixels more at its start), their parts, and how much the picture covers it.
+struct Columns { from: Vec<u32>, parts: Vec<(f32, f32, f32, f32)>, cover: Vec<f32>
+    /// Columns `lo` up to `hi` are wholly covered. `even`: there, each one's neighbours are one further than the last one's.
+    lo: u64, hi: u64, even: bool
+}
+
+fn Grid.columns(g: Grid, w: u64, sw: u64, wide: u64) -> Columns {
+    let c = Columns { from: Vec.with_capacity<u32>(w), parts: Vec.with_capacity<(f32, f32, f32, f32)>(w), cover: Vec.with_capacity<f32>(w), lo: w, hi: 0, even: std.f64.abs(g.ax - 1.0) < 1e-9 }
+    for i in 0..w {
+        let x = i.to_f64() * g.ax + g.x
+        let at = std.num.clamp(x, -1.0, sw.to_f64())
+        let n = std.f64.floor(at)
+        c.from.push((n + 1.0).to_u32())
+        c.parts.push(parts((at - n).to_f32()))
+        let v = cover(x * g.ex + g.ox, wide.to_f64(), g.big)
+        c.cover.push(v)
+        if v >= 1.0f32 && (x - at) == 0.0 { if c.hi == 0 { c.lo = i }; c.hi = i + 1 }
+    }
+    if c.hi == 0 { c.lo = 0 }
+    c
+}
+
+/// One plane of the source, and how the finished one is drawn from it. `high`, `wide`: the size of the brightness. `blank`: what is where the picture doesn't reach.
+struct Plane { sw: u64, sh: u64, wide: u64, high: u64, g: Grid, blank: f32 }
+
+/// Draws finished row `j` when nothing is turned: first up and down, then along the row. `line` is room for a row of the source.
+@overflow(wrap)
+fn straight<D: Depth>(d: D, p: [u8], q: Plane, c: Columns, j: u64, mut line: [f32], mut out: [u8]) {
+    let w = c.cover.len()
+    let y = j.to_f64() * q.g.by + q.g.y
+    let v = cover(y * q.g.ey + q.g.oy, q.high.to_f64(), q.g.big)
+    if v <= 0.0f32 { for i in 0..w { d.put(mut out, i, q.blank) }; return }
+    let n = std.f64.floor(y).to_i64()
+    let t = parts((y - std.f64.floor(y)).to_f32())
+    let sw = q.sw
+    column(d, row_of(p, q, n - 1), row_of(p, q, n), row_of(p, q, n + 1), row_of(p, q, n + 2), t, mut line[2..sw + 2])
+    line[0] = line[2]; line[1] = line[2]
+    line[sw + 2] = line[sw + 1]; line[sw + 3] = line[sw + 1]; line[sw + 4] = line[sw + 1]
+    let (lo, hi) = (if c.even && v >= 1.0f32 { c.lo } else { w }, c.hi)
+    let i: u64 = 0
+    while i < w {
+        if i == lo && hi > lo { let a = c.from[lo].to_u64(); along(d, line[a..a + hi - lo + 3], c.parts[lo], lo, mut out); i = hi; continue }
+        let a = c.from[i].to_u64()
+        let k = c.parts[i]
+        let e = c.cover[i] * v
+        d.put(mut out, i, q.blank + (line[a] * k.0 + line[a + 1] * k.1 + line[a + 2] * k.2 + line[a + 3] * k.3 - q.blank) * e)
+        i += 1
+    }
+}
+
+/// Row `n` of the source, or the nearest there is.
+@inline priv fn row_of(p: [u8], q: Plane, n: i64) -> [u8] {
+    let each = p.len / (q.sw * q.sh)
+    let at = std.num.clamp(n, 0, q.sh.to_i64() - 1).to_u64() * q.sw * each
+    p[at..at + q.sw * each]
+}
+
+@overflow(wrap)
+priv fn column<D: Depth>(d: D, a: [u8], b: [u8], e: [u8], f: [u8], t: (f32, f32, f32, f32), mut out: [f32]) {
+    let n = out.len
+    for i in 0..n { out[i] = d.get(a, i) * t.0 + d.get(b, i) * t.1 + d.get(e, i) * t.2 + d.get(f, i) * t.3 }
+}
+
+@overflow(wrap)
+priv fn along<D: Depth>(d: D, line: [f32], k: (f32, f32, f32, f32), from: u64, mut out: [u8]) {
+    let n = line.len - 3
+    let (a, b, e, f) = (line[0..n], line[1..n + 1], line[2..n + 2], line[3..n + 3])
+    for i in 0..n { d.put(mut out, from + i, a[i] * k.0 + b[i] * k.1 + e[i] * k.2 + f[i] * k.3) }
+}
+
+/// The parts for a thousand places between two pixels, so they needn't be worked out for each pixel.
+priv const PLACES: u64 = 1024
+
+fn place_table() -> Vec<simd<f32, 4>> {
+    let out: Vec<simd<f32, 4>> = Vec.with_capacity<simd<f32, 4>>(PLACES)
+    for i in 0..PLACES { let t = parts(i.to_f32() / PLACES.to_f32()); out.push(std.simd.f32x4.from_array([t.0, t.1, t.2, t.3])) }
+    out
+}
+
+/// Draws finished row `j` when the picture is turned, or much smaller than the source. Each pixel is looked up in `n` x `n` places.
+@overflow(wrap)
+fn turned<D: Depth>(d: D, p: [u8], q: Plane, table: [simd<f32, 4>], n: u64, j: u64, w: u64, mut out: [u8]) {
+    let g = q.g
+    let part = 1.0f32 / (n * n).to_f32()
+    let (lo, hi) = if n == 1 { q.inner(j, w) } else { (w, w) }
+    for i in 0..lo { d.put(mut out, i, q.look(d, p, n, i, j) * part) }
+    // Well inside the picture there is nothing to ask for each pixel. Places are in 4294967296ths of a pixel.
+    let x = ((g.ax * lo.to_f64() + g.bx * j.to_f64() + g.x) * 4294967296.0 + 2097152.0).to_i64()
+    let y = ((g.ay * lo.to_f64() + g.by * j.to_f64() + g.y) * 4294967296.0 + 2097152.0).to_i64()
+    let dx = (g.ax * 4294967296.0).to_i64()
+    let dy = (g.ay * 4294967296.0).to_i64()
+    for i in lo..hi {
+        let a = ((y >> 32) - 1).to_u64() * q.sw + ((x >> 32) - 1).to_u64()
+        let r = table[((y >> 22) & 1023).to_u64()].to_array()
+        let sum = std.simd.f32x4.mul(d.four(p, a), std.simd.f32x4.splat(r[0]))
+        sum = std.simd.f32x4.fma(d.four(p, a + q.sw), std.simd.f32x4.splat(r[1]), sum)
+        sum = std.simd.f32x4.fma(d.four(p, a + q.sw * 2), std.simd.f32x4.splat(r[2]), sum)
+        sum = std.simd.f32x4.fma(d.four(p, a + q.sw * 3), std.simd.f32x4.splat(r[3]), sum)
+        d.put(mut out, i, std.simd.f32x4.reduce_add(std.simd.f32x4.mul(sum, table[((x >> 22) & 1023).to_u64()])))
+        x += dx
+        y += dy
+    }
+    for i in std.num.max(lo, hi)..w { d.put(mut out, i, q.look(d, p, n, i, j) * part) }
+}
+
+/// The columns of finished row `j` that are well inside the picture: the first, and the one after the last.
+priv fn Plane.inner(q: Plane, j: u64, w: u64) -> (u64, u64) {
+    let g = q.g
+    // As far from the edge as a finished pixel reaches, and two pixels more.
+    let far = 2.0 + 1.0 / g.big
+    let (a, b) = between(g.bx * j.to_f64() + g.x, g.ax, far, q.sw.to_f64() - 1.0 - far, w)
+    let (c, d) = between(g.by * j.to_f64() + g.y, g.ay, far, q.sh.to_f64() - 1.0 - far, w)
+    let lo = std.num.max(a, c)
+    let hi = std.num.min(b, d)
+    if hi > lo { (lo, hi) } else { (w, w) }
+}
+
+/// For which of `w` columns `from + by i` lies between `lo` and `hi`.
+priv fn between(from: f64, by: f64, lo: f64, hi: f64, w: u64) -> (u64, u64) {
+    if hi <= lo { return (0, 0) }
+    if std.f64.abs(by) < 1e-12 { return if from >= lo && from <= hi { (0, w) } else { (0, 0) } }
+    let a = (lo - from) / by
+    let b = (hi - from) / by
+    (std.num.clamp(std.f64.ceil(std.num.min(a, b)), 0.0, w.to_f64()).to_u64(), std.num.clamp(std.f64.floor(std.num.max(a, b)), 0.0, w.to_f64()).to_u64())
+}
+
+/// The sum of `n` x `n` looks at the source for finished pixel `i`, `j`, wherever that is.
+@overflow(wrap)
+priv fn Plane.look<D: Depth>(q: Plane, d: D, p: [u8], n: u64, i: u64, j: u64) -> f32 {
+    let g = q.g
+    let (sw, sh) = (q.sw.to_i64(), q.sh.to_i64())
+    let sum: f32 = 0.0
+    for s in 0..n * n {
+        let fi = i.to_f64() + ((s % n).to_f64() + 0.5) / n.to_f64() - 0.5
+        let fj = j.to_f64() + ((s / n).to_f64() + 0.5) / n.to_f64() - 0.5
+        let x = g.ax * fi + g.bx * fj + g.x
+        let y = g.ay * fi + g.by * fj + g.y
+        let e = cover(x * g.ex + g.ox, q.wide.to_f64(), g.big) * cover(y * g.ey + g.oy, q.high.to_f64(), g.big)
+        if e <= 0.0f32 { sum += q.blank; continue }
+        let x0 = std.f64.floor(x)
+        let y0 = std.f64.floor(y)
+        let (cx, cy) = (parts((x - x0).to_f32()), parts((y - y0).to_f32()))
+        let (ix, iy) = (x0.to_i64(), y0.to_i64())
+        let c = cy.0 * edge(d, p, sw, sh, ix, iy - 1, cx) + cy.1 * edge(d, p, sw, sh, ix, iy, cx) + cy.2 * edge(d, p, sw, sh, ix, iy + 1, cx) + cy.3 * edge(d, p, sw, sh, ix, iy + 2, cx)
+        sum += q.blank + (c - q.blank) * e
+    }
+    sum
+}
+
+/// Four neighbours in row `y`. Past an edge, the last pixel stands for those that aren't there.
+@overflow(wrap)
+priv fn edge<D: Depth>(d: D, p: [u8], sw: i64, sh: i64, x: i64, y: i64, k: (f32, f32, f32, f32)) -> f32 {
+    let r = std.num.clamp(y, 0, sh - 1) * sw
+    let sum: f32 = 0.0
+    sum += d.get(p, (r + std.num.clamp(x - 1, 0, sw - 1)).to_u64()) * k.0
+    sum += d.get(p, (r + std.num.clamp(x, 0, sw - 1)).to_u64()) * k.1
+    sum += d.get(p, (r + std.num.clamp(x + 1, 0, sw - 1)).to_u64()) * k.2
+    sum + d.get(p, (r + std.num.clamp(x + 2, 0, sw - 1)).to_u64()) * k.3
+}
+
+/// The rows one processor draws at a time.
+priv const ROWS: u64 = 16
+
+/// Draws the video's picture `px`, cut as `from`, into `out`, cut as `to`. `s` takes the video's pixels, `wide` x `high` of them, to the finished ones. Black where it doesn't reach.
+fn warp(px: [u8], from: Cut, to: Cut, s: core.Shift, wide: u64, high: u64, mut out: [u8]) needs { std.tasks.Tasks } {
+    let r = back(s)
+    for k in 0..3u64 {
+        let (sw, sh) = from.plane(k)
+        let (w, _) = to.plane(k)
+        // Black, as videos keep it.
+        let blank = (if k == 0 { 16.0f32 } else { 128.0f32 }) * (if to.deep { 4.0f32 } else { 1.0f32 })
+        let q = Plane { sw, sh, wide: from.w, high: from.h, g: from.grid(to, k, r, wide.to_f64(), high.to_f64()), blank }
+        let src = px[from.at(k)..from.at(k + 1)]
+        if to.deep { spread(Ten {}, src, q, w, mut out[to.at(k)..to.at(k + 1)]) } else { spread(Eight {}, src, q, w, mut out[to.at(k)..to.at(k + 1)]) }
+    }
+}
+
+priv fn spread<D: Depth + std.Shareable>(d: D, p: [u8], q: Plane, w: u64, mut out: [u8]) needs { std.tasks.Tasks } {
+    let each = p.len / (q.sw * q.sh)
+    let line = w * each
+    let smaller = 1.0 / q.g.big
+    let n = std.num.clamp(std.f64.ceil(smaller - 0.3), 1.0, 8.0).to_u64()
+    if n == 1 && std.f64.abs(q.g.bx) < 1e-9 && std.f64.abs(q.g.ay) < 1e-9 {
+        let c = q.g.columns(w, q.sw, q.wide)
+        std.tasks.par_for_chunks_mut(mut out, line * ROWS, { k, mut rows =>
+            let room: Vec<f32> = Vec.filled(q.sw + 5, 0.0f32)
+            for j in 0..rows.len / line { straight(d, p, q, c, k * ROWS + j, mut room, mut rows[j * line..(j + 1) * line]) }
+        })
+    } else {
+        let table = place_table()
+        std.tasks.par_for_chunks_mut(mut out, line * ROWS, { k, mut rows => for j in 0..rows.len / line { turned(d, p, q, table, n, k * ROWS + j, w, mut rows[j * line..(j + 1) * line]) } })
+    }
+}
+
+/// How much red and blue count in brightness.
+@derive(Copy, Eq, Show) pub struct Weights { pub r: f32, pub b: f32 }
+
+/// Lays the drawn `ink` of `part` over a finished picture.
+fn blend(ink: [u8], part: Part, to: Cut, c: Weights, mut out: [u8]) needs { std.tasks.Tasks } {
+    if part.w == 0 || part.h == 0 { return }
+    for k in 0..3u64 {
+        let (w, _) = to.plane(k)
+        let (fx, fy): (u64, u64) = (if k > 0 && to.half_w { 2 } else { 1 }, if k > 0 && to.half_h { 2 } else { 1 })
+        let line = w * to.each()
+        let y0 = part.y / fy
+        let first = to.at(k) + y0 * line
+        std.tasks.par_for_chunks_mut(mut out[first..first + part.h / fy * line], line * ROWS, { n, mut some =>
+            for j in 0..some.len / line {
+                let y = (n * ROWS + j) * fy
+                if to.deep { tint(Ten {}, ink, part, c, k, y, fx, fy, mut some[j * line..(j + 1) * line]) } else { tint(Eight {}, ink, part, c, k, y, fx, fy, mut some[j * line..(j + 1) * line]) }
+            }
+        })
+    }
+}
+
+/// One row of a plane. Each of its numbers stands for `fx` x `fy` pixels of the ink, from its row `y` on.
+priv fn tint<D: Depth>(d: D, ink: [u8], part: Part, c: Weights, k: u64, y: u64, fx: u64, fy: u64, mut out: [u8]) {
+    let deep: f32 = d.most() / 255.0f32
+    for i in 0..part.w / fx {
+        let a: f32 = 0.0
+        let sum: f32 = 0.0
+        for v in 0..fy { for u in 0..fx {
+            let p = ((y + v) * part.w + i * fx + u) * 4
+            let s = ink[p + 3].to_f32()
+            if s == 0.0f32 { continue }
+            let (r, g, b) = (ink[p].to_f32(), ink[p + 1].to_f32(), ink[p + 2].to_f32())
+            let l = c.r * r + (1.0f32 - c.r - c.b) * g + c.b * b
+            let n = if k == 0 { 16.0f32 + l * 219.0f32 / 255.0f32 } else { 128.0f32 + (if k == 1 { (b - l) / (1.0f32 - c.b) } else { (r - l) / (1.0f32 - c.r) }) * 112.0f32 / 255.0f32 }
+            a += s
+            sum += n * s
+        } }
+        if a == 0.0f32 { continue }
+        let at = part.x / fx + i
+        let e = a / (255 * fx * fy).to_f32()
+        let was = d.get(out, at)
+        d.put(mut out, at, was + (sum / a * deep - was) * e)
+    }
+}

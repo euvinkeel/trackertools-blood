@@ -1,0 +1,162 @@
+/// What to make of a video: every choice of an export, as plain data.
+namespace render
+
+/// Where something is on one frame of the video: its middle in pixels from the top left corner, its turn in degrees, clockwise, and its size against where it began.
+@derive(Copy, Eq, Show) pub struct Pose { pub x: f64 = 0.0, pub y: f64 = 0.0, pub turn: f64 = 0.0, pub scale: f64 = 1.0, pub seen: bool = true }
+
+/// What is held still. Free: nothing, the picture stays as it is. Middle: the thing, in the middle. Place: the thing, where it is on the frame `Look.at`.
+@derive(Copy, Eq, Show) pub enum Hold { Free, Middle, Place }
+
+/// Where the picture doesn't reach. Show: black edges. Zoom: closer, just enough that there are none. Stop: the picture goes no further than its own edge, so near it the thing leaves its place.
+@derive(Copy, Eq, Show) pub enum Edges { Show, Zoom, Stop }
+
+/// Source: as the video. Tall: 1080 x 1920, for phones. Square: 1080 x 1080.
+@derive(Copy, Eq, Show) pub enum Size { Source, Tall, Square, Own { w: u64, h: u64 } }
+
+/// How the picture lies in the finished video.
+@derive(Copy, Eq, Show) pub struct Look {
+    pub hold: Hold = .Free
+    /// The frame that looks as it did: with `.Place` the thing stays where it is there, and there the picture isn't turned or resized.
+    pub at: u64 = 0
+    /// Turn the picture back when the thing turns, and resize it when the thing grows.
+    pub turn: bool = true
+    pub grow: bool = false
+    /// Seconds over which the hold is smoothed, for the place and size, and for the turn. 0: locked. More lets quick shaking through.
+    pub smooth: f64 = 0.0
+    pub smooth_turn: f64 = 0.05
+    pub edges: Edges = .Show
+    /// 1: the picture just covers the finished video when it lies in its middle. With `.Zoom` it is at least this.
+    pub zoom: f64 = 1.0
+    /// How far the picture is moved right and down, as a part of the finished video's width and height.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub size: Size = .Source
+}
+
+/// The least and the most zoom.
+pub const LEAST: f64 = 0.1
+pub const MOST: f64 = 8.0
+
+/// What the marks are drawn on. Clear only works in formats that can be see-through.
+@derive(Copy, Eq, Show) pub enum Ground { Video, Black, Clear }
+
+@derive(Copy, Eq, Show) pub enum Format { H264, H265, ProRes, Dnxhr, ProRes4444, Webm, Gif, Png }
+
+/// Quality goes from 0 to 100. These are the plain choices.
+pub const SMALL: u64 = 35
+pub const GOOD: u64 = 60
+pub const BEST: u64 = 85
+
+/// A whole export. `poses` has one for every frame of the video, or is empty if nothing is held.
+pub struct Plan {
+    /// The finished file, or folder of pictures. `over`: a file that is there may be replaced.
+    pub out: str
+    pub over: bool = false
+    /// Frames `first` up to and including `last`.
+    pub first: u64
+    pub last: u64
+    pub poses: Vec<Pose> = []
+    pub look: Look = Look {}
+    pub ground: Ground = .Video
+    /// What is drawn on each frame, from `first` on, bottom first. May be shorter.
+    pub marks: Vec<Vec<Mark>> = []
+    /// The files of the pictures in `marks`. Each object needs its own, even if two show the same file.
+    pub films: Vec<str> = []
+    /// Frames a second, as a fraction. 0 of 1: as the video.
+    pub rate: (u64, u64) = core.NO_RATE
+    pub format: Format = .H264
+    pub quality: u64 = GOOD
+    /// Use the graphics card's encoder, for H.264 and H.265. If it has none, the processor does it.
+    pub card: bool = false
+    pub sound: bool = true
+}
+
+/// The video. `frames` is what frame numbers mean.
+pub struct Source { pub path: str, pub info: video.Info, pub frames: core.Frames }
+
+pub const FORMATS: [Format; 8] = [.H264, .H265, .ProRes, .Dnxhr, .ProRes4444, .Webm, .Gif, .Png]
+
+pub fn Format.name(f: Format) -> str {
+    match f {
+        .H264 => "H.264", .H265 => "H.265", .ProRes => "ProRes 422", .Dnxhr => "DNxHR HQX", .ProRes4444 => "ProRes 4444", .Webm => "WebM", .Gif => "GIF", .Png => "PNG pictures"
+    }
+}
+
+/// What it is good for.
+pub fn Format.about(f: Format) -> str {
+    match f {
+        .H264 => "Plays everywhere"
+        .H265 => "Smaller, for newer players"
+        .ProRes => "For editing, large"
+        .Dnxhr => "For editing in Avid or Resolve, large"
+        .ProRes4444 => "For editing, can be see-through, very large"
+        .Webm => "For the web, can be see-through"
+        .Gif => "Plays by itself in chats, no sound"
+        .Png => "One picture a frame, in a folder"
+    }
+}
+
+/// The end of the file's name. A folder has none.
+pub fn Format.ending(f: Format) -> str {
+    match f { .H264 | .H265 => "mp4", .ProRes | .Dnxhr | .ProRes4444 => "mov", .Webm => "webm", .Gif => "gif", .Png => "" }
+}
+
+pub fn Format.can_be_clear(f: Format) -> bool { match f { .ProRes4444 | .Webm | .Gif | .Png => true, _ => false } }
+pub fn Format.has_sound(f: Format) -> bool { !(f is .Gif || f is .Png) }
+/// Does the quality change anything?
+pub fn Format.has_quality(f: Format) -> bool { match f { .H264 | .H265 | .ProRes | .Webm => true, _ => false } }
+/// Can the graphics card make it?
+pub fn Format.has_card(f: Format) -> bool { f is .H264 || f is .H265 }
+
+/// The width and height of the finished video. Most formats only take even numbers, so an odd one loses a pixel.
+pub fn Look.measure(l: Look, w: u64, h: u64) -> (u64, u64) {
+    let (a, b): (u64, u64) = match l.size { .Source => (w, h), .Tall => (1080, 1920), .Square => (1080, 1080), .Own { w, h } => (w, h) }
+    (std.num.clamp(a, 16, 16384) / 2 * 2, std.num.clamp(b, 16, 16384) / 2 * 2)
+}
+
+/// Why this can't be made, as a sentence for the owner. None: it can.
+pub fn Plan.wrong(p: Plan, s: Source) -> Option<str> {
+    if p.trouble(s) is .Some(why) { return .Some(why) }
+    if p.out.is_empty() { return .Some("Choose where to save it first.") }
+    if same_file(p.out, s.path) { return .Some("That is the video itself. Choose another name.") }
+    for f in p.films { if same_file(p.out, f) { return .Some("That file is used in the export. Choose another name.") } }
+    if p.ground is .Clear && !p.format.can_be_clear() { return .Some("${p.format.name()} can't be see-through. Choose ProRes 4444, WebM, GIF or PNG pictures.") }
+    .None
+}
+
+/// Why not even a still can be made.
+fn Plan.trouble(p: Plan, s: Source) -> Option<str> {
+    let n = s.frames.len()
+    if n == 0 || s.info.width == 0 || s.info.height == 0 { return .Some("The video has no frames.") }
+    if p.last < p.first || p.first >= n { return .Some("There are no frames to export.") }
+    if p.look.hold is .Free { return .None }
+    for k in p.poses { if k.seen { return .None } }
+    .Some("There is nothing to hold still: it isn't seen on any frame.")
+}
+
+priv fn same_file(a: str, b: str) -> bool { a.replace("\\", "/").lower() == b.replace("\\", "/").lower() }
+
+/// A free name beside the video: `VIDEO - WHAT.mp4`, then `VIDEO - WHAT 2.mp4`.
+pub fn name_beside(path: str, what: str, f: Format, taken: |str| -> bool) -> str {
+    let clean = what.clone()
+    for c in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"] { clean = clean.replace(c, "_") }
+    let p = path.replace("\\", "/")
+    let parts = p.split("/")
+    let last = parts[parts.len() - 1]
+    let dir = p[0..p.len() - last.len()]
+    let bits = last.split(".")
+    let stem = if bits.len() > 1 { last[0..last.len() - bits[bits.len() - 1].len() - 1] } else { last[0..last.len()] }
+    free_name("$dir$stem - ${clean.trim()}${if f.ending().is_empty() { "" } else { ".${f.ending()}" }}", taken)
+}
+
+/// `path`, or if that is taken, the same with a number.
+pub fn free_name(path: str, taken: |str| -> bool) -> str {
+    let end = ""
+    for e in [".mp4", ".mov", ".webm", ".gif"] { if path.lower().ends_with(e) { end = path[path.len() - e.len()..path.len()].clone() } }
+    let base = path[0..path.len() - end.len()]
+    for n in 1..100_000u64 {
+        let name = if n == 1 { path.clone() } else { "$base $n$end" }
+        if !taken(name) { return name }
+    }
+    path.clone()
+}

@@ -1,0 +1,250 @@
+/// Makes the finished file: one FFmpeg reads the video, every frame is drawn here, and another FFmpeg writes it.
+namespace render
+
+/// What an export is at. Opening: looking at the files. Ending: FFmpeg writes the last frames.
+@derive(Copy, Eq, Show) pub enum Step { Opening, Drawing, Ending, Over }
+
+/// How an export ended. Saved: the file, which has another name than asked for if that couldn't be replaced. Failed: why, as a sentence, and what FFmpeg said.
+@derive(Eq, Show) pub enum End { Saved { path: str }, Stopped, Failed { why: str, log: str } }
+
+/// An export on its way. The window reads it, and sets `stop`.
+pub struct Run {
+    pub step: Step = .Opening
+    /// Finished frames, and how many there will be.
+    pub done: u64 = 0
+    pub of: u64 = 0
+    /// When drawing began, in the clock's nanoseconds.
+    pub began: u64 = 0
+    pub stop: bool = false
+    /// The graphics card couldn't do it, so the processor does.
+    pub no_card: bool = false
+    pub end: Option<End> = .None
+    /// Every frame was drawn, so the file can be finished.
+    whole: bool = false
+}
+
+/// Seconds left, once that can be told.
+pub fn Run.left(r: Run, now: u64) -> Option<f64> {
+    if !(r.step is .Drawing) || r.done < 10 || now <= r.began { return .None }
+    .Some((now - r.began).to_f64() / 1e9 / r.done.to_f64() * (r.of - std.num.min(r.done, r.of)).to_f64())
+}
+
+/// A decoded frame: its number, the frame whose picture it is, and its pixels. None: as the one before.
+priv struct Got { f: u64, of: u64, px: Vec<u8> }
+
+/// Pixels to write, `times` in a row.
+priv struct Done { px: Vec<u8>, times: u64 }
+
+/// Makes `p`. It returns when that is over, and says how in `run.end`. Nothing is left behind if it fails or is stopped.
+pub fn save(run: std.sync.Mutex<Run>, t: video.Tools, p: Plan, s: Source) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let end = make(run, t, p, s)
+    run.with { mut r => r.step = .Over; r.end = .Some(end) }
+}
+
+priv fn stopping(run: std.sync.Mutex<Run>) -> bool { run.with { mut r => r.stop } }
+priv fn failed(why: str) -> End { .Failed { why: why.clone(), log: "" } }
+
+priv fn make(run: std.sync.Mutex<Run>, t: video.Tools, p: Plan, s: Source) -> End needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    if p.wrong(s) is .Some(why) { return failed(why) }
+    let folder = p.format is .Png
+    let out = p.out.replace("\\", "/")
+    let parts = out.split("/")
+    let dir = out[0..out.len() - parts[parts.len() - 1].len()].clone()
+    if !dir.is_empty() && !video.there(dir[0..dir.len() - 1].clone()) { return failed("The folder $dir isn't there.") }
+    if video.there(out) {
+        // A folder may hold anything, so it is never replaced.
+        if folder { return failed("There is already something called ${parts[parts.len() - 1]}. Choose another name.") }
+        if !p.over { return failed("${parts[parts.len() - 1]} is already there. Choose another name, or replace it.") }
+    }
+    let .Some(kind) = kind_of(t, s.path) else { return failed("FFmpeg can't read this video.") }
+    let films: Vec<Film> = []
+    for f in p.films { let .Some(film) = open_film(t, f) else { return failed("FFmpeg can't read $f.") }; films.push(move film) }
+    let way = p.way(s)
+    let card = p.card && p.format.has_card()
+    if card && !card_works(t, p.format, way.w, way.h, kind.deep()) { card = false; run.with { mut r => r.no_card = true } }
+    if stopping(run) { return .Stopped }
+    let part = "$out.part"
+    clear_away(part)
+    if folder { try { std.sys.Fs.make_dir_all(part)? } catch { std.sys.IoError { .. } => return failed("Can't write to $dir.") } }
+    let end = draw(run, t, p, s, way, kind, mut films, card, if folder { "$part/%06d.png" } else { part })
+    if !(end is .Saved { .. }) { clear_away(part); return end }
+    let to = out.clone()
+    // Somebody may have made that file meanwhile, or is playing it.
+    if video.there(to) && (folder || !p.over) { to = free_name(out) { n => video.there(n) } }
+    for _ in 0..2u64 {
+        let moved = try { std.sys.Fs.rename(part, to)?; true } catch { std.sys.IoError { .. } => false }
+        if moved { return .Saved { path: to.clone() } }
+        to = free_name(out) { n => video.there(n) }
+    }
+    .Failed { why: "The file is finished, but it couldn't get its name. It is called $part.", log: "" }
+}
+
+priv fn clear_away(part: str) needs { std.sys.Fs, std.tasks.Tasks } {
+    // FFmpeg may need a moment to let go of it.
+    for _ in 0..40u64 { let gone = try { std.sys.Fs.remove_tree(part)?; true } catch { std.sys.IoError { .. } => false }; if gone { return }; video.nap(50) }
+}
+
+/// The size FFmpeg should give the video's pictures in: smaller if they are only needed smaller.
+fn Way.wanted(w: Way, wide: u64, high: u64) -> (u64, u64) {
+    let most = 0.0
+    for s in w.shifts { most = std.num.max(most, s.scale()) }
+    if most >= 0.98 { return (wide, high) }
+    (std.num.max((wide.to_f64() * most / 2.0 + 0.5).to_u64() * 2, 16), std.num.max((high.to_f64() * most / 2.0 + 0.5).to_u64() * 2, 16))
+}
+
+priv fn draw(run: std.sync.Mutex<Run>, t: video.Tools, p: Plan, s: Source, way: Way, kind: Kind, mut films: Vec<Film>, card: bool, to: str) -> End needs { std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let on_video = p.ground is .Video
+    let (names, tag) = kind.matrix()
+    let cut = kind.cut(way.w, way.h, p.format)
+    let tags: Vec<str> = ["-color_range", "tv", "-colorspace", if on_video { tag } else { "bt709" }]
+    for a in ["-color_primaries", if !on_video { "bt709" } else { kind.primaries.clone() }, "-color_trc", if !on_video { "bt709" } else { kind.curve.clone() }] { tags.push(a.clone()) }
+    // What the video doesn't say isn't made up.
+    if tags[7].is_empty() { tags.truncate(6) }
+    if tags[5].is_empty() { let rest = tags[6..tags.len()].to_vec(); tags.truncate(4); for a in rest { tags.push(a.clone()) } }
+    let feed = Feed { w: way.w, h: way.h, cut: if on_video { .Some(cut) } else { .None }, rate: way.rate, count: way.slots.len(), tags: move tags, matrix: names.clone() }
+    let sound: Option<(str, i64)> = if p.sound && on_video && p.format.has_sound() && s.info.sound { .Some((s.path.clone(), s.frames.time(p.first) - s.info.start)) } else { .None }
+    let args = making(t, p, feed, card, sound, to)
+    let (pw, ph) = way.wanted(s.info.width, s.info.height)
+    let from = Cut { w: pw, h: ph, ..cut }
+    run.with { mut r => r.of = way.slots.len(); r.step = .Drawing; r.began = std.sys.Clock.now() }
+    // Frames that are decoded, frames that are drawn, and the memory of both, to be used again.
+    let decoded = std.sync.Channel.new<Got>(3)
+    let drawn = std.sync.Channel.new<Done>(3)
+    let spare = std.sync.Channel.new<Vec<u8>>(16)
+    let why: Option<str> = .None
+    let end: End = .Stopped
+    scope {
+        let eye = fork { if on_video { look(run, t, p, s, way, from, names, decoded, spare) } else { true } }
+        let hand = fork { write(run, args, drawn, spare, p.out) }
+        let ink: Vec<u8> = []
+        let got: Vec<u8> = []
+        let k: u64 = 0
+        while k < way.slots.len() && why is .None {
+            let f = way.slots[k]
+            let times: u64 = 1
+            while k + times < way.slots.len() && way.slots[k + times] == f { times += 1 }
+            let of = f
+            if on_video {
+                let g = decoded.recv() catch { std.sync.ChannelClosed => break }
+                of = g.of
+                let Got { px, .. } = move g
+                if !px.is_empty() { let _ = spare.try_send(std.mem.take(mut got)); got = move px }
+            } else if stopping(run) { break }
+            let px = again(spare)
+            let size = if on_video { cut.size() } else { way.w * way.h * 4 }
+            if px.len() != size { px = Vec.filled<u8>(size, 0u8) }
+            // The thing is where it is on the frame whose picture this is.
+            let shift = way.shift(of)
+            let i = f - p.first
+            let none: Vec<Mark> = []
+            let marks: [Mark] = if i < p.marks.len() { p.marks[i] } else { none }
+            for m in marks { if m.form is .Picture { film, n } && film < films.len() && !films[film].go(t, n, { => stopping(run) }) { why = .Some(films[film].s.path.clone()) } }
+            paint(p.ground, got, from, cut, shift, s.info, marks, films, kind.weights(), way, mut ink, mut px)
+            if !(drawn.send(Done { px: move px, times }) is .Ok(_)) { break }
+            k += times
+        }
+        if k == way.slots.len() { run.with { mut r => r.whole = true } }
+        // Whoever still waits for the others stops now.
+        drawn.close()
+        decoded.close()
+        if !eye.join_ok() && k < way.slots.len() && why is .None { why = .Some("") }
+        end = hand.join_ok()
+    }
+    std.sync.Channel.release(move decoded)
+    std.sync.Channel.release(move drawn)
+    std.sync.Channel.release(move spare)
+    if stopping(run) { return .Stopped }
+    if end is .Failed { .. } { return end }
+    if why is .Some(file) { return failed(if file.is_empty() { "FFmpeg can't read this part of the video." } else { "FFmpeg can't read $file." }) }
+    end
+}
+
+/// Sends every frame that is needed on, once. False if the video couldn't be read to the end.
+priv fn look(run: std.sync.Mutex<Run>, t: video.Tools, p: Plan, s: Source, way: Way, from: Cut, matrix: str, decoded: std.sync.Channel<Got>, spare: std.sync.Channel<Vec<u8>>) -> bool needs { std.sys.Process } {
+    defer decoded.close()
+    let (w, h) = (from.w, from.h)
+    let filter = "scale=$w:$h:flags=bicubic+accurate_rnd+full_chroma_int:in_color_matrix=$matrix:out_color_matrix=$matrix:out_range=tv"
+    let wish = Wish { a: way.slots[0], b: way.slots[way.slots.len() - 1], filter, format: from.format(), bytes: from.size() }
+    let k: u64 = 0
+    // The frame whose picture was sent last.
+    let sent: u64 = 0
+    let how = read(t, s, wish, { => stopping(run) }) { f, of, mut px =>
+        while k < way.slots.len() && way.slots[k] < f { k += 1 }
+        if k == way.slots.len() { return false }
+        if way.slots[k] != f { return !stopping(run) }
+        let room: Vec<u8> = []
+        if !px.is_empty() { sent = of; room = std.mem.take(mut px); px = again(spare) }
+        !stopping(run) && decoded.send(Got { f, of: sent, px: move room }) is .Ok(_)
+    }
+    how is .All
+}
+
+/// Gives drawn frames to the FFmpeg that writes the file, and waits until it is done.
+priv fn write(run: std.sync.Mutex<Run>, args: Vec<str>, drawn: std.sync.Channel<Done>, spare: std.sync.Channel<Vec<u8>>, out: str) -> End needs { std.sys.Process } {
+    defer drawn.close()
+    let pen = std.sys.spawn_io(std.sys.argv_command(args), std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return failed("FFmpeg didn't start.") }
+    defer std.sys.IoChild.abort(move pen)
+    let took = true
+    while took {
+        let d = drawn.recv() catch { std.sync.ChannelClosed => break }
+        for _ in 0..d.times {
+            if stopping(run) { return .Stopped }
+            took = try { pen.write_all(d.px)?; true } catch { std.sys.IoError { .. } => false }
+            if !took { break }
+            run.with { mut r => r.done += 1 }
+        }
+        let Done { px, .. } = move d
+        let _ = spare.try_send(move px)
+    }
+    drawn.close()
+    if took && !(run.with { mut r => r.whole }) { return .Stopped }
+    if took { run.with { mut r => r.step = .Ending } }
+    pen.close_stdin()
+    let log = std.bytes.Bytes.new()
+    while true {
+        if stopping(run) { return .Stopped }
+        let n: Option<u64> = try { .Some(pen.read_stderr_within(mut log, 50_000_000)?) } catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) } }
+        if n == .Some(0) { break }
+    }
+    // Writing the end of a large file can take a while.
+    while true {
+        if stopping(run) { return .Stopped }
+        let over = pen.wait_within(50_000_000) catch { std.sys.IoError { .. } => .None }
+        if over is .Some(e) { if took && e == (std.sys.Exit.Code { code: 0u8 }) { return .Saved { path: out.clone() } }; break }
+    }
+    let text = std.text.from_utf8_lossy(log.view_of())
+    .Failed { why: plainly(text, out), log: text }
+}
+
+/// Draws one finished frame into `px`: the video's picture `got`, cut as `from`, or an empty ground, and the marks on it.
+priv fn paint(ground: Ground, got: [u8], from: Cut, cut: Cut, shift: core.Shift, info: video.Info, marks: [Mark], films: [Film], c: Weights, way: Way, mut ink: Vec<u8>, mut px: [u8]) needs { std.tasks.Tasks } {
+    if ground is .Video {
+        warp(got, from, cut, shift, info.width, info.height, mut px)
+        if marks.len == 0 { return }
+        let all = lay_out(marks, shift, films, way.w, way.h)
+        let part = reached(all)
+        let size = part.w * part.h * 4
+        ink.clear()
+        ink.resize_u8(size, 0u8)
+        draw_ink(all, films, part, mut ink)
+        blend(ink, part, cut, c, mut px)
+        return
+    }
+    let part = Part { w: way.w, h: way.h }
+    let all = lay_out(marks, shift, films, way.w, way.h)
+    wipe(ground is .Clear, mut px)
+    draw_ink(all, films, part, mut px)
+}
+
+/// Makes it all black, or see-through.
+fn wipe(clear: bool, mut px: [u8]) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut px, 1 << 20) { _, mut some => for i in 0..some.len / 4 { std.bytes.store_u32_le_slice(mut some, i * 4, if clear { 0 } else { 0xFF000000 }) } }
+}
+
+fn draw_ink(all: [Laid], films: [Film], part: Part, mut ink: [u8]) needs { std.tasks.Tasks } {
+    if ink.len == 0 { return }
+    std.tasks.par_for_chunks_mut(mut ink, part.w * 4 * ROWS) { k, mut rows => draw_rows(all, films, part, k * ROWS, mut rows) }
+}
+
+/// Memory that is done with, or none yet.
+priv fn again(spare: std.sync.Channel<Vec<u8>>) -> Vec<u8> { match move spare.try_recv() { .Ok(v) => v, .Err(_) => [] } }

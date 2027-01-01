@@ -1,0 +1,93 @@
+/// What FFmpeg is told when it makes the finished file.
+namespace render
+
+/// The quality as each encoder counts it. All but ProRes count down.
+fn Format.level(f: Format, q: u64, card: bool) -> u64 {
+    let v = std.num.min(q, 100).to_f64()
+    let n: f64 = match f {
+        .H264 => if card { 40.0 - 0.28 * v } else { 38.0 - 0.28 * v }
+        .H265 => if card { 42.0 - 0.28 * v } else { 41.0 - 0.28 * v }
+        .Webm => 54.0 - 0.42 * v
+        // LT, normal, HQ.
+        _ => if v < 48.0 { 1.0 } else if v < 73.0 { 2.0 } else { 3.0 }
+    }
+    std.f64.round(n).to_u64()
+}
+
+/// The encoder and its settings. `clear`: the finished file is see-through. `deep`: the pictures have 10 bits.
+fn Format.coding(f: Format, q: u64, card: bool, deep: bool, clear: bool) -> Vec<str> {
+    let level = "${f.level(q, card)}"
+    let a: Vec<str> = match f {
+        .H264 => if card { ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", level, "-b:v", "0", "-pix_fmt", "yuv420p"] } else { ["-c:v", "libx264", "-preset", "fast", "-crf", level, "-pix_fmt", "yuv420p"] }
+        .H265 => if card { ["-c:v", "hevc_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", level, "-b:v", "0", "-pix_fmt", if deep { "p010le" } else { "yuv420p" }, "-tag:v", "hvc1"] } else { ["-c:v", "libx265", "-preset", "fast", "-crf", level, "-pix_fmt", if deep { "yuv420p10le" } else { "yuv420p" }, "-tag:v", "hvc1", "-x265-params", "log-level=error"] }
+        .ProRes => ["-c:v", "prores_ks", "-profile:v", level, "-vendor", "apl0", "-pix_fmt", "yuv422p10le"]
+        .Dnxhr => ["-c:v", "dnxhd", "-profile:v", "dnxhr_hqx", "-pix_fmt", "yuv422p10le"]
+        .ProRes4444 => if clear { ["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0", "-alpha_bits", "16", "-pix_fmt", "yuva444p10le"] } else { ["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0", "-pix_fmt", "yuv444p10le"] }
+        .Webm => ["-c:v", "libvpx-vp9", "-crf", level, "-b:v", "0", "-row-mt", "1", "-tile-columns", "2", "-deadline", "good", "-cpu-used", "4", "-pix_fmt", if clear { "yuva420p" } else { "yuv420p" }]
+        .Gif => ["-c:v", "gif"]
+        .Png => ["-c:v", "png", "-pix_fmt", if clear { "rgba" } else { "rgb24" }]
+    }
+    if f is .Webm && clear { a.push("-auto-alt-ref"); a.push("0") }
+    a
+}
+
+fn Format.sounding(f: Format) -> [str; 4] {
+    match f {
+        .H264 | .H265 => ["-c:a", "aac", "-b:a", "320k"]
+        .Webm => ["-c:a", "libopus", "-b:a", "192k"]
+        _ => ["-c:a", "pcm_s16le", "-ar", "48000"]
+    }
+}
+
+/// The pictures that are piped in: RGBA if `cut` is None.
+struct Feed { w: u64, h: u64, cut: Option<Cut>, rate: (u64, u64), count: u64, tags: Vec<str>, matrix: str }
+
+/// The whole command. `to`: the file to write, which has another name until it is done. `sound`: the video, and where in it the finished one begins, from the start of its file.
+fn making(t: video.Tools, p: Plan, f: Feed, card: bool, sound: Option<(str, i64)>, to: str) -> Vec<str> {
+    let (w, h) = (f.w, f.h)
+    let (n, d) = f.rate
+    let deep = if f.cut is .Some(c) { c.deep } else { false }
+    let clear = p.ground is .Clear
+    let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", if f.cut is .Some(c) { c.format() } else { "rgba" }, "-s", "${w}x$h", "-r", "$n/$d"]
+    if f.cut is .Some(_) { for a in f.tags { args.push(a.clone()) } }
+    for a in ["-i", "pipe:0"] { args.push(a.clone()) }
+    if sound is .Some(s) {
+        // It begins a second early, as sound needs a little time to get going, and that second is cut off.
+        let early = std.num.clamp(s.1, 0, 1_000_000)
+        let long = seconds((f.count.to_f64() * 1_000_000.0 * d.to_f64() / n.to_f64()).to_i64())
+        for a in ["-ss", seconds(s.1 - early), "-i", s.0.clone(), "-map", "0:v:0", "-map", "1:a:0", "-af", "atrim=start=${seconds(early)}:duration=$long,asetpts=PTS-${seconds(early)}/TB,aresample=async=1:first_pts=0"] { args.push(a.clone()) }
+        for a in p.format.sounding() { args.push(a.clone()) }
+    } else { args.push("-map"); args.push("0:v:0") }
+    let matrix = f.matrix
+    let filter = match p.format {
+        // Every picture has colours of its own, so a long GIF needs no more memory than a short one.
+        .Gif => "${if f.cut is .Some(_) { "scale=in_color_matrix=$matrix:in_range=tv," } else { "" }}split[a][b];[a]palettegen=stats_mode=single${if clear { ":reserve_transparent=1" } else { ":reserve_transparent=0" }}[p];[b][p]paletteuse=new=1:dither=sierra2_4a"
+        .Png => if f.cut is .Some(_) { "scale=in_color_matrix=$matrix:in_range=tv" } else { "" }
+        _ => if f.cut is .Some(_) { "" } else { "scale=out_color_matrix=bt709:out_range=tv" }
+    }
+    if !filter.is_empty() { args.push("-vf"); args.push(filter) }
+    for a in p.format.coding(p.quality, card, deep, clear) { args.push(a.clone()) }
+    if !(p.format is .Gif || p.format is .Png) { for a in f.tags { args.push(a.clone()) } }
+    let kind = match p.format { .H264 | .H265 => "mp4", .Webm => "webm", .Gif => "gif", .Png => "image2", _ => "mov" }
+    if kind == "mp4" { args.push("-movflags"); args.push("+faststart") }
+    if kind == "image2" { args.push("-start_number"); args.push("${p.first}") }
+    for a in ["-f", kind, to.clone()] { args.push(a.clone()) }
+    args
+}
+
+/// Can the graphics card encode this? It is asked to make one picture.
+fn card_works(t: video.Tools, f: Format, w: u64, h: u64, deep: bool) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = [t.ffmpeg.clone(), "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=s=${w}x$h:r=30", "-frames:v", "1"]
+    for a in f.coding(GOOD, true, deep, false) { args.push(a.clone()) }
+    for a in ["-f", "null", "-"] { args.push(a.clone()) }
+    said(args) is .Some(_)
+}
+
+/// What went wrong, in one sentence, from what FFmpeg said.
+fn plainly(log: str, out: str) -> str {
+    if log.contains("No space left") { return "The disk is full." }
+    if log.contains("Permission denied") { return "Can't write to $out." }
+    if log.contains("Cannot allocate memory") || log.contains("out of memory") { return "There isn't enough memory for this. Try a smaller size." }
+    if log.contains("Unknown encoder") { return "This FFmpeg can't make this format. Choose another one." }
+    "FFmpeg couldn't make the file. Try another format."
+}
