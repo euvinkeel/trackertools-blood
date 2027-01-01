@@ -14,7 +14,7 @@
 namespace app
 
 /// Someone at the other end of standard input. `now` is there when it is on.
-pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", files: Vec<str> = [], pub held: str = "", gone: Vec<str> = [] }
+pub struct Puppet { pub on: bool = false, pub sound: str = "", pub copied: str = "", shown: str = "", files: Vec<str> = [], pub held: str = "", gone: Vec<str> = [] }
 
 /// Does the lines that came, and answers each. False once it should end.
 pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>, lines: std.sync.Channel<str>) -> bool needs { ui.WindowHost, std.sys.Stdio, std.tasks.Tasks, std.sys.Clock } {
@@ -37,7 +37,7 @@ pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>
                 .Pick { file } => p.files.push(file.clone())
                 .Hold { file } => p.held = file.clone()
                 .Drop { file } => { p.held = ""; p.gone.push(file.clone()) }
-                .State => answer = a.state(p.copied)
+                .State => answer = a.state(p.copied, p.shown)
                 .Quit => { say("ok"); return false }
             }
         }
@@ -50,6 +50,8 @@ pub fn Puppet.turn(mut p: Puppet, a: App, mut r: ui.app.Runner<ui.app.Main, Msg>
 pub fn Puppet.pick(mut p: Puppet, what: str, ends: str, title: str = "") -> win.Pick needs { win.Os } { if p.on { p.said() } else { win.pick(what, ends, title) } }
 /// The same for a file to save to. `name` is offered.
 pub fn Puppet.pick_new(mut p: Puppet, what: str, ends: str, name: str) -> win.Pick needs { win.Os } { if p.on { p.said() } else { win.pick_new(what, ends, name) } }
+/// Shows a file in its folder. Without a window it is only remembered.
+pub fn Puppet.show(mut p: Puppet, file: str) -> bool needs { win.Os, std.sys.Fs } { if p.on { p.shown = file.clone(); std.sys.Fs.exists(file) ?? false } else { win.show_file(file) } }
 priv fn Puppet.said(mut p: Puppet) -> win.Pick { try { .Chosen { path: p.files.remove(0)? } } catch { std.NotFound { .. } => .Cancelled } }
 
 /// What was let go over the window.
@@ -121,14 +123,14 @@ pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, 
     /// The height of the timeline at the bottom of the window, and where its tracks start from the left.
     timeline: f64, lanes: f64
     tool: str, selected: Option<u64>, inside: Option<u64>
-    note: str, trouble: str, tracker: str, busy: bool, copied: str
+    note: str, trouble: str, tracker: str, busy: bool, copied: str, shown: str
     setup: bool, ffmpeg: str, cotracker: str
     objects: Vec<Row>
     project: str, notes: Vec<core.Note>, agents: Vec<store.Guest>
 }
 @derive(std.Json) struct Row { id: u64, name: str, first: u64, last: u64, up: Option<u64>, x: Option<f64>, y: Option<f64>, turn: f64, scale: f64, sure: bool }
 
-pub fn App.state(a: App, copied: str) -> str {
+pub fn App.state(a: App, copied: str, shown: str) -> str {
     let rows: Vec<Row> = []
     let f = a.seen()
     for o in a.h_.now.objects {
@@ -144,7 +146,7 @@ pub fn App.state(a: App, copied: str) -> str {
         zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.time_tall(), lanes: NAMES
         tool: "${a.tool}", selected: a.on, inside: a.within
         note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"
-        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), setup: a.setup, ffmpeg: "${a.kit.film}", cotracker: "${a.kit.dots}", objects: move rows
+        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), shown: shown.clone(), setup: a.setup, ffmpeg: "${a.kit.film}", cotracker: "${a.kit.dots}", objects: move rows
         project: a.h_.now.name.clone(), notes: a.h_.now.notes.clone(), agents: a.around.all.clone()
     })
 }

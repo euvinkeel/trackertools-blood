@@ -96,20 +96,21 @@ priv fn project_menu(a: App, mut v: ui.View<Msg>) {
                     }
                 }
                 rule(mut v, "r1", long)
-                does(mut v, "new", "New project", "", long, .New)
-                if a.doc.file.is_empty() && !store.unused(a.h_.now, a.binder.n) { does(mut v, "twin", "Duplicate this one", "", long, .Twin) }
-                does(mut v, "file", if a.doc.file.is_empty() { "Save as a file…" } else { "Save as another file…" }, "Ctrl+Shift+S", long, .File)
+                does(mut v, "new", "New project", "", long, .Project { what: .New })
+                if a.doc.file.is_empty() && !store.unused(a.h_.now, a.binder.n) { does(mut v, "twin", "Duplicate this one", "", long, .Project { what: .Twin }) }
+                does(mut v, "file", if a.doc.file.is_empty() { "Save as a file…" } else { "Save as another file…" }, "Ctrl+Shift+S", long, .Project { what: .File })
+                does(mut v, "reveal", "Show in folder", "", long, .Reveal)
             }
         }
     }
 }
 
-priv fn does(mut v: ui.View<Msg>, key: str, name: str, hint: str, long: f64, move what: Titled) {
+priv fn does(mut v: ui.View<Msg>, key: str, name: str, hint: str, long: f64, move msg: Msg) {
     v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..bare() }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
         v.text_box("name", name, .Fill, .Hug, words(mut v, BRIGHT))
         if !hint.is_empty() { v.text("hint", hint, words(mut v, FAINT)) }
     }
-    v.on_click(.Project { what: move what })
+    v.on_click(move msg)
 }
 
 /// The open project, marked with a dot. Its name can be typed right there. A file's name is the file's.

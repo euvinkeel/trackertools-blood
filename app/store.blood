@@ -120,7 +120,7 @@ priv fn App.told_of(mut a: App, move said: Answer, mut s: store.Store, board: st
             // Big files are written less often.
             a.doc.wait = std.num.max(CALM, 20 * took)
             match what {
-                .Written | .Same => { a.doc.failed = .None; a.doc.tries = 0; if must { if s.held { a.trouble = .None }; s.held = false; a.note = "Saved $name" } }
+                .Written | .Same => { a.doc.failed = .None; a.doc.tries = 0; if must { if s.held { a.trouble = .None }; s.held = false; a.wrote_to("Saved $name", a.doc.file.clone()) } }
                 .Changed => { s.held = true; a.trouble = .Some("$name was changed by another program. Ctrl+S writes over it, Save as keeps both.") }
                 .Gone => { s.held = true; a.trouble = .Some("$name isn't there any more. Your work is kept on this computer, and Ctrl+S writes the file again.") }
                 .Failed => {
@@ -140,7 +140,7 @@ priv fn App.told_of(mut a: App, move said: Answer, mut s: store.Store, board: st
             // Undo can bring back a sketch the file has no takes of.
             for t in a.takes { if !(std.sys.Fs.exists("${s.dir}/take-${t.0}.json") ?? false) && !a.owed.contains(t.0) { a.owed.push(t.0) } }
             a.trouble = .None
-            a.note = "Saved ${store.name_of(s.file)}"
+            a.wrote_to("Saved ${store.name_of(s.file)}", s.file.clone())
         }
         .Stuck { to } => { a.trouble = .Some("Can't save $to.") }
     }

@@ -3,6 +3,10 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.16, 2026-12-31
+
+- Show in folder: a button next to "Saved ...", and in the sidebar and the project's menu. It opens the folder with the file selected.
+
 ## 0.15, 2026-12-31
 
 - You and AI agents can work on the same project at once. At the top you see who is here. A tag on the picture and light on the timeline show what each one is doing.

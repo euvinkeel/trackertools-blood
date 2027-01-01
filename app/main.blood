@@ -101,6 +101,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         // Counted from the time, so another window or an agent never gives a take the same number.
         a.stroke = std.num.max(stroke, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
         a.start(move project)
+        a.wrote = ""
         if same { a.look = look; a.near = near; a.lens = lens }
     }
     let phone = jev.home(root)
@@ -179,6 +180,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                     }
                     .Save => save_json(mut a, path, false)
                     .Premiere => save_json(mut a, path, true)
+                    .Reveal => { let file = a.to_show(path); if !puppet.show(file) { a.trouble = .Some("${video.name(file)} isn't there any more.") } }
                     .Reopen => { next = .Some(Going { video: path.clone(), file: a.doc.file.clone(), n: shop.n }); a.again = true }
                     .Tell => {
                         let text = a.noting.text.clone()

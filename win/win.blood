@@ -29,6 +29,9 @@ pub shareable extern service Os {
     fn shut_out(window: u64) -> u32 = "RevokeDragDrop"
     fn dropped_file(drop: u64, i: u32, to: u64, letters: u32) -> u32 = "DragQueryFileW"
     fn free_medium(medium: u64) = "ReleaseStgMedium"
+    fn place_of(path: u64) -> u64 = "ILCreateFromPathW"
+    fn free_place(place: u64) = "ILFree"
+    fn show_place(place: u64, count: u32, items: u64, flags: u32) -> u32 = "SHOpenFolderAndSelectItems"
 }
 
 /// WAVEFORMATEX, for 16-bit PCM.
@@ -131,6 +134,23 @@ pub fn replace(why: str) -> bool needs { Os } {
     let _ = Os.put(at + 1024, wide(why).view_of())
     // MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND. 6 is Yes.
     Os.message(Os.active_window(), at + 1024, at, 0x10134) == 6
+}
+
+/// Opens the folder a file is in, with the file selected. False if it isn't there. A folder window that is open already is used again.
+pub fn show_file(path: str) -> bool needs { Os } {
+    let place = place_at(path)
+    if place == 0 { return false }
+    defer Os.free_place(place)
+    Os.show_place(place, 0u32, 0, 0u32) == 0
+}
+
+/// Where Windows says a file is, or 0 if there is none. To be freed.
+fn place_at(path: str) -> u64 needs { Os } {
+    let at = block(65536)
+    if at == 0 || path.len() > 16000 { return 0 }
+    defer unblock(at)
+    let _ = Os.put(at, wide(path.replace("/", "\\")).view_of())
+    Os.place_of(at)
 }
 
 /// Free space on the drive holding `path`, in bytes. None if Windows won't say.

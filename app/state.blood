@@ -51,6 +51,8 @@ pub enum Msg {
     Into, Dive { x: f64, y: f64 }, Up, Within { id: Option<u64> }
     /// The selected object's motion, to the clipboard for Blender or to a file.
     Copy, Save, Premiere
+    /// Opens the folder with the file written last, or with the video.
+    Reveal
     /// Something in Jev's settings.
     Jev { what: Query }
     /// Something on the setup screen.
@@ -60,7 +62,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Extra, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 } }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -135,6 +137,9 @@ pub struct App {
     pub tried: u64 = 0
     /// What was just done, until something else is.
     pub note: str = ""
+    /// The file written last, and what was said about it then.
+    pub wrote: str = ""
+    pub wrote_note: str = ""
     pub asks: Vec<Ask> = []
     /// The window's size in points, as last drawn.
     pub vw: f64 = 1280.0
@@ -399,7 +404,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     let ready = a.frames.len() > 0
     a.note_before(msg)
     a.card_before(msg)
-    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } => {}, _ => a.note = "" }
+    match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Over { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Reveal => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
     if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }
     if a.stuck(msg) { a.note = "It is locked."; return }
@@ -478,6 +483,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Retry => a.asks.push(.Retry)
         .Copy => if ready && a.on is .Some(_) { a.asks.push(.Copy) }
         .Save => if ready && a.on is .Some(_) { a.asks.push(.Save) }
+        .Reveal => { a.binder.menu = false; if !a.name.is_empty() { a.asks.push(.Reveal) } }
         .Premiere => if ready && a.on is .Some(_) { a.asks.push(.Premiere) }
         .Free => if a.on is .Some(id) { a.out_of(id) }
         .Undo => { if a.h_.undo() { a.check_on(); a.work() } }
