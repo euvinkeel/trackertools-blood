@@ -81,7 +81,7 @@ test "the dark leaves the things light" {
 }
 
 test "a small picture has its thing in the middle, on even pixels and off the others" {
-    let all = two(Flair { closer: .Right }).tiles(20, core.Shift {}, 1920, 1080)
+    let all = two(Flair { closer: .Right }).tiles(20, 1920, 1080)
     assert all.len() == 2
     let (x, y) = all[0].view.of(500.0, 400.0)
     assert std.f64.abs(x - all[0].w.to_f64() / 2.0) < 0.01 && std.f64.abs(y - all[0].h.to_f64() / 2.0) < 0.01
@@ -102,5 +102,111 @@ test "every look can be drawn on every frame, also small and tall" {
                 s.draw(font, p, mut px)
             } }
         }
+    }
+}
+
+/// A thing that is seen where `on` says so, with nothing in between.
+fn blinking(name: str, row: u64, on: [(u64, u64)]) -> Thing {
+    let t = Thing { name: name.clone(), row }
+    for i in 0..400u64 { let seen = false; for o in on { if i >= o.0 && i <= o.1 { seen = true } }; t.spots.push(if seen { Spot { x: 500.0f32 + i.to_f32(), y: 400.0f32, l: 60.0f32, r: 60.0f32, t: 40.0f32, b: 40.0f32, is: 2u8 } } else { Spot {} }) }
+    t
+}
+fn several(move things: Vec<Thing>, linger: f64) -> Demo {
+    let d = Demo { flair: Flair { closer: .Right, linger }, things: move things, fps: 30.0, from: 0, to: 399 }
+    for t in d.things { d.rows.push((t.name.clone(), 0xFFFFFF)) }
+    d.measure()
+    d
+}
+/// Which thing is at each place on frame `f`.
+fn seats(d: Demo, f: u64) -> Vec<Option<u64>> {
+    let all: Vec<Option<u64>> = Vec.filled(4, Option<u64>.None)
+    for t in d.tiles(f, 1920, 1080) { assert all[t.place] is .None; all[t.place] = .Some(t.thing) }
+    all
+}
+
+test "a close-up that loses its thing for a moment stays where it is, and shows the last picture" {
+    let d = several([blinking("A", 0, [(10, 50), (53, 53), (60, 100)]), blinking("B", 1, [(20, 100)])], 1.0)
+    for f in 20..101u64 { assert seats(d, f)[0] == .Some(0u64) && seats(d, f)[1] == .Some(1u64) }
+    let all = d.tiles(56, 1920, 1080)
+    assert all[0].of == 53 && all[0].dark > 0.0 && all[0].solid == 1.0 && all[1].of == 56 && all[1].dark == 0.0
+    let (x, _) = all[0].view.of(553.0, 400.0)
+    assert std.f64.abs(x - all[0].w.to_f64() / 2.0) < 0.01
+    // After the second it waits, it fades, and then it is gone.
+    assert d.tiles(130, 1920, 1080)[0].solid == 1.0
+    let late = d.tiles(137, 1920, 1080)[0].solid
+    assert late > 0.0 && late < 0.6
+    assert d.tiles(140, 1920, 1080).is_empty()
+}
+
+test "the picture that is kept shows all of the thing, and no guess" {
+    let t = blinking("A", 0, [(0, 50)])
+    // Half outside on its last frames, and then hidden.
+    for i in 46..51u64 { t.spots[i].x = 10.0f32 }
+    for i in 51..70u64 { t.spots[i] = Spot { is: 1u8, ..t.spots[40] } }
+    let d = several([t], 1.0)
+    assert d.tiles(50, 1920, 1080)[0].of == 50 && !d.tiles(50, 1920, 1080)[0].keep && d.tiles(39, 1920, 1080)[0].keep
+    for f in [51u64, 60, 75] { assert d.tiles(f, 1920, 1080)[0].of == 39 }
+}
+
+test "nothing is drawn over a close-up, and arrows stay beside them" {
+    provide { std.tasks.PoolTasks } {
+        let d = several([blinking("A", 0, [(0, 50)]), blinking("B", 1, [(0, 50)])], 1.0)
+        d.flair = Flair { closer: .Right, bars: .None, tag: .None, trail: .None, glow: 0.0, lock: false, dim: 0.0 }
+        // One lies behind its own close-up, the other is far outside.
+        for i in 0..51u64 { d.things[0].spots[i].x = 1785.0f32; d.things[0].spots[i].y = 137.0f32; d.things[1].spots[i].x = 9000.0f32 }
+        d.settle()
+        let px = shown(d, 20)
+        let t = d.tiles(20, 1920, 1080)[0]
+        for y in t.y + 6..t.y + 190 { assert solid_at(px, t.x + 100, y) == 0u8 }
+        let any = false
+        for x in t.x - 60..t.x { for y in 400..700u64 { if solid_at(px, x, y) > 200u8 { any = true } } }
+        assert any
+    }
+}
+
+test "how long a close-up waits can be chosen, and without waiting it goes at once" {
+    let things: fn() -> Vec<Thing> = { => [blinking("A", 0, [(10, 50), (100, 150)])] }
+    assert several(things(), 0.0).tiles(65, 1920, 1080).is_empty() && !several(things(), 2.0).tiles(75, 1920, 1080).is_empty()
+    assert several(things(), 2.0).stays.len() == 1 && several(things(), 1.0).stays.len() == 2
+}
+
+test "nobody moves up when one goes, and who comes back sits where it was" {
+    let d = several([blinking("A", 0, [(0, 50), (200, 260)]), blinking("B", 1, [(0, 300)]), blinking("C", 2, [(120, 300)])], 0.5)
+    assert seats(d, 100) == [Option<u64>.None, .Some(1u64), .None, .None]
+    assert seats(d, 150)[0] == .Some(2u64) && seats(d, 150)[1] == .Some(1u64)
+    // Its place is taken, so it gets another.
+    assert seats(d, 220)[2] == .Some(0u64) && seats(d, 220)[0] == .Some(2u64)
+    let alone = several([blinking("A", 0, [(0, 300)]), blinking("B", 1, [(0, 50), (200, 260)])], 0.5)
+    assert seats(alone, 220)[1] == .Some(1u64)
+    // It is back while it still fades.
+    let soon = several([blinking("A", 0, [(0, 300)]), blinking("B", 1, [(0, 50), (70, 90)])], 0.5)
+    assert soon.stays.len() == 3
+    for f in 0..91u64 { assert seats(soon, f)[1] == .Some(1u64) }
+}
+
+test "when it is full, a new one takes the place of one that only waits, and never of one that is there" {
+    let d = several([blinking("A", 0, [(0, 50)]), blinking("B", 1, [(0, 300)]), blinking("C", 2, [(0, 300)]), blinking("D", 3, [(0, 300)]), blinking("E", 4, [(40, 300)])], 3.0)
+    let (_, _, places) = d.sizes(1920, 1080)
+    assert places == 4
+    assert seats(d, 45)[0] == .Some(0u64) && seats(d, 52)[0] == .Some(4u64)
+    for f in 0..301u64 { let s = seats(d, f); assert s[1] == .Some(1u64) && s[2] == .Some(2u64) && s[3] == .Some(3u64) }
+}
+
+test "a file keeps the last picture of a close-up that waits" {
+    provide { std.tasks.PoolTasks } {
+        let cut = Cut { w: 64, h: 64 }
+        let tile = Tile { x: 0, y: 0, w: 32, h: 32, view: core.Shift {}, thing: 0, of: 5, stay: 3, place: 0 }
+        let kept: Vec<Kept> = []
+        let px: Vec<u8> = Vec.filled(cut.size(), 0u8)
+        lay_tiles([tile], 5, mut kept, Vec.filled(cut.size(), 200u8), cut, cut, 64, 64, mut px)
+        assert px[64 * 10 + 10] == 200u8 && px[64 * 40 + 40] == 0u8
+        // The video goes on, and the close-up doesn't.
+        lay_tiles([tile], 6, mut kept, Vec.filled(cut.size(), 90u8), cut, cut, 64, 64, mut px)
+        assert px[64 * 10 + 10] == 200u8
+        px = Vec.filled(cut.size(), 0u8)
+        lay_tiles([Tile { solid: 0.5, ..tile }], 7, mut kept, Vec.filled(cut.size(), 90u8), cut, cut, 64, 64, mut px)
+        assert px[64 * 10 + 10] == 100u8
+        lay_tiles([], 8, mut kept, Vec.filled(cut.size(), 90u8), cut, cut, 64, 64, mut px)
+        assert kept.is_empty()
     }
 }

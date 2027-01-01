@@ -274,6 +274,15 @@ pub fn decode(reel: std.sync.Mutex<Reel>, wake: std.sync.Channel<u8>) needs { st
     }
 }
 
+/// The proxy's picture of frame `f`, if it is built.
+pub fn still(reel: std.sync.Mutex<Reel>, f: u64) -> Option<Picture> needs { std.sys.Fs } {
+    let from: Option<(core.Spot, str)> = reel.with { mut r => if r.is_built(f) { r.touch(r.spots[f]); .Some((r.spots[f], file_of(r.dir, r.spots[f]))) } else { .None } }
+    let .Some(s) = from else { return .None }
+    let px: Vec<u8> = []
+    let .Some(size) = picture(s.1, s.0, mut px) else { return .None }
+    .Some(Picture { frame: f, px: move px, w: size.0.to_u64(), h: size.1.to_u64() })
+}
+
 priv fn picture(file: str, s: core.Spot, mut px: Vec<u8>) -> Option<(u32, u32)> needs { std.sys.Fs } {
     px.clear()
     let fd: std.os.Fd = std.sys.Fs.open(file, .Read) catch { std.sys.IoError { .. } => return .None }

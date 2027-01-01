@@ -85,7 +85,7 @@ test "the looks: a ready-made one keeps the colour, every slider counts, and all
     now_out(mut a, .Flair { to: render.Flair { ink: 0xFF3B30, ..a.settings.wish.flair } })
     now_out(mut a, .Ready { k: 2 })
     assert a.settings.wish.flair.ink == 0xFF3B30u32 && a.settings.wish.flair.glow == 1.0
-    for d in [Dial.ShowSize, .ShowThick, .ShowRound, .ShowFill, .ShowGlow, .ShowLetters, .ShowLong, .ShowDim] {
+    for d in [Dial.ShowSize, .ShowThick, .ShowRound, .ShowFill, .ShowGlow, .ShowLetters, .ShowLong, .ShowDim, .ShowLinger] {
         for to in [0.0f64, 1.0, 0.5] { a.grip(d, to, 0.0); a.dial_end(); assert std.f64.abs(a.slid(d) - to) < 0.06 }
     }
     let round = a.out.staged.round

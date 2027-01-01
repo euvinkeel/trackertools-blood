@@ -3,6 +3,8 @@ namespace app
 
 /// The picture of everything that is drawn.
 pub const ON_SHOW: ui.ExternalSlot = ui.ExternalSlot { raw: 6u32 }
+/// The last pictures of the close-ups that wait, one below the other.
+pub const WAITING: ui.ExternalSlot = ui.ExternalSlot { raw: 7u32 }
 
 /// What can be in it: a subject, or an object that belongs to none. `on`: it is, unless the owner says otherwise.
 struct Cast { id: u64, name: str, of: Vec<u64>, on: bool }
@@ -50,7 +52,7 @@ priv fn cast_hue(k: u64) -> u32 { CAST_HUES[k % CAST_HUES.len()] }
 
 /// The demo of frames `r`.
 fn App.demo_of(a: App, r: (u64, u64)) -> render.Demo {
-    let d = render.Demo { flair: a.settings.wish.flair, fps: a.frames.rate(), from: r.0, to: r.1 }
+    let d = render.Demo { flair: a.settings.wish.flair, fps: a.frames.rate(), wide: a.wide.to_u64(), high: a.high.to_u64(), from: r.0, to: r.1 }
     let all = a.cast()
     let had: Vec<u64> = []
     for k in 0..all.len() {
@@ -99,17 +101,19 @@ fn App.demo_along(mut a: App, now: u64) {
     let r = a.piece_here()
     let s = a.out.staged
     let same = s.objects == a.h_.now.objects && s.subjects == a.h_.now.subjects && s.turns == a.paths.turns && s.flipped == a.out.flipped && s.from == r.0 && s.to == r.1 && s.n == a.frames.len() && s.round > 0
-    if same { if a.out.staged.flair != a.settings.wish.flair { a.out.staged.flair = a.settings.wish.flair; a.out.staged.demo.flair = a.settings.wish.flair; a.out.staged.round += 1 }; return }
+    if same { if a.out.staged.flair != a.settings.wish.flair { a.out.staged.flair = a.settings.wish.flair; a.out.staged.demo.flair = a.settings.wish.flair; a.out.staged.demo.settle(); a.out.staged.round += 1 }; return }
     if a.frames.len() > 20_000 && a.out.staged.round > 0 && now - a.out.staged.tried < 250_000_000 { return }
     let round = a.out.staged.round + 1
     a.out.staged = Staged { demo: a.demo_of(r), objects: a.h_.now.objects.clone(), subjects: a.h_.now.subjects.clone(), turns: a.paths.turns, flipped: a.out.flipped.clone(), from: r.0, to: r.1, flair: a.settings.wish.flair, n: a.frames.len(), tried: now, round }
 }
 
 /// What is on the graphics card, and what that was drawn from.
-pub struct Easel_ { font: Option<render.Font> = .None, px: Vec<u8> = [], of: Option<(u64, u64, u64, u64)> = .None }
+pub struct Easel_ { font: Option<render.Font> = .None, px: Vec<u8> = [], of: Option<(u64, u64, u64, u64)> = .None
+    /// The close-ups that wait: their pictures, `side` pixels large, and what each is of: the frame, the stay and the demo's number.
+    still: Vec<u8> = [], side: u64 = 0, stills: Vec<(u64, u64, u64)> = [] }
 
 /// Draws this frame's boxes and names as large as they show, if that isn't done.
-fn Easel_.along(mut e: Easel_, mut r: ui.app.Runner<ui.app.Main, Msg>, a: App) needs { ui.WindowHost, std.tasks.Tasks } {
+fn Easel_.along(mut e: Easel_, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, reel: std.sync.Mutex<video.Reel>) needs { ui.WindowHost, std.tasks.Tasks, std.sys.Fs } {
     if !a.demos() || !a.results() || a.out.staged.round == 0 { return }
     let (w, h) = a.measured()
     let dots = if r.window(ui.app.MAIN) is .Some(z) { z.scale.to_f64() } else { 1.0 }
@@ -120,6 +124,8 @@ fn Easel_.along(mut e: Easel_, mut r: ui.app.Runner<ui.app.Main, Msg>, a: App) n
     if e.font is .None { e.font = .Some(render.letters()) }
     let .Some(font) = e.font else { return }
     let small = pw.to_f64() / w.to_f64()
+    e.wait(mut r, a, reel, a.out.staged.demo.tiles(a.seen(), w, h), small)
+    a.out.waiting = e.stills.len()
     let show = a.out.staged.demo.show(a.seen(), a.out_shift().then(core.Shift { a: small, b: 0.0, x: 0.0, y: 0.0 }), pw, ph, font)
     e.px.clear()
     e.px.resize_u8(pw * ph * 4, 0u8)
@@ -129,14 +135,60 @@ fn Easel_.along(mut e: Easel_, mut r: ui.app.Runner<ui.app.Main, Msg>, a: App) n
     if sent { e.of = .Some(of) }
 }
 
+/// Fetches the pictures of the close-ups that wait.
+priv fn Easel_.wait(mut e: Easel_, mut r: ui.app.Runner<ui.app.Main, Msg>, a: App, reel: std.sync.Mutex<video.Reel>, tiles: [render.Tile], small: f64) needs { ui.WindowHost, std.sys.Fs } {
+    let none = (0u64, 0u64, 0u64)
+    let new = false
+    for t in tiles {
+        if t.of == a.seen() { continue }
+        let side = std.num.max((t.w.to_f64() * small + 0.5).to_u64(), 8)
+        if side != e.side { e.side = side; e.stills = []; e.still = [] }
+        while e.stills.len() <= t.place { e.stills.push(none); e.still.resize_u8(e.stills.len() * side * side * 4, 0u8) }
+        let what = (t.of, t.stay, a.out.staged.round)
+        if e.stills[t.place] == what { continue }
+        let .Some(p) = video.still(reel, t.of) else { continue }
+        let line = side * side * 4
+        seen_through(p, t.view, t.w.to_f64() / side.to_f64(), a.wide / p.w.to_f64(), side, mut e.still[t.place * line..(t.place + 1) * line])
+        e.stills[t.place] = what
+        new = true
+    }
+    if new { let _ = r.with_window(ui.app.MAIN) { mut v => if !v.upload_external(WAITING, e.still, e.side, e.side * e.stills.len(), ui.PixelOrder.Rgba8) { e.stills = []; e.still = [] } } }
+}
+
+/// What a close-up shows of a picture, `side` pixels large. `each`: of the close-up's own pixels for one of these, `big`: of the video's for one of the picture's.
+fn seen_through(p: video.Picture, view: core.Shift, each: f64, big: f64, side: u64, mut out: [u8]) {
+    let step = each / view.a / big
+    let (x0, y0) = (-view.x / view.a / big - 0.5 + step / 2.0, -view.y / view.a / big - 0.5 + step / 2.0)
+    for j in 0..side { for i in 0..side {
+        let (x, y) = (x0 + i.to_f64() * step, y0 + j.to_f64() * step)
+        let o = (j * side + i) * 4
+        out[o + 3] = 255u8
+        if x < -0.5 || y < -0.5 || x > p.w.to_f64() - 0.5 || y > p.h.to_f64() - 0.5 { for k in 0..3u64 { out[o + k] = 0u8 }; continue }
+        let (cx, cy) = (std.num.clamp(x, 0.0, (p.w - 1).to_f64()), std.num.clamp(y, 0.0, (p.h - 1).to_f64()))
+        let (ix, iy) = (std.num.min(cx.to_u64(), p.w - 2), std.num.min(cy.to_u64(), p.h - 2))
+        let (fx, fy) = (cx - ix.to_f64(), cy - iy.to_f64())
+        let at = (iy * p.w + ix) * 4
+        for k in 0..3u64 {
+            let top = p.px[at + k].to_f64() * (1.0 - fx) + p.px[at + 4 + k].to_f64() * fx
+            let low = p.px[at + p.w * 4 + k].to_f64() * (1.0 - fx) + p.px[at + p.w * 4 + 4 + k].to_f64() * fx
+            out[o + k] = (top + (low - top) * fy + 0.5).to_u8()
+        }
+    } }
+}
+
 /// The small pictures in which things stand still, in the result's corner. `k`: points for one finished pixel.
 priv fn demo_tiles(a: App, mut v: ui.View<Msg>, k: f64) {
     let (w, h) = a.measured()
-    let all = a.out.staged.demo.tiles(a.seen(), a.out_shift(), w, h)
+    let all = a.out.staged.demo.tiles(a.seen(), w, h)
     for i in 0..all.len() {
         let t = all[i]
-        v.stack_ix(1000 + i, ui.Box { pad: at_pad(t.x.to_f64() * k, t.y.to_f64() * k), w: .Hug, h: .Hug }) { mut v =>
-            v.stack("tile", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0)), clip_children: true }), w: .Fixed { pt: (t.w.to_f64() * k).to_f32() }, h: .Fixed { pt: (t.h.to_f64() * k).to_f32() } }) { mut v =>
+        v.stack_ix(1000 + t.stay, ui.Box { pad: at_pad(t.x.to_f64() * k, t.y.to_f64() * k), w: .Hug, h: .Hug }) { mut v =>
+            v.stack("tile", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0)), clip_children: true, opacity: t.solid.to_f32() }), w: .Fixed { pt: (t.w.to_f64() * k).to_f32() }, h: .Fixed { pt: (t.h.to_f64() * k).to_f32() } }) { mut v =>
+                if t.of != a.seen() && t.place < a.out.waiting {
+                    let side = t.w.to_f64() * k
+                    laid_by(mut v, 1, WAITING, side / 2.0, side * (a.out.waiting.to_f64() / 2.0 - t.place.to_f64()), side, side * a.out.waiting.to_f64())
+                    return
+                }
                 let s = t.view.then(core.Shift { a: k, b: 0.0, x: 0.0, y: 0.0 })
                 let (x, y) = s.of(a.wide / 2.0, a.high / 2.0)
                 laid_by(mut v, 0, FRAME, x, y, a.wide * s.a, a.high * s.a)
@@ -218,6 +270,7 @@ priv fn demo_part(a: App, mut v: ui.View<Msg>, long: f64) {
     group(mut v, "more", "Beside it")
     named(mut v, "closer", "Close-ups that hold it still", "", long)
     choice(mut v, "closers", ["None", "Left", "Right"], side(sides, k.closer), long) { i => .Out_ { what: .Flair { to: render.Flair { closer: sides[i], ..k } } } }
+    if !(k.closer is .None) { setting(a, mut v, "linger", "They wait", "${k.linger} s", .ShowLinger, long) }
     named(mut v, "list", "List of names", "", long)
     choice(mut v, "lists", ["None", "Left", "Right"], side(sides, k.list), long) { i => .Out_ { what: .Flair { to: render.Flair { list: sides[i], ..k } } } }
     named(mut v, "bars", "Timeline at the bottom", "", long)

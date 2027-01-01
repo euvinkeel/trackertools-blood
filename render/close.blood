@@ -1,0 +1,213 @@
+/// The close-ups: small pictures in which each thing stands still. Each keeps its place at the side for as long as it is there, and waits a while when its thing is lost, showing the last picture of it.
+namespace render
+
+/// A small picture of the video: where it lies on the finished frame, and from the video's pixels to its own. `of`: the frame it is a picture of, an earlier one while it waits. `stay`: which stay it belongs to. `keep`: this picture may be the one that is shown while it waits.
+@derive(Copy, Eq, Show) pub struct Tile { pub x: u64, pub y: u64, pub w: u64, pub h: u64, pub view: core.Shift, pub thing: u64, pub of: u64, pub stay: u64, pub place: u64, pub solid: f64 = 1.0, pub dark: f64 = 0.0, pub keep: bool = true }
+
+/// Frames `a` to `b` on which a thing is clearly there. `best`: the one whose picture is kept when it is lost.
+@derive(Copy, Eq, Show) struct Run_ { thing: u64, a: u64, b: u64, best: u64 }
+/// One close-up from when it comes, on frame `a`, until it is gone, after `end`. Its runs are `runs[from..to]`. `b`: the last frame its thing is there.
+@derive(Copy, Eq, Show) struct Stay { place: u64, a: u64, b: u64, end: u64, from: u64, to: u64 }
+
+/// Seconds a close-up takes to fade, and to get dark while it waits.
+priv const FADES: f64 = 0.3
+priv const DARKENS: f64 = 0.25
+/// How dark it gets.
+priv const DARK: f64 = 0.55
+
+/// How large a close-up is, the gap between two, and how many fit below each other.
+fn Demo.sizes(d: Demo, w: u64, h: u64) -> (u64, u64, u64) {
+    let u = unit(w, h)
+    let side = (std.num.min(w, h).to_f64() * 0.21).to_u64() / 2 * 2
+    let gap = (18.0 * u).to_u64() / 2 * 2
+    let room = d.foot(h.to_f64(), u) - 24.0 * u
+    (side, gap, if side == 0 { 0 } else { std.num.max((room + gap.to_f64()) / (side + gap).to_f64(), 0.0).to_u64() })
+}
+
+/// Gives every close-up its place for the whole video, so that it is the same wherever one starts to watch. Called once everything is in, and again when the look changes.
+pub fn Demo.settle(mut d: Demo) {
+    d.runs = []
+    d.stays = []
+    if d.flair.closer is .None { return }
+    let (_, _, places) = d.sizes(d.wide, d.high)
+    if places == 0 { return }
+    let wait = (std.num.max(d.flair.linger, 0.0) * d.fps).to_u64()
+    let fade = (FADES * d.fps).to_u64()
+    // Things with one name that are never there together take turns in one close-up.
+    let sets: Vec<Vec<u64>> = []
+    for i in 0..d.things.len() {
+        let t = d.things[i]
+        if t.tool is .Picture || t.spots.is_empty() { continue }
+        let mine: Option<u64> = .None
+        for k in 0..sets.len() {
+            let fits = mine is .None
+            for j in sets[k] { let o = d.things[j]; if o.row != t.row || o.name != t.name || (o.first < t.first + t.spots.len() && t.first < o.first + o.spots.len()) { fits = false } }
+            if fits { mine = .Some(k) }
+        }
+        if mine is .Some(k) { sets[k].push(i) } else { sets.push([i]) }
+    }
+    // When each is wanted. A short gap is waited through.
+    let asks: Vec<(u64, u64, u64, u64, u64)> = []
+    for k in 0..sets.len() {
+        let all: Vec<Run_> = []
+        for i in sets[k] { d.clear_runs(i, mut all) }
+        all.sort_by_key { r => r.a }
+        let i: u64 = 0
+        while i < all.len() {
+            let from = d.runs.len()
+            let a = all[i].a
+            d.runs.push(all[i])
+            i += 1
+            while i < all.len() && all[i].a <= all[i - 1].b + wait + 1 { d.runs.push(all[i]); i += 1 }
+            asks.push((a, k, all[i - 1].b, from, d.runs.len()))
+            // Just before something is lost for long it is often half hidden already, so a picture from a little earlier is kept.
+            let early = (d.fps * 0.2).to_u64()
+            for q in from..d.runs.len() {
+                let r = d.runs[q]
+                if q + 1 < d.runs.len() && d.runs[q + 1].a - r.b <= early { continue }
+                if r.best >= r.a + early && d.things[r.thing].at(r.best - early) is .Some(p) && p.is == 2u8 { d.runs[q].best = r.best - early }
+            }
+        }
+    }
+    asks.sort_by_key { q => (q.0, q.1) }
+    // Each takes the place it had before, or the highest empty one, or that of whoever has waited longest for a thing that won't come back soon. If there is none, it waits for one.
+    let on: Vec<Option<(u64, u64)>> = Vec.filled(places, Option<(u64, u64)>.None)
+    let home: Vec<u64> = Vec.filled(sets.len(), places)
+    let queue: Vec<u64> = []
+    let next: u64 = 0
+    let f: u64 = 0
+    while next < asks.len() || !queue.is_empty() {
+        if queue.is_empty() { f = std.num.max(f, asks[next].0) }
+        while next < asks.len() && asks[next].0 <= f { queue.push(next); next += 1 }
+        let left: Vec<u64> = []
+        for q in queue {
+            let (_, k, b, from, to) = asks[q]
+            if b < f { continue }
+            // Not while it is lost itself.
+            let run = from
+            while d.runs[run].b < f { run += 1 }
+            let best: Option<(u64, u64)> = .None
+            if d.runs[run].a <= f { for p in 0..places {
+                let rank: u64 = if on[p] is .Some(s) && s.1 != k && d.stays[s.0].end >= f { if d.stays[s.0].b >= f { continue }; 2 + d.stays[s.0].b } else if home[k] == p { 0 } else { 1 }
+                if best is .Some(o) && o.0 <= rank { continue }
+                best = .Some((rank, p))
+            } }
+            let .Some(w) = best else { left.push(q); continue }
+            if on[w.1] is .Some(s) && d.stays[s.0].end >= f { d.stays[s.0].end = f - 1 }
+            on[w.1] = .Some((d.stays.len(), k))
+            home[k] = w.1
+            d.stays.push(Stay { place: w.1, a: f, b, end: b + wait + fade, from: run, to })
+        }
+        queue = move left
+        f += 1
+    }
+}
+
+/// The stretches on which thing `i` is in the picture and seen. A guess means that something is in front of it, so only a few of them in a row are passed over.
+priv fn Demo.clear_runs(d: Demo, i: u64, mut out: Vec<Run_>) {
+    let t = d.things[i]
+    let near = (d.fps * 0.15).to_u64()
+    let u = unit(d.wide, d.high)
+    let (w, h, rim) = (d.wide.to_f64(), d.high.to_f64(), 6.0 * u)
+    let n = t.spots.len()
+    // How many frames the last one that was seen lies back, and then the farther of that and the next one.
+    let far: Vec<u64> = Vec.filled(n, near + 1)
+    for j in 0..n { far[j] = if t.spots[j].is == 2u8 { 0 } else if j > 0 { std.num.min(far[j - 1], near) + 1 } else { near + 1 } }
+    let ahead = near + 1
+    for m in 0..n { let j = n - 1 - m; ahead = if t.spots[j].is == 2u8 { 0 } else { std.num.min(ahead, near) + 1 }; far[j] = std.num.max(far[j], ahead) }
+    let begun: Option<u64> = .None
+    let best: Option<u64> = .None
+    for j in 0..n + 1 {
+        let there = false
+        let whole = false
+        if j < n && far[j] <= near {
+            let p = t.spots[j]
+            let (x, y) = p.middle()
+            let (hw, hh) = (std.num.max((p.l + p.r).to_f64() / 2.0, 11.0 * u), std.num.max((p.t + p.b).to_f64() / 2.0, 11.0 * u))
+            there = p.is != 0u8 && !(p.is == 1u8 && d.flair.unsure is .Hidden) && x + hw > rim && y + hh > rim && x - hw < w - rim && y - hh < h - rim
+            whole = p.is == 2u8 && x >= hw && y >= hh && x + hw <= w && y + hh <= h
+        }
+        if there {
+            if begun is .None { begun = .Some(t.first + j) }
+            if whole { best = .Some(t.first + j) }
+        } else if begun is .Some(a) {
+            // The last one on which all of it is in the picture, if that isn't long ago.
+            let b = t.first + j - 1
+            out.push(Run_ { thing: i, a, b, best: if best is .Some(g) && g >= a && b - g <= (d.fps * 0.5).to_u64() { g } else { b } })
+            begun = .None
+        }
+    }
+}
+
+/// The middle of its box, which needn't be the point that was followed.
+fn Spot.middle(p: Spot) -> (f64, f64) {
+    let (mx, my) = ((p.r - p.l).to_f64() / 2.0, (p.b - p.t).to_f64() / 2.0)
+    let (c, s) = (std.f64.cos(p.turn.to_f64()), std.f64.sin(p.turn.to_f64()))
+    (p.x.to_f64() + mx * c - my * s, p.y.to_f64() + mx * s + my * c)
+}
+
+/// The close-ups of this frame. Their sizes and corners are even.
+pub fn Demo.tiles(d: Demo, f: u64, w: u64, h: u64) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    let (side, gap, _) = d.sizes(w, h)
+    if side == 0 { return out }
+    let top = (24.0 * unit(w, h)).to_u64() / 2 * 2
+    for k in 0..d.stays.len() {
+        let s = d.stays[k]
+        if f < s.a || f > s.end { continue }
+        let r = s.from
+        while r + 1 < s.to && d.runs[r + 1].a <= f { r += 1 }
+        let run = d.runs[r]
+        let of = if f <= run.b { f } else { run.best }
+        let t = d.things[run.thing]
+        let .Some(p) = t.at(of) else { continue }
+        // As near as its size asks for, over a while, so that the picture doesn't pump.
+        let (sum, n): (f64, f64) = (0.0, 0.0)
+        let most = (d.fps * 0.4).to_u64()
+        for g in (if of > most { of - most } else { 0 })..of + most + 1 { if t.at(g) is .Some(o) { sum += std.num.max((o.l + o.r).to_f64(), (o.t + o.b).to_f64()) / 2.0; n += 1.0 } }
+        let scale = side.to_f64() / 2.0 / std.num.max(sum / std.num.max(n, 1.0) * 1.7, 42.0)
+        let (mx, my) = p.middle()
+        // It gets dark while it waits, and light again just before its thing is back.
+        let lost = f - std.num.min(run.b, f)
+        let back = if r + 1 < s.to { std.num.min(lost, d.runs[r + 1].a - f) } else { lost }
+        let dark = std.num.min(back.to_f64() / (DARKENS * d.fps + 1.0), 1.0) * DARK
+        let ends = (s.end + 1 - f).to_f64() / (FADES * d.fps + 1.0)
+        out.push(Tile { x: if d.flair.closer is .Left { gap } else { (w - gap - side) / 2 * 2 }, y: top + s.place * (side + gap), w: side, h: side, view: core.Shift { a: scale, b: 0.0, x: side.to_f64() / 2.0 - mx * scale, y: side.to_f64() / 2.0 - my * scale }, thing: run.thing, of, stay: k, place: s.place, solid: if f <= s.b { 1.0 } else { std.num.min(ends, 1.0) }, dark, keep: f <= run.best })
+    }
+    out
+}
+
+/// The last picture of each close-up, for while it waits.
+@derive(Default) struct Kept { stay: u64 = 0, px: Vec<u8> = [] }
+
+/// Draws the video's picture into each close-up of a finished one. `got`: cut as `from`, `px`: cut as `to`.
+fn lay_tiles(tiles: [Tile], f: u64, mut kept: Vec<Kept>, got: [u8], from: Cut, to: Cut, wide: u64, high: u64, mut px: [u8]) needs { std.tasks.Tasks } {
+    // Whoever is gone is forgotten.
+    let m: u64 = 0
+    while m < kept.len() { let there = false; for t in tiles { if t.stay == kept[m].stay { there = true } }; if there { m += 1 } else { let _ = kept.swap_remove(m) ?? Kept {} } }
+    for t in tiles {
+        let cut = Cut { w: t.w, h: t.h, ..to }
+        let i = kept.len()
+        for k in 0..kept.len() { if kept[k].stay == t.stay { i = k } }
+        // A file that begins while it waits has no earlier picture.
+        let new = i == kept.len()
+        if new { kept.push(Kept { stay: t.stay, px: Vec.filled(cut.size(), 0u8) }) }
+        let now: Vec<u8> = []
+        if t.of == f || new { now = Vec.filled(cut.size(), 0u8); warp(got, from, cut, t.view, wide, high, mut now) } else { now = std.mem.take(mut kept[i].px) }
+        for k in 0..3u64 {
+            let (w, h) = cut.plane(k)
+            let (all, _) = to.plane(k)
+            let (x, y) = (if k > 0 && to.half_w { t.x / 2 } else { t.x }, if k > 0 && to.half_h { t.y / 2 } else { t.y })
+            let n = w * to.each()
+            for j in 0..h {
+                let (a, b) = (to.at(k) + ((y + j) * all + x) * to.each(), cut.at(k) + j * n)
+                if t.solid >= 1.0 { for q in 0..n { px[a + q] = now[b + q] }; continue }
+                let part = t.solid.to_f32()
+                let two: fn([u8], u64) -> f32 = { p, at => std.bytes.load_u16_le(p, at).to_f32() }
+                if to.deep { for q in 0..w { let at = a + q * 2; let was = two(px, at); std.bytes.store_u16_le_slice(mut px, at, (was + (two(now, b + q * 2) - was) * part + 0.5f32).to_u16()) } }
+                else { for q in 0..n { let was = px[a + q].to_f32(); px[a + q] = (was + (now[b + q].to_f32() - was) * part + 0.5f32).to_u8() } }
+            }
+        }
+        if t.keep || new || t.of != f { kept[i].px = move now }
+    }
+}

@@ -348,7 +348,7 @@ struct Stage {
 
 /// Everything between two refreshes: time passes, workers are told what is wanted, and a new picture goes up. True while something is moving.
 fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, reel: std.sync.Mutex<video.Reel>, desk: std.sync.Mutex<Desk>, board: std.sync.Mutex<track.Board>, sheet: std.sync.Mutex<track.Sheet>, wake: std.sync.Channel<u8>) -> bool
-    needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     let now = std.sys.Clock.now()
     let dt = if s.then == 0 { 0 } else { now - s.then }
     s.then = now
@@ -441,7 +441,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     a.out_along(now)
     s.turner.along(mut r, mut a)
     a.demo_along(now)
-    s.shower.along(mut r, a)
+    s.shower.along(mut r, mut a, reel)
     a.look_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     a.list_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)
     a.tracks_along(std.num.min(dt, 100_000_000).to_f64() / 1_000_000_000.0)

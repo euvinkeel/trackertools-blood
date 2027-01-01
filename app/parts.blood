@@ -96,7 +96,7 @@ pub fn switch(mut v: ui.View<Msg>, key: str, name: str, on: bool, wide: f64, mov
 }
 
 /// Everything that is set with a slider.
-@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Glow, Sure, Hold, HoldTurn, Zoom, MoveX, MoveY, Quality, Mark, ShowSize, ShowThick, ShowRound, ShowFill, ShowGlow, ShowLetters, ShowLong, ShowDim }
+@derive(Copy, Eq, Show) pub enum Dial { Delay, Steady, Jiggle, Pad, Brush, Dots, Volume, Slowest, Fastest, Keen, Reach, Glow, Sure, Hold, HoldTurn, Zoom, MoveX, MoveY, Quality, Mark, ShowSize, ShowThick, ShowRound, ShowFill, ShowGlow, ShowLetters, ShowLong, ShowDim, ShowLinger }
 
 /// A slider `wide` points long. `at`: from 0 to 1. A press beside the knob moves it there, a press on it only takes hold of it, and a double click puts the default back.
 pub fn slider(mut v: ui.View<Msg>, key: str, wide: f64, at: f64, what: Dial) {
@@ -173,6 +173,7 @@ pub fn App.dialled(a: App, what: Dial) -> (f64, f64, f64, bool) {
         .ShowGlow => (a.settings.wish.flair.glow, 0.0, 1.0, false)
         .ShowLetters => (a.settings.wish.flair.letters, 10.0, 72.0, true)
         .ShowLong => (a.settings.wish.flair.long, 0.1, 10.0, true)
+        .ShowLinger => (a.settings.wish.flair.linger, 0.0, 5.0, false)
         .ShowDim => (a.settings.wish.flair.dim, 0.0, 0.95, false)
         .Sure => (if a.jevved() is .Some(p) { p.2.sure } else { core.Asking {}.sure }, 0.0, 1.0, false)
     }
@@ -219,6 +220,7 @@ pub fn App.dial(mut a: App, what: Dial, to: f64) {
         .ShowGlow => { a.settings.wish.flair.glow = std.f64.round(at * 20.0) / 20.0; return }
         .ShowLetters => { a.settings.wish.flair.letters = std.f64.round(at); return }
         .ShowLong => { a.settings.wish.flair.long = std.f64.round(at * 10.0) / 10.0; return }
+        .ShowLinger => { a.settings.wish.flair.linger = std.f64.round(at * 10.0) / 10.0; return }
         .ShowDim => { a.settings.wish.flair.dim = std.f64.round(at * 20.0) / 20.0; return }
         .Sure => { a.sure_at(std.f64.round(at * 100.0) / 100.0); return }
     }

@@ -3,6 +3,13 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.24, 2027-01-01
+
+- Close-ups in a demo keep their place. One that loses its thing for a moment no longer goes and comes back somewhere else.
+- It waits instead, a bit darker, with the last good picture of the thing. Then it fades. "They wait" in the export pane sets for how long, from 0 to 5 seconds.
+- If there is no room for a new one, it takes the place of the one that has waited longest.
+- Trails, boxes and names no longer run across the close-ups, and arrows stay beside them.
+
 ## 0.23, 2027-01-01
 
 - Export a demo of the tracking: the whole video with a box and the name of every subject, to show others what was tracked. In the export pane, press "Demo of the tracking".

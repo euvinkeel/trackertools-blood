@@ -87,6 +87,8 @@ pub struct Out {
     wayed: Option<Wayed> = .None
     /// Who is in the demo, or not, other than it would be by itself.
     flipped: Vec<u64> = []
+    /// For how many close-ups that wait there is a picture.
+    waiting: u64 = 0
     staged: Staged = Staged {}
 }
 @derive(Copy, Eq) struct Wayed { look: render.Look, r: (u64, u64), round: u64, info: video.Info, n: u64 }

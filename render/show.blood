@@ -39,6 +39,8 @@ namespace render
     pub dim: f64 = 0.0
     /// Small pictures in which each thing stands still.
     pub closer: Side = .None
+    /// Seconds one of them waits when its thing is lost, before it goes.
+    pub linger: f64 = 1.5
     /// The names of all things, bright while they are there.
     pub list: Side = .None
     pub bars: Bars = .Thin
@@ -79,6 +81,12 @@ pub struct Demo {
     /// The frames the bars show, from the first up to and including the last.
     pub from: u64 = 0
     pub to: u64 = 0
+    /// The size of the video.
+    pub wide: u64 = 1920
+    pub high: u64 = 1080
+    /// Which close-ups there are and when. Made by `settle`.
+    runs: Vec<Run_> = []
+    stays: Vec<Stay> = []
     /// Each row's stretches, as parts of the whole from 0 to 1. Made by `measure`.
     bars: Vec<(u64, f64, f64, bool)> = []
 }
@@ -87,6 +95,7 @@ pub fn Thing.at(t: Thing, f: u64) -> Option<Spot> { if f < t.first || f - t.firs
 
 /// Works out the bars. Called once, when everything is in.
 pub fn Demo.measure(mut d: Demo) {
+    d.settle()
     d.bars = []
     let all = (d.to + 1 - std.num.min(d.from, d.to)).to_f64()
     // No finer than can be seen.
@@ -107,7 +116,7 @@ pub fn Demo.measure(mut d: Demo) {
 
 // ---- what is drawn
 
-@derive(Copy, Eq) priv enum What { Frame, Corners, Letter, Way, Shade }
+@derive(Copy, Eq) priv enum What { Frame, Corners, Letter, Way, Shade, Clear }
 
 /// A shape on the finished frame: its middle, its turn (cosine and sine) and half its width and height. `thick` 0: filled. `glow`: how far it shines.
 @derive(Copy) struct Item { what: What, x: f64, y: f64, c: f64 = 1.0, s: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0, round: f64 = 0.0, thick: f64 = 0.0, glow: f64 = 0.0, shine: f64 = 0.0, dash: f64 = 0.0, corner: f64 = 0.0, colour: u32 = 0xFFFFFF, solid: f64 = 1.0, n: u64 = 0, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0 }
@@ -120,9 +129,6 @@ pub struct Scene { items: Vec<Item> = [], ways: Vec<Vec<Dab>> = [], holes: Vec<I
     /// Where names are already, so that they don't lie on each other.
     taken: Vec<(f64, f64, f64, f64)> = []
 }
-
-/// A small picture of the video: where it lies on the finished frame, and from the video's pixels to its own.
-@derive(Copy, Eq, Show) pub struct Tile { pub x: u64, pub y: u64, pub w: u64, pub h: u64, pub view: core.Shift, pub thing: u64 }
 
 fn Scene.add(mut s: Scene, move i: Item) {
     if i.solid <= 0.003 { return }
@@ -204,10 +210,8 @@ priv fn Demo.here(d: Demo, t: Thing, f: u64, s: core.Shift, w: f64, h: f64, u: f
     }
     let big = s.scale()
     let turn = p.turn.to_f64()
-    let (co, si) = (std.f64.cos(turn), std.f64.sin(turn))
-    // The box's middle, which needn't be the point that was followed.
-    let (mx, my) = ((p.r - p.l).to_f64() / 2.0, (p.b - p.t).to_f64() / 2.0)
-    let (x, y) = s.of(p.x.to_f64() + mx * co - my * si, p.y.to_f64() + mx * si + my * co)
+    let (mx, my) = p.middle()
+    let (x, y) = s.of(mx, my)
     let (px, py) = s.of(p.x.to_f64(), p.y.to_f64())
     let all = s.turn() + turn
     let hw = std.num.max((p.l + p.r).to_f64() / 2.0 * big * k.size + 5.0 * u, 11.0 * u)
@@ -220,38 +224,8 @@ priv fn Demo.here(d: Demo, t: Thing, f: u64, s: core.Shift, w: f64, h: f64, u: f
 /// How many pixels a length of one is on a finished frame of this size.
 priv fn unit(w: u64, h: u64) -> f64 { std.num.min(w, h).to_f64() / 1080.0 }
 
-/// The small pictures of this frame. Their sizes and corners are even.
-pub fn Demo.tiles(d: Demo, f: u64, s: core.Shift, w: u64, h: u64) -> Vec<Tile> {
-    let out: Vec<Tile> = []
-    if d.flair.closer is .None { return out }
-    let u = unit(w, h)
-    let side = (std.num.min(w, h).to_f64() * 0.21).to_u64() / 2 * 2
-    let gap = (18.0 * u).to_u64() / 2 * 2
-    let foot = d.foot(h.to_f64(), u)
-    let y = (24.0 * u).to_u64() / 2 * 2
-    for i in 0..d.things.len() {
-        let .Some(p) = d.things[i].at(f) else { continue }
-        let .Some(q) = d.here(d.things[i], f, s, w.to_f64(), h.to_f64(), u) else { continue }
-        if !q.in_ || (y + side).to_f64() > foot || d.things[i].tool is .Picture || !d.things[i].seen_near(f, (d.fps * 0.15).to_u64()) { continue }
-        // As near as its size asks for, over a while, so that the picture doesn't pump.
-        let (sum, n): (f64, f64) = (0.0, 0.0)
-        let most = (d.fps * 0.4).to_u64()
-        for g in (if f > most { f - most } else { 0 })..f + most + 1 { if d.things[i].at(g) is .Some(o) { sum += std.num.max((o.l + o.r).to_f64(), (o.t + o.b).to_f64()) / 2.0; n += 1.0 } }
-        let reach = std.num.max(sum / std.num.max(n, 1.0) * 1.7, 42.0)
-        let k = side.to_f64() / 2.0 / reach
-        let (mx, my) = (p.x.to_f64() + (p.r - p.l).to_f64() / 2.0, p.y.to_f64() + (p.b - p.t).to_f64() / 2.0)
-        let x = if d.flair.closer is .Left { gap } else { (w - gap - side) / 2 * 2 }
-        out.push(Tile { x, y, w: side, h: side, view: core.Shift { a: k, b: 0.0, x: side.to_f64() / 2.0 - mx * k, y: side.to_f64() / 2.0 - my * k }, thing: i })
-        y += side + gap
-    }
-    out
-}
-
-/// Was it really seen on `f`, or at most `n` frames away? Otherwise something is in front of it.
-priv fn Thing.seen_near(t: Thing, f: u64, n: u64) -> bool { for g in (if f > n { f - n } else { 0 })..f + n + 1 { if t.at(g) is .Some(p) && p.is == 2u8 { return true } }; false }
-
 /// Where the bars at the bottom begin.
-priv fn Demo.foot(d: Demo, h: f64, u: f64) -> f64 { h - (match d.flair.bars { .None => 24.0, .Thin => 44.0 + d.rows.len().to_f64() * 7.0, .Named => 48.0 + d.rows.len().to_f64() * 17.0 }) * u }
+fn Demo.foot(d: Demo, h: f64, u: f64) -> f64 { h - (match d.flair.bars { .None => 24.0, .Thin => 44.0 + d.rows.len().to_f64() * 7.0, .Named => 48.0 + d.rows.len().to_f64() * 17.0 }) * u }
 
 /// Everything on frame `f` of the video, for a finished one of `w` x `h`.
 pub fn Demo.show(d: Demo, f: u64, shift: core.Shift, w: u64, h: u64, font: Font) -> Scene {
@@ -261,28 +235,33 @@ pub fn Demo.show(d: Demo, f: u64, shift: core.Shift, w: u64, h: u64, font: Font)
     let (fw, fh) = (w.to_f64(), h.to_f64())
     let all: Vec<(u64, Here)> = []
     for i in 0..d.things.len() { if d.here(d.things[i], f, shift, fw, fh, u) is .Some(q) { all.push((i, q)) } }
-    let tiles = d.tiles(f, shift, w, h)
+    let tiles = d.tiles(f, w, h)
     let ink: fn(Demo, u64) -> u32 = { d, i => if d.flair.ink != 0u32 { d.flair.ink } else if d.things[i].row < d.rows.len() { d.rows[d.things[i].row].1 } else { 0xFFFFFF } }
     if k.dim > 0.0 {
         for a in all { let q = a.1; if q.in_ { let grow = 1.0 + (1.0 - q.near) * 1.2; s.holes.push(Item { what: .Frame, x: q.x, y: q.y, c: q.c, s: q.s, w: q.w * grow, h: q.h * grow, round: d.rounded(q, u), glow: 26.0 * u, solid: q.solid }) } }
-        for t in tiles { s.holes.push(Item { what: .Frame, x: t.x.to_f64() + t.w.to_f64() / 2.0, y: t.y.to_f64() + t.h.to_f64() / 2.0, w: t.w.to_f64() / 2.0, h: t.h.to_f64() / 2.0, glow: 1.0 }) }
+        for t in tiles { s.holes.push(Item { what: .Frame, x: t.x.to_f64() + t.w.to_f64() / 2.0, y: t.y.to_f64() + t.h.to_f64() / 2.0, w: t.w.to_f64() / 2.0, h: t.h.to_f64() / 2.0, glow: 1.0, solid: t.solid }) }
         s.items.push(Item { what: .Shade, x: 0.0, y: 0.0, colour: 0x000000, solid: k.dim, x1: w, y1: h })
     }
     if !(k.trail is .None) { for i in 0..d.things.len() { d.trail(mut s, i, f, shift, u, ink(d, i)) } }
     for a in all { if a.1.in_ { d.sign(mut s, a.1, d.things[a.0].tool, u, ink(d, a.0), f) } }
     d.foot_bars(mut s, font, f, u)
     d.names(mut s, font, f, u)
+    for t in tiles { s.taken.push((t.x.to_f64(), t.y.to_f64(), t.w.to_f64(), t.h.to_f64())) }
+    if !(k.tag is .None) { for a in all { if a.1.in_ { d.tag(mut s, font, a.1, d.things[a.0], f, u, ink(d, a.0)) } } }
     for t in tiles {
         let (x, y, c) = (t.x.to_f64(), t.y.to_f64(), ink(d, t.thing))
         let side = t.w.to_f64()
-        s.add(Item { what: .Frame, x: x + side / 2.0, y: y + side / 2.0, w: side / 2.0, h: side / 2.0, thick: std.num.max(3.0 * u, 1.0), colour: c })
+        let bright = t.solid * (1.0 - t.dark * 0.8)
+        // Nothing else is drawn over it.
+        s.items.push(Item { what: .Clear, x, y, solid: t.solid, x0: t.x, y0: t.y, x1: t.x + t.w, y1: t.y + t.h })
+        s.add(Item { what: .Frame, x: x + side / 2.0, y: y + side / 2.0, w: side / 2.0, h: side / 2.0, colour: 0x000000, solid: t.solid * t.dark })
+        s.add(Item { what: .Frame, x: x + side / 2.0, y: y + side / 2.0, w: side / 2.0, h: side / 2.0, thick: std.num.max(3.0 * u, 1.0), colour: c, solid: bright })
         let size = 17.0 * u
         let name = font.fit(d.things[t.thing].name, size, side - 16.0 * u)
-        s.slab(x, y + side - 28.0 * u, font.wide(name, size) + 16.0 * u, 28.0 * u, 0.0, c, 1.0)
-        let _ = s.words(font, name, x + 8.0 * u, y + side - 8.5 * u, size, reads_on(c), 1.0)
-        s.taken.push((x, y, side, side))
+        s.slab(x, y + side - 28.0 * u, font.wide(name, size) + 16.0 * u, 28.0 * u, 0.0, c, bright)
+        let _ = s.words(font, name, x + 8.0 * u, y + side - 8.5 * u, size, reads_on(c), bright)
     }
-    for a in all { if a.1.in_ { if !(k.tag is .None) { d.tag(mut s, font, a.1, d.things[a.0], f, u, ink(d, a.0)) } } else if k.arrows && d.things[a.0].at(f) is .Some(_) { d.arrow(mut s, font, a.1, d.things[a.0].name, u, ink(d, a.0)) } }
+    for a in all { if !a.1.in_ && k.arrows && d.things[a.0].at(f) is .Some(_) { d.arrow(mut s, font, a.1, d.things[a.0].name, u, ink(d, a.0)) } }
     if k.badge { let size = 19.0 * u; let text = "Tracked with trackertools"; let _ = s.words(font, text, (fw - font.wide(text, size)) / 2.0, 38.0 * u, size, 0xFFFFFF, 0.85, 2.5 * u) }
     s
 }
@@ -478,7 +457,10 @@ priv fn Demo.arrow(d: Demo, mut s: Scene, font: Font, q: Here, name: str, u: f64
     let (dx, dy) = (q.px - mx, q.py - my)
     let far = std.f64.sqrt(dx * dx + dy * dy)
     if far < 1.0 { return }
-    let part = std.num.min((mx - edge) / std.num.max(std.f64.abs(dx), 0.001), (my - edge) / std.num.max(std.f64.abs(dy), 0.001))
+    // Beside the close-ups, not on them.
+    let (side, gap, _) = d.sizes(s.w, s.h)
+    let column = if (d.flair.closer is .Right && dx > 0.0) || (d.flair.closer is .Left && dx < 0.0) { (side + gap).to_f64() } else { 0.0 }
+    let part = std.num.min((mx - edge - column) / std.num.max(std.f64.abs(dx), 0.001), (my - edge) / std.num.max(std.f64.abs(dy), 0.001))
     let (x, y) = (mx + dx * part, my + dy * part)
     let (c, n) = (dx / far, dy / far)
     let r = 15.0 * u
@@ -588,6 +570,7 @@ priv fn Scene.rows(s: Scene, font: Font, part: Part, from: u64, mut out: [u8]) {
         let in_h = m.h - std.num.max(m.round, m.thick) - m.glow - 2.0
         for y in y0..std.num.max(y1, y0) {
             let p = (y - part.y - from) * line
+            if m.what is .Clear { for i in x0 - part.x..x1 - part.x { out[p + i * 4 + 3] = (out[p + i * 4 + 3].to_f32() * (1.0f32 - solid) + 0.5f32).to_u8() }; continue }
             let dy = y.to_f64() + 0.5 - m.y
             if m.what is .Way || m.what is .Shade {
                 row = Vec.filled<f32>(x1 - x0, if m.what is .Way { 0.0f32 } else { 1.0f32 })
@@ -738,25 +721,4 @@ fn Font.fit(f: Font, text: str, size: f64, most: f64) -> str {
     let low = f.px[p + g.w].to_f64() * (1.0 - fx) + f.px[p + g.w + 1].to_f64() * fx
     let d = (128.0 - (top + (low - top) * fy)) / 127.0 * REACH * k - more
     std.num.clamp(0.5 - d, 0.0, 1.0).to_f32()
-}
-
-// ---- the small pictures
-
-/// Draws the video's picture into each tile of a finished one. `got`: cut as `from`, `px`: cut as `to`.
-fn lay_tiles(tiles: [Tile], got: [u8], from: Cut, to: Cut, wide: u64, high: u64, mut px: [u8]) needs { std.tasks.Tasks } {
-    for t in tiles {
-        let cut = Cut { w: t.w, h: t.h, ..to }
-        let small: Vec<u8> = Vec.filled(cut.size(), 0u8)
-        warp(got, from, cut, t.view, wide, high, mut small)
-        for k in 0..3u64 {
-            let (w, h) = cut.plane(k)
-            let (all, _) = to.plane(k)
-            let (x, y) = (if k > 0 && to.half_w { t.x / 2 } else { t.x }, if k > 0 && to.half_h { t.y / 2 } else { t.y })
-            let n = w * to.each()
-            for j in 0..h {
-                let (a, b) = (to.at(k) + ((y + j) * all + x) * to.each(), cut.at(k) + j * n)
-                for i in 0..n { px[a + i] = small[b + i] }
-            }
-        }
-    }
 }
