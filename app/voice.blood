@@ -81,9 +81,9 @@ pub fn speak(desk: std.sync.Mutex<Desk>, quiet: Option<str>) needs { win.Os, std
                 }
             }
             if now.left == 0 && old.left == 0 { idle += 1 }
-            // Silence is kept up for a second, so the next slice starts at once.
+            // Silence is kept up for a while, so the next slice starts at once.
             let peak: f64 = 0.0
-            if idle < 400 {
+            if idle < win.HUSH {
                 for _ in 0..8u64 {
                     if !s.wants() { break }
                     for i in 0..mix.len() { mix[i] = 0.0 }

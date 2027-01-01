@@ -35,8 +35,9 @@ fn Board.put(mut b: Board, p: Part, move s: Step) { match p { .Film => { b.film 
 /// The first thing asked for is done.
 fn Board.asked(mut b: Board) { let _ = b.ask.remove(0) catch { std.NotFound { .. } => return } }
 
-/// Asks for a part, unless it is there or on its way.
+/// Asks for a part, unless it is there or on its way, or isn't made for this computer.
 pub fn Board.want(mut b: Board, p: Part) {
+    if p is .Dots && !track.made() { return }
     if b.step(p).busy() || b.step(p) is .Ready || b.ask.contains(p) { return }
     b.ask.push(p)
     b.put(p, .Waiting)

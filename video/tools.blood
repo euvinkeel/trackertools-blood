@@ -4,20 +4,21 @@ namespace video
 @derive(Eq)
 pub struct Tools { pub ffmpeg: str, pub ffprobe: str }
 
-/// Looks in `TT_FFMPEG`, then every folder on PATH, then where the app puts its own, in its data folder `root`, and where the Rust app did. Chocolatey puts small launchers on PATH, so its real programs are tried first. `TT_FFMPEG=none` finds only the app's own, for tests.
+/// Looks in `TT_FFMPEG`, then every folder on PATH, on a Mac also where Homebrew and others put programs, because an app opened from the Finder isn't told of those, then where the app puts its own, in its data folder `root`, and where the Rust app did. Chocolatey puts small launchers on PATH, so its real programs are tried first. `TT_FFMPEG=none` finds only the app's own, for tests.
 pub fn find_tools(root: str) -> Option<Tools> needs { std.sys.Env, std.sys.Fs } {
     let places: Vec<str> = []
     let said = std.sys.Env.var("TT_FFMPEG") ?? ""
     if said != "none" {
         if !said.is_empty() { places.push(said.clone()) }
         if std.sys.Env.var("ChocolateyInstall") is .Some(p) { places.push("$p/lib/ffmpeg/tools/ffmpeg/bin") }
-        if std.sys.Env.var("PATH") is .Some(p) { for d in p.split(";") { if !d.is_empty() { places.push(d.clone()) } } }
+        if std.sys.Env.var("PATH") is .Some(p) { for d in p.split(if core.on_mac() { ":" } else { ";" }) { if !d.is_empty() { places.push(d.clone()) } } }
+        if core.on_mac() { places.push("/opt/homebrew/bin"); places.push("/usr/local/bin") }
     }
     places.push("$root/ffmpeg/bin")
     if said != "none" && std.sys.Env.var("LOCALAPPDATA") is .Some(p) { places.push("$p/trackertools/ffmpeg") }
     for d in places {
-        let ffmpeg = "$d/ffmpeg.exe"
-        let ffprobe = "$d/ffprobe.exe"
+        let ffmpeg = "$d/${core.program("ffmpeg")}"
+        let ffprobe = "$d/${core.program("ffprobe")}"
         if there(ffmpeg) && there(ffprobe) { return .Some(Tools { ffmpeg, ffprobe }) }
     }
     .None

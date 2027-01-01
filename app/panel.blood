@@ -103,10 +103,10 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     rule(mut v, "r3", long)
 
     group(mut v, "motion", "Motion")
-    action(mut v, "copy", "Copy for Blender", "Ctrl+C", long, .Copy)
+    action(mut v, "copy", "Copy for Blender", core.with_key("C"), long, .Copy)
     action(mut v, "premiere", "Save for Premiere", "", long, .Premiere)
     action(mut v, "save", "Save JSON", "", long, .Save)
-    action(mut v, "reveal", "Show in folder", "", long, .Reveal)
+    action(mut v, "reveal", core.show_words(), "", long, .Reveal)
     rule(mut v, "r4", long)
     let red = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), hover_bg: .Some(ui.Color.srgb(74u8, 32u8, 34u8, 1.0)), ..bare() })
     v.row("delete", ui.Box { style: red, w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>

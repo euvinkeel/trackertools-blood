@@ -61,7 +61,7 @@ pub fn Store.open_file(root: str, file: str, video: str, now: u64, who: str) -> 
             // Said once: the file is written again with the new size.
             if why is .None && head.size > 0 && long(video) != head.size { why = .Some("${name_of(video)} isn't the same size as before. If it is another video, the tracks won't fit.") }
         }
-        _ => { held = true; why = .Some("$name ${if there(file) { "can't be read" } else { "isn't there any more" }}. This is your work as it was kept on this computer. Ctrl+S writes the file again.") }
+        _ => { held = true; why = .Some("$name ${if there(file) { "can't be read" } else { "isn't there any more" }}. This is your work as it was kept on this computer. ${core.with_key("S")} writes the file again.") }
     }
     let stored = if project_in(dir) is .Some(p) { p.video } else { "" }
     let (s, p, trouble) = go_on(dir, video, now, who, !new)

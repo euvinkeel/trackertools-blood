@@ -26,7 +26,7 @@ pub fn sign_out(dir: str, id: str) needs { std.sys.Fs } {
     for at in ["$id.json", ".$id.alive.lock"] { try { std.sys.Fs.remove("$dir/with/$at")? } catch { std.sys.IoError { .. } => {} } }
 }
 
-/// Kept by an agent as long as it is here. If its program is stopped, Windows lets go of it, and the others know that it is gone.
+/// Kept by an agent as long as it is here. If its program is stopped, the system lets go of it, and the others know that it is gone.
 pub fn hold(dir: str, id: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } {
     if dir.is_empty() || id.is_empty() { return .None }
     try { std.sys.Fs.make_dir_all("$dir/with")?; .Some(std.sys.Fs.lock_path_within("$dir/with/$id.alive", std.time.Duration { ns: 300_000_000 })?) } catch { std.sys.IoError { .. } => .None }

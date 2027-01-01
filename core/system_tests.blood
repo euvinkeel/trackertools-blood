@@ -1,0 +1,7 @@
+namespace core
+
+test "names and paths are as the system writes them" {
+    if on_mac() { assert program("ffmpeg") == "ffmpeg" && with_key("Z") == "Cmd+Z" && ours("/a/b\\c") == "/a/b\\c" && theirs("/a/b") == "/a/b" }
+    else { assert program("ffmpeg") == "ffmpeg.exe" && with_key("Z") == "Ctrl+Z" && ours("C:\\a\\b") == "C:/a/b" && theirs("C:/a/b") == "C:\\a\\b" }
+    assert folder("/a/b c/d.mp4") == "/a/b c/" && folder("d.mp4") == ""
+}

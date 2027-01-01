@@ -18,6 +18,7 @@ fn set_up(call: mcp.Tool.Call, box: std.sync.Mutex<kit.Board>, root: str) -> mcp
 
 priv fn stands(s: kit.Step, p: kit.Part) -> str {
     match s {
+        .Missing if p is .Dots && !track.made() => "not made for a Mac yet. Patterns, points and images work without it."
         .Missing => "not installed. It is a ${kit.mb(kit.part_size(p))} MB download."
         .Waiting => "waiting for its turn."
         .Getting { got, of } => "downloading, ${kit.mb(got)} of ${kit.mb(of)} MB."

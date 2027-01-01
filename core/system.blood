@@ -1,0 +1,27 @@
+/// What Windows and a Mac call differently. Everything else in the app is the same on both.
+namespace core
+
+/// Is this the app for a Mac? Known when it is built.
+pub fn on_mac() -> bool { std.os.target() is .MacOs }
+
+/// A program's file name: `ffmpeg.exe` on Windows, `ffmpeg` on a Mac.
+pub fn program(name: str) -> str { "$name${std.os.EXE_SUFFIX}" }
+
+/// The key that goes with letters, as `Ctrl+Z`. The UI calls it `cmd` on both.
+pub fn with_key(key: str) -> str { "${if on_mac() { "Cmd" } else { "Ctrl" }}+$key" }
+
+/// What the button is called that shows a file where it lies.
+pub fn show_words() -> str { if on_mac() { "Show in Finder" } else { "Show in folder" } }
+
+/// A path as the app keeps it, with `/`. On a Mac `\` may be a part of a name.
+pub fn ours(path: str) -> str { if on_mac() { path.clone() } else { path.replace("\\", "/") } }
+
+/// A path as people and other programs there write it.
+pub fn theirs(path: str) -> str { if on_mac() { path.clone() } else { path.replace("/", "\\") } }
+
+/// The folder a file is in, with the `/` at its end, or "".
+pub fn folder(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == 47u8 { cut = i + 1 } }
+    path[0..cut].clone()
+}

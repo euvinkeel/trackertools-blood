@@ -64,6 +64,7 @@ priv fn engine(a: App, mut v: ui.View<Msg>, long: f64) {
     let room: ui.Sizing = .Fixed { pt: long.to_f32() }
     match a.paint.state {
         .Missing { .. } if a.kit.dots.busy() => { v.text_box("why", "CoTracker is being set up. You can go on working.", room, .Hug, words(mut v, SOFT)); v.text_box("how", step_words(a.kit.dots, .Dots), room, .Hug, words(mut v, FAINT)); progress(mut v, "far", long, a.kit.dots); return }
+        .Missing { .. } if !track.made() => { v.text_box("why", track.NOT_MADE, room, .Hug, words(mut v, SOFT)); return }
         .Missing { size } => {
             if a.kit.dots is .Broken { why } { v.text_box("broken", why, room, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
             v.text_box("why", "Paint is tracked by CoTracker, on this computer's own graphics card. It has to be downloaded once.", room, .Hug, words(mut v, SOFT))

@@ -12,6 +12,12 @@ pub fn version() -> str {
 
 priv const ALL_KEYS: str = "## Video\nSpace: Play and stop\nJ  K  L: Play back, stop, play forward\nLeft  Right: One frame. With Shift, ten\nHome  End: First and last frame\nQ  E: Slower and faster\nI  O: In and out points\nWheel: Zoom the picture\nMiddle drag: Move the picture\n## Tools\nV: Select\nS: Sketch\nP: Paint\nT: Pattern\nG: Jev\nD: Point\nN: Note for your agent\nM: Media\n[  ]: Brush size\nShift+draw: Start another one\n## Objects\nTab: Go inside\nShift+Tab: Out again\nF2: Rename\nDelete: Delete\nEscape: Put the tool away, then select nothing, then go out\n## Timeline\nDrag the ruler: Scrub\nWheel: Zoom\nShift+wheel: Move along\nCtrl+wheel: Move through the tracks\n## Everything\nCtrl+O: Open. Or drop the file on the window\nCtrl+S: Save. With Shift, save as\nCtrl+Z  Ctrl+Y: Undo and redo\nCtrl+C: Copy the motion for Blender\nF1: This card"
 
+/// The same as they are on a Mac, where small keyboards reach some with fn.
+priv fn keys_here() -> str {
+    if !core.on_mac() { return ALL_KEYS }
+    ALL_KEYS.replace("Ctrl", "Cmd").replace("Home  End", "fn+Left  Right").replace("F1:", "fn+F1:").replace("F2:", "fn+F2:").replace("Middle drag: Move the picture", "Middle drag: Move the picture\nTwo fingers: Move the picture. With Cmd, zoom").replace("Shift+wheel:", "Two fingers: Move along, or up and down to zoom\nShift+wheel:")
+}
+
 /// The card, over everything else, which is darker and out of reach meanwhile.
 priv fn about(a: App, mut v: ui.View<Msg>) {
     let wide = std.num.min(560.0, a.vw - 32.0)
@@ -67,7 +73,7 @@ priv fn news(mut v: ui.View<Msg>, long: f64) {
 
 priv fn all_keys(mut v: ui.View<Msg>, long: f64) {
     let i: u64 = 0
-    for line in ALL_KEYS.lines() {
+    for line in keys_here().lines() {
         i += 1
         if line.starts_with("## ") {
             v.row_ix(i, ui.Box { w: .Hug, h: .Hug, pad: at_pad(0.0, if i == 1 { 0.0 } else { 10.0 }) }) { mut v => group(mut v, "part", line[3..line.len()].clone()) }

@@ -1,4 +1,4 @@
-/// The one file that is given away holds the other programs too. After the app itself come their bytes, then a list, a line for each: its size, its sum and its name; then a last line of 32 bytes with the list's length. `tools/pack` puts it together.
+/// The one file that is given away holds the other programs too. After the app itself come their bytes, then a list, a line for each: its size, its sum and its name; then a last line of 32 bytes with the list's length. `tools/pack` puts it together. On a Mac an app is a folder, and a program that is signed can't have anything after it, so the same bytes are a file of their own in there.
 namespace kit
 
 priv const TAIL: u64 = 32
@@ -30,9 +30,12 @@ fn packed(bytes: [u8]) -> Option<(Vec<Packed>, str)> {
     .Some((move out, list))
 }
 
+/// Where the parts are in the app whose program is `own`.
+fn parts_of(own: str) -> str { if core.on_mac() { "${core.folder(own)}../Resources/parts" } else { own.clone() } }
+
 /// Puts what came inside the app `own` into the data folder's `program`, unless it is there already. What went wrong, if something did.
 pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
-    let bytes = std.sys.Fs.read(own) catch { std.sys.IoError { .. } => return .None }
+    let bytes = std.sys.Fs.read(parts_of(own)) catch { std.sys.IoError { .. } => return .None }
     let .Some((files, list)) = packed(bytes) else { return .None }
     let dir = "$root/program"
     let bad = Option<str>.Some("Can't write to $dir. Close other trackertools windows and AI programs that use it, and start again.")
@@ -44,9 +47,7 @@ pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Cl
             let at = "$dir/${f.name}"
             let piece = bytes[f.from..f.from + f.size]
             if std.enc.hex_32(std.crypto.sha256(piece)) != f.sum { return .Some("This copy of trackertools is damaged. Get it again.") }
-            let cut: u64 = 0
-            for i in 0..at.len() { if at.byte(i) == 47u8 { cut = i } }
-            try { std.sys.Fs.make_dir_all(at[0..cut])? } catch { std.sys.IoError { .. } => return bad }
+            try { std.sys.Fs.make_dir_all(core.folder(at))? } catch { std.sys.IoError { .. } => return bad }
             // A program that is running can't be written over, but it can be renamed.
             if !written(at, piece) {
                 try { std.sys.Fs.rename(at, "$at.old-${std.sys.Clock.wall().ns / 1_000_000}")? } catch { std.sys.IoError { .. } => return bad }
@@ -60,7 +61,19 @@ pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Cl
     .None
 }
 
-priv fn written(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } { try { std.sys.Fs.write_atomic(path, bytes)?; true } catch { std.sys.IoError { .. } => false } }
+priv fn written(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    if !core.on_mac() { return try { std.sys.Fs.write_atomic(path, bytes)?; true } catch { std.sys.IoError { .. } => false } }
+    // A Mac runs only what is marked as a program, so each part is.
+    try {
+        let new = "$path.new"
+        if video.there(new) { std.sys.Fs.remove(new)? }
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(new), .CreateNew, 0o755)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.rename(new, path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
 
 /// Programs an earlier start had to rename. One that still runs stays for now.
 priv fn sweep(dir: str) needs { std.sys.Fs } {

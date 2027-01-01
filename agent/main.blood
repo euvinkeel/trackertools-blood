@@ -13,7 +13,7 @@ pub fn main() -> u8 {
         defer { let _ = std.sync.Mutex.into_inner(move box) }
         try {
             let config = mcp.Session.Config.new("trackertools", "0.1.0")
-            config.instructions = .Some(ABOUT)
+            config.instructions = .Some(if track.made() { ABOUT } else { "$ABOUT\n\n${track.NOT_MADE} Use patterns and points." })
             let session = mcp.Session.new(move config, mcp.Catalog.new(tools: hands()?)?)?
             let runner = mcp.stdio.Runner.new()
             let desk = Desk { root: root.clone() }
@@ -115,7 +115,7 @@ priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening need
     let a: File = call.decode<File>() catch { bad => return .Failed { why: bad.format() } }
     let root = old.root.clone()
     let wish = short(a.name ?? "", NAME)
-    let path = a.path.replace("\\", "/")
+    let path = core.ours(a.path)
     let file = if store.is_file(path) { path.clone() } else { "" }
     if !file.is_empty() {
         match store.look_at(root, file) {

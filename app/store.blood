@@ -121,8 +121,8 @@ priv fn App.told_of(mut a: App, move said: Answer, mut s: store.Store, board: st
             a.doc.wait = std.num.max(CALM, 20 * took)
             match what {
                 .Written | .Same => { a.doc.failed = .None; a.doc.tries = 0; if must { if s.held { a.trouble = .None }; s.held = false; a.wrote_to("Saved $name", a.doc.file.clone()) } }
-                .Changed => { s.held = true; a.trouble = .Some("$name was changed by another program. Ctrl+S writes over it, Save as keeps both.") }
-                .Gone => { s.held = true; a.trouble = .Some("$name isn't there any more. Your work is kept on this computer, and Ctrl+S writes the file again.") }
+                .Changed => { s.held = true; a.trouble = .Some("$name was changed by another program. ${core.with_key("S")} writes over it, Save as keeps both.") }
+                .Gone => { s.held = true; a.trouble = .Some("$name isn't there any more. Your work is kept on this computer, and ${core.with_key("S")} writes the file again.") }
                 .Failed => {
                     // A file can be in use for a moment, so once isn't worth a word.
                     a.doc.tries += 1
@@ -188,9 +188,9 @@ fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Op
         .Ask { video } => {
             let name = store.name_of(video)
             match p.pick("Video", win.VIDEOS, "Where is $name?") {
-                .Chosen { path: found } => .Some(Going { video: found.replace("\\", "/"), file: path.clone() })
+                .Chosen { path: found } => .Some(Going { video: core.ours(found), file: path.clone() })
                 .Cancelled => { a.trouble = .Some("$name isn't at its old place, nor beside ${store.name_of(path)}."); .None }
-                .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code)."); .None }
+                .Failed { code } => { a.trouble = .Some("The file picker couldn't be opened (error $code)."); .None }
             }
         }
     }
@@ -200,12 +200,12 @@ fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Op
 fn App.ask_new(mut a: App, mut p: Puppet) needs { std.sys.Fs, win.Os } {
     match p.pick_new("Project", "*${store.ENDING}", a.new_file()) {
         .Chosen { path } => {
-            let file = path.replace("\\", "/")
-            // Windows only asked about the name as it was typed.
+            let file = core.ours(path)
+            // The picker only asked about the name as it was typed.
             if !store.is_file(file) { file.push(store.ENDING); if !p.on && (std.sys.Fs.exists(file) ?? false) && !win.replace("${store.name_of(file)} is there already. Replace it?") { return } }
             if store.same_file(file, a.doc.file) { a.doc.asked = true } else { a.doc.to = file }
         }
         .Cancelled => {}
-        .Failed { code } => { a.trouble = .Some("Windows couldn't ask for a name (error $code).") }
+        .Failed { code } => { a.trouble = .Some("The name couldn't be asked for (error $code).") }
     }
 }

@@ -44,7 +44,7 @@ fn listed(toml: bool, text: str) -> bool {
 }
 
 /// A path as both TOML and JSON write it.
-priv fn quoted(path: str) -> str { std.json.encode(path.replace("/", "\\")) }
+priv fn quoted(path: str) -> str { std.json.encode(core.theirs(path)) }
 
 fn with_toml(text: str, mcp: str) -> str {
     let gap = if text.is_empty() { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
@@ -93,8 +93,7 @@ priv fn opening(text: str, inner: bool) -> Option<u64> {
 
 /// What to paste into any other agent, so that it connects itself and knows its way round.
 pub fn words_for_agents(mcp: str) -> str {
-    let path = mcp.replace("/", "\\")
-    let cut: u64 = 0
-    for i in 0..path.len() { if path.byte(i) == 92u8 { cut = i } }
-    "trackertools is a program on this computer that finds out where things are in a video, frame by frame. You can work in it yourself, over MCP.\n\n1. Add this MCP server, which talks over stdio and takes no arguments:\n   name: trackertools\n   command: $path\n   Codex: codex mcp add trackertools -- \"$path\"\n   Claude Code: claude mcp add trackertools -s user -- \"$path\"\n   Antigravity: in %USERPROFILE%\\.gemini\\config\\mcp_config.json, under \"mcpServers\": \"trackertools\": { \"command\": ${quoted(mcp)}, \"args\": [] }\n   Others: the same entry in their own MCP settings.\n2. Reload your MCP servers, or start again.\n3. Call setup to see that everything is installed, then open_video with the whole path of a video.\n\nRead ${path[0..cut]}\\AGENTS.md first. It tells how to work with it, step by step.\n"
+    let path = core.theirs(mcp)
+    let settings = if core.on_mac() { "~/.gemini/config/mcp_config.json" } else { "%USERPROFILE%\\.gemini\\config\\mcp_config.json" }
+    "trackertools is a program on this computer that finds out where things are in a video, frame by frame. You can work in it yourself, over MCP.\n\n1. Add this MCP server, which talks over stdio and takes no arguments:\n   name: trackertools\n   command: $path\n   Codex: codex mcp add trackertools -- \"$path\"\n   Claude Code: claude mcp add trackertools -s user -- \"$path\"\n   Antigravity: in $settings, under \"mcpServers\": \"trackertools\": { \"command\": ${quoted(mcp)}, \"args\": [] }\n   Others: the same entry in their own MCP settings.\n2. Reload your MCP servers, or start again.\n3. Call setup to see that everything is installed, then open_video with the whole path of a video.\n\nRead ${core.theirs(core.folder(mcp))}AGENTS.md first. It tells how to work with it, step by step.\n"
 }

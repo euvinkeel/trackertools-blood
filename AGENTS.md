@@ -6,7 +6,8 @@ Track things in videos. Read `docs/SPEC.md` first: it holds the owner's decision
 
 - **One project value.** Every edit is a command that turns one value into the next. No ECS.
 - **Pure first.** `core` takes time and bytes as arguments. No clock, file, process or window in it.
-- **`win` only calls Windows** and returns what it said. No C, no Rust.
+- **`win` only calls the system**, Windows or macOS (`win/mac.blood`), and returns what it said. No C, no Rust.
+- **One app for Windows and Macs.** What they call differently is in `core/system.blood` and `win`. Ask there instead of writing `.exe`, `\` or `Ctrl` elsewhere.
 - **Exact frames.** Frame `n` is entry `n` of `core.Frames`. A picture is shown only as the frame its own timestamp says it is.
 - **A failure becomes a test** before the fix.
 - **Say what was measured** and what was not.
@@ -23,9 +24,11 @@ Track things in videos. Read `docs/SPEC.md` first: it holds the owner's decision
 - What the owner would notice goes into `CHANGELOG.md`, in plain words, before a new exe is given out: a new version on top, or more lines under today's. Then run `tools/news`, which puts it into the app.
 - The file for Premiere (`core.for_premiere`) is what a friend's panel reads. Ask before changing it.
 - The text for Blender is agreed with the euvinvse add-on. Tell it before changing `core.for_blender`.
-- `tools/pack` builds all the programs and makes the one file to give away: `build/share/trackertools.exe`. A new file the app needs beside it goes there too.
-- `TT_FFMPEG=none` makes the app see only an FFmpeg of its own, and `TT_KIT_URL=http://…` gets every download from a server of yours. With those, a `TT_DATA_DIR` and a made-up `USERPROFILE`, this PC is like a new one. Without the made-up one, Connect would write into the owner's own Codex.
-- The app's data is in `%LOCALAPPDATA%\trackertools-blood`. It belongs to the owner: never delete or change it. Set `TT_DATA_DIR` for development runs.
+- `tools/pack` builds all the programs and makes the one file to give away: `build/share/trackertools.exe`, or on a Mac `build/share/trackertools.app` and a zip of it. A new file the app needs beside it goes there too.
+- `TT_FFMPEG=none` makes the app see only an FFmpeg of its own, and `TT_KIT_URL=http://…` gets every download from a server of yours. With those, a `TT_DATA_DIR` and a made-up `USERPROFILE`, this PC is like a new one. On a Mac it is `HOME`. Without the made-up one, Connect would write into the owner's own Codex.
+- From a Mac, `tools/blood build app.main --target x86_64-pc-windows-msvc --emit ir -o build/win-ir` shows that nothing of macOS is asked for on Windows. It can't run it. Functions for one system that are called back carry `@target(os: "macos")` or `"windows"`.
+- CoTracker doesn't run on a Mac yet: `track.made()` is false there.
+- The app's data is in `%LOCALAPPDATA%\trackertools-blood`, on a Mac in `~/Library/Application Support/trackertools-blood`. It belongs to the owner: never delete or change it. Set `TT_DATA_DIR` for development runs.
 - `%LOCALAPPDATA%\trackertools` belongs to the Rust app. Never touch it.
 - The app is built without a terminal. To read its self-check, redirect the output: `trackertools CLIP --check SHOTS 2>&1 | cat`.
-- On Windows, the UI calls the Ctrl key `cmd`, and `Runner.window_handle` is not a Windows handle.
+- The UI calls the Ctrl key on Windows `cmd`, and `Runner.window_handle` is not a Windows handle.

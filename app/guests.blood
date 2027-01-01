@@ -155,7 +155,7 @@ pub fn App.guest_on(mut a: App, what: Guesting) {
         .TakeBack { i } => {
             if i >= a.around.deeds.len() || !a.idle() { return }
             let d = try { a.around.deeds.remove(i)? } catch { std.NotFound { .. } => return }
-            if a.h_.put(store.merge(d.after, a.h_.now, d.before)) { a.note = "Taken back. Ctrl+Z brings it in again."; a.still_there() }
+            if a.h_.put(store.merge(d.after, a.h_.now, d.before)) { a.note = "Taken back. ${core.with_key("Z")} brings it in again."; a.still_there() }
             else { a.note = "There is nothing left of it to take back." }
         }
     }

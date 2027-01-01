@@ -1,6 +1,8 @@
 #!/bin/sh
 # Runs the pinned Blood. `tools/get-blood` installs it.
 here=$(cd "$(dirname "$0")/.." && pwd)
+# On a Mac, the SDK that belongs to the compiler in use: a newer one beside it may be too new for its linker.
+if [ -z "${SDKROOT:-}" ] && command -v xcrun >/dev/null; then SDKROOT=$(xcrun --sdk macosx --show-sdk-path) && export SDKROOT; fi
 for b in "$here/.toolchain/blood-0.0.28/bin/blood.exe" "$here/.toolchain/blood-0.0.28/blood"; do
   [ -x "$b" ] && BLOOD_TOOLCHAIN=local exec "$b" "$@"
 done

@@ -1,6 +1,7 @@
+/// What the app asks of the system it runs on. Here for Windows; `mac.blood` does the same on a Mac.
 namespace win
 
-/// The Windows functions this app calls.
+/// The functions this app calls: first those of Windows, then those of macOS.
 pub shareable extern service Os {
     fn wave_open(mut h: u64, device: u32, format: Format, callback: u64, user: u64, flags: u32) -> u32 = "waveOutOpen"
     fn wave_prepare(h: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
@@ -32,6 +33,33 @@ pub shareable extern service Os {
     fn place_of(path: u64) -> u64 = "ILCreateFromPathW"
     fn free_place(place: u64) = "ILFree"
     fn show_place(place: u64, count: u32, items: u64, flags: u32) -> u32 = "SHOpenFolderAndSelectItems"
+
+    @target(os: "macos") fn mac_block(n: u64, each: u64) -> u64 = "calloc"
+    @target(os: "macos") fn mac_unblock(at: u64) = "free"
+    @target(os: "macos") fn class(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    @target(os: "macos") fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    @target(os: "macos") fn send(to: u64, what: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    @target(os: "macos") fn event(class: u64, what: u64, kind: u64, x: f64, y: f64, keys: u64, time: f64, window: i64, context: u64, sort: u64, a: i64, b: i64) -> u64 = "objc_msgSend"
+    @target(os: "macos") fn pool() -> u64 = "objc_autoreleasePoolPush"
+    @target(os: "macos") fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    @target(os: "macos") fn class_of(it: u64) -> u64 = "object_getClass"
+    @target(os: "macos") fn teach(class: u64, what: u64, how: u64, kinds: std.ffi.CStr) -> bool = "class_addMethod"
+    @target(os: "macos") fn keep(it: u64, key: u64, what: u64, how: u64) = "objc_setAssociatedObject"
+    @target(os: "macos") fn kept(it: u64, key: u64) -> u64 = "objc_getAssociatedObject"
+    @target(os: "macos") fn disk(path: u64, out: u64) -> i32 = "statfs"
+    @target(os: "macos") fn queue_new(format: MacFormat, played: u64, mine: u64, loop_: u64, mode: u64, flags: u32, mut h: u64) -> i32 = "AudioQueueNewOutput"
+    @target(os: "macos") fn queue_block(h: u64, bytes: u32, mut b: u64) -> i32 = "AudioQueueAllocateBuffer"
+    @target(os: "macos") fn queue_give(h: u64, b: u64, packets: u32, which: u64, skip: u32, cut: u32, knobs: u32, set_: u64, from: u64, when: u64) -> i32 = "AudioQueueEnqueueBufferWithParameters"
+    @target(os: "macos") fn queue_time(h: u64, line: u64, when: u64, broke: u64) -> i32 = "AudioQueueGetCurrentTime"
+    @target(os: "macos") fn queue_start(h: u64, when: u64) -> i32 = "AudioQueueStart"
+    @target(os: "macos") fn queue_stop(h: u64, now: u8) -> i32 = "AudioQueueStop"
+    @target(os: "macos") fn queue_end(h: u64, now: u8) -> i32 = "AudioQueueDispose"
+    // Our own functions, as macOS calls them.
+    @target(os: "macos") @c_symbol("tt_mac_enter") fn mac_enter() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @target(os: "macos") @c_symbol("tt_mac_held") fn mac_held() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @target(os: "macos") @c_symbol("tt_mac_leave") fn mac_leave() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @target(os: "macos") @c_symbol("tt_mac_drop") fn mac_drop() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @target(os: "macos") @c_symbol("tt_mac_played") fn mac_played() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
 }
 
 /// WAVEFORMATEX, for 16-bit PCM.
@@ -48,8 +76,13 @@ pub shareable extern service Os {
     reserved: u64 = 0, reserved2: u32 = 0, flags_ex: u32 = 0
 }
 
-priv fn block(bytes: u64) -> u64 needs { Os } { Os.alloc(0, bytes, 0x3000, 4) }
-priv fn unblock(at: u64) needs { Os } { let _ = Os.release(at, 0, 0x8000) }
+/// Memory of our own, all zeros.
+priv fn block(bytes: u64) -> u64 needs { Os } { if std.os.target() is .MacOs { Os.mac_block(1, bytes) } else { Os.alloc(0, bytes, 0x3000, 4) } }
+priv fn unblock(at: u64) needs { Os } { if std.os.target() is .MacOs { Os.mac_unblock(at) } else { let _ = Os.release(at, 0, 0x8000) } }
+
+/// Asks for short waits to be exact while the program runs, and on a Mac not to be slowed down behind other windows.
+pub fn hurry() needs { Os } { if std.os.target() is .MacOs { mac_awake() } else { let _ = Os.timer_fine(1) } }
+pub fn rest() needs { Os } { if !(std.os.target() is .MacOs) { let _ = Os.timer_normal(1) } }
 
 priv fn wide(s: str) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
@@ -85,14 +118,15 @@ priv fn text_at(at: u64, most: u64) -> str needs { Os } {
 pub const VIDEOS: str = "*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.mxf;*.ts"
 pub const IMAGES: str = "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif"
 
-/// Asks for a file with the Windows file picker, in front of the window in use. `what` names the kind, `ends` lists its endings.
+/// Asks for a file with the system's file picker, in front of the window in use. `what` names the kind, `ends` lists its endings.
 pub fn pick(what: str, ends: str, title: str = "") -> Pick needs { Os } { ask_file(what, ends, title, "", false) }
 
-/// Asks where to save, starting at the path `name`. Windows asks before one that is there already is taken.
-pub fn pick_new(what: str, ends: str, name: str) -> Pick needs { Os } { ask_file(what, ends, "", name.replace("/", "\\"), true) }
+/// Asks where to save, starting at the path `name`. The system asks before one that is there already is taken.
+pub fn pick_new(what: str, ends: str, name: str) -> Pick needs { Os } { ask_file(what, ends, "", if std.os.target() is .MacOs { name } else { name.replace("/", "\\") }, true) }
 
 /// The dialog of both. The path has room for 16,000 letters, the kinds and the title for 8,000 each.
 priv fn ask_file(what: str, ends: str, title: str, name_: str, new: bool) -> Pick needs { Os } {
+    if std.os.target() is .MacOs { return mac_ask_file(ends, title, name_, new) }
     let at = block(65536)
     if at == 0 { return .Failed { code: 0 } }
     defer unblock(at)
@@ -116,6 +150,7 @@ priv fn ask_file(what: str, ends: str, title: str, name_: str, new: bool) -> Pic
 
 /// Tells that something went wrong, and asks whether to try again.
 pub fn retry(why: str) -> bool needs { Os } {
+    if std.os.target() is .MacOs { return mac_question(why, "Cancel", "Try again", true) }
     let at = block(65536)
     if at == 0 { return false }
     defer unblock(at)
@@ -127,6 +162,7 @@ pub fn retry(why: str) -> bool needs { Os } {
 
 /// Asks before a file is written over.
 pub fn replace(why: str) -> bool needs { Os } {
+    if std.os.target() is .MacOs { return mac_question(why, "Cancel", "Replace", false) }
     let at = block(65536)
     if at == 0 { return false }
     defer unblock(at)
@@ -138,6 +174,7 @@ pub fn replace(why: str) -> bool needs { Os } {
 
 /// Opens the folder a file is in, with the file selected. False if it isn't there. A folder window that is open already is used again.
 pub fn show_file(path: str) -> bool needs { Os } {
+    if std.os.target() is .MacOs { return mac_show(path) }
     let place = place_at(path)
     if place == 0 { return false }
     defer Os.free_place(place)
@@ -153,8 +190,9 @@ fn place_at(path: str) -> u64 needs { Os } {
     Os.place_of(at)
 }
 
-/// Free space on the drive holding `path`, in bytes. None if Windows won't say.
+/// Free space on the drive holding `path`, in bytes. None if the system won't say.
 pub fn free_space(path: str) -> Option<u64> needs { Os } {
+    if std.os.target() is .MacOs { return mac_free(path) }
     let at = block(65536)
     if at == 0 { return .None }
     defer unblock(at)
