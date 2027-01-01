@@ -1,0 +1,90 @@
+namespace find
+
+fn row(name: str, also: str, tags: Vec<str>, key: str) -> Row { Row { id: name.clone(), name: name.clone(), also: also.clone(), tags: tags.clone(), keys: if key.is_empty() { [] } else { [key.clone()] } } }
+
+/// A paint program's commands, with the words the search was made for.
+fn some() -> Vec<Row> {
+    [
+        row("Brush", "paint, draw", ["brush"], "B"), row("Undo", "take back", ["edit"], "Ctrl+Z"), row("Save", "write", ["file"], "Ctrl+S"), row("Save as", "save copy", ["file"], "Ctrl+Shift+S")
+        row("Remove", "delete layer, remove layer", ["layers"], "Delete"), row("New layer", "add layer", ["layers"], ""), row("Duplicate layer", "clone layer, copy layer", ["layers"], "")
+        row("Pick a colour", "eyedropper, colour picker", ["colour"], "P"), row("Paint only where there is paint", "alpha lock, lock transparent pixels", ["brush", "layers"], "")
+        row("More opacity", "increase opacity", ["brush"], ""), row("Less opacity", "transparent, decrease opacity", ["brush"], "")
+        row("Flip the brush: hard and soft side change places", "mirror brush", ["brush"], ""), row("Mirror the view", "flip view, flip canvas", ["view"], "")
+        row("Pressure curve", "stylus feel, sensitivity, tablet pressure", ["pen", "brush"], ""), row("New drawing", "new canvas, new image", ["file"], "Ctrl+N"), row("New drawing from the clipboard", "new from clipboard", ["file", "edit"], "")
+        row("Merge with the one below", "merge down", ["layers"], "Ctrl+E"), row("Recovery copies", "autosave, backup, crash", ["file"], ""), row("Interface size", "ui scale, dpi, text size", ["interface", "view"], "")
+        row("Only the canvas", "hide panels, full screen", ["view", "interface"], "Tab"), row("Select with a lasso", "freehand selection", ["select"], "L"), row("Back to the last brush", "toggle brush", ["brush"], "")
+    ]
+}
+
+test "what people type finds what they mean" {
+    let all = some()
+    let cases = [
+        ("undo", "Undo"), ("save", "Save"), ("save as", "Save as"), ("delete layer", "Remove"), ("eyedropper", "Pick a colour"), ("color picker", "Pick a colour")
+        ("alpha lock", "Paint only where there is paint"), ("less opacity", "Less opacity"), ("flip", "Flip the brush: hard and soft side change places"), ("flip view", "Mirror the view"), ("miror", "Mirror the view")
+        ("presure", "Pressure curve"), ("ndfc", "New drawing from the clipboard"), ("ctrl+e", "Merge with the one below"), ("autosave", "Recovery copies"), ("ui scale", "Interface size"), ("tab", "Only the canvas"), ("new layer", "New layer"), ("laso", "Select with a lasso")
+    ]
+    for c in cases {
+        let hits = search(all, c.0)
+        let found = if hits.is_empty() { "nothing" } else { all[hits[0].row].name.clone() }
+        assert "${c.0}: $found" == "${c.0}: ${c.1}"
+    }
+    assert search(all, "zebra").is_empty()
+    assert search(all, "undo zebra").is_empty()
+    assert search(all, " ").len() == all.len()
+}
+
+test "it shows why something was found" {
+    let all = some()
+    assert search(all, "delete layer")[0].via == "delete layer"
+    assert search(all, "und")[0].marks == [(0, 3)]
+    assert search(all, "undo")[0].via == ""
+}
+
+test "tags count what was found" {
+    let all = some()
+    let hits = search(all, "layer")
+    let n = counts(all, hits, ["layers", "file", "view"])
+    assert n[0] >= 3 && n[1] == 0 && n[2] == 0
+}
+
+fn start() -> Keys { Keys.parse([Chosen { id: "save", keys: ["Ctrl+S"] }, Chosen { id: "redo", keys: ["Ctrl+Y", "Ctrl+Shift+Z"] }, Chosen { id: "merge", keys: ["Ctrl+E"] }, Chosen { id: "bare", keys: [] }], "") }
+
+test "a key is the same however it is written" {
+    assert tidy("shift + ctrl+s") == "Ctrl+Shift+S"
+    assert tidy("f5") == "F5" && tidy("cmd+left") == "Ctrl+Left"
+    assert !same_key("Ctrl+S", "S")
+}
+
+test "a key has one owner" {
+    let k = start()
+    assert k.owner("ctrl+e", "save") == .Some("merge")
+    assert k.owner("ctrl+e", "merge") is .None
+    k.take("save", .Some("Ctrl+S"), "Ctrl+E")
+    assert k.of("save") == ["Ctrl+E"] && k.of("merge").is_empty()
+    assert k.changed("save") && k.changed("merge") && !k.changed("redo")
+    // Back again gives the other one nothing, and takes the key away from nobody but who has it.
+    k.reset("merge")
+    assert k.of("merge") == ["Ctrl+E"] && k.of("save").is_empty()
+    k.reset("save")
+    assert k.own.is_empty()
+}
+
+test "two commands swap their keys" {
+    let k = start()
+    k.swap("redo", "Ctrl+Y", "Ctrl+E")
+    assert k.of("redo") == ["Ctrl+E", "Ctrl+Shift+Z"] && k.of("merge") == ["Ctrl+Y"]
+    k.take("bare", .None, "b")
+    assert k.of("bare") == ["B"]
+    k.lose("bare", "B")
+    assert !k.changed("bare")
+}
+
+test "only the changes are kept, and unknown commands stay" {
+    let k = start()
+    k.lose("merge", "Ctrl+E")
+    assert k.text() == "merge\n"
+    let back = Keys.parse(k.first.clone(), "merge\nlater Ctrl+J\nbare Ctrl+S\n")
+    assert back.of("merge").is_empty() && back.of("bare") == ["Ctrl+S"]
+    assert back.of("save").is_empty()
+    assert back.text().contains("later Ctrl+J")
+}

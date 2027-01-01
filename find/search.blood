@@ -1,0 +1,170 @@
+/// The search box: words, other words for the same, first letters, slips of the finger, and keys.
+namespace find
+
+/// One thing that can be found. `also`: other words for it, with commas between them. The first tag is its home.
+@derive(Eq) pub struct Row { pub id: str, pub name: str, pub about: str = "", pub also: str = "", pub tags: Vec<str> = [], pub keys: Vec<str> = [] }
+
+/// A row that fits, by its number. `via` is the other word that fitted, if the name didn't. `marks`: which letters of the name fitted, from and up to.
+@derive(Eq) pub struct Hit { pub row: u64, pub score: f64, pub via: str, pub marks: Vec<(u64, u64)> }
+
+/// What a word of the search found in a row.
+priv struct Got { points: f64, via: str, mark: Option<(u64, u64)> }
+
+/// The rows that fit, best first. Nothing typed fits everything, in the order of the list.
+pub fn search(rows: [Row], typed: str) -> Vec<Hit> {
+    let all: Vec<Hit> = []
+    let asked = plain(typed.trim())
+    for i in 0..rows.len {
+        if asked.is_empty() { all.push(Hit { row: i, score: 0.0, via: "", marks: [] }); continue }
+        if fits(rows[i], i, asked) is .Some(h) { all.push(h) }
+    }
+    if asked.is_empty() { return all }
+    // By score, then the shorter name, then as they were.
+    for i in 1..all.len() {
+        let k = i
+        while k > 0 && ahead(rows, all[k], all[k - 1]) { let t = all[k].clone(); all[k] = all[k - 1].clone(); all[k - 1] = t; k -= 1 }
+    }
+    all
+}
+
+priv fn ahead(rows: [Row], a: Hit, b: Hit) -> bool {
+    if std.f64.abs(a.score - b.score) > 0.001 { return a.score > b.score }
+    let (x, y) = (rows[a.row].name.len(), rows[b.row].name.len())
+    if x != y { return x < y }
+    a.row < b.row
+}
+
+priv fn fits(r: Row, at: u64, asked: str) -> Option<Hit> {
+    // "ctrl+e" is a key and nothing else.
+    if asked.contains("+") && asked.len() > 1 {
+        for k in r.keys { if same_key(k, asked) { return .Some(Hit { row: at, score: 1000.0, via: k.clone(), marks: [] }) } }
+        return .None
+    }
+    let name = plain(r.name)
+    let long = pieces(name)
+    let need: Vec<str> = []
+    for p in pieces(asked) { let w = word(asked, p); if !small(w) { need.push(w) } }
+    if need.is_empty() { for p in pieces(asked) { need.push(word(asked, p)) } }
+    if need.is_empty() { return .None }
+    let first = firsts(name, long)
+    let sum = 0.0
+    let marks: Vec<(u64, u64)> = []
+    let via: str = ""
+    for w in need {
+        let g = best(r, name, long, first, w)
+        if g.points <= 0.0 { return .None }
+        sum += g.points
+        if g.mark is .Some(m) { marks.push(m) }
+        if !g.via.is_empty() { via = g.via.clone() }
+    }
+    let score = sum / need.len().to_f64()
+    for k in r.keys { if plain(k) == asked { score = std.num.max(score, 90.0) } }
+    if name == asked { score += 100.0 } else if name.starts_with(asked) { score += 50.0 }
+    for s in r.also.split(",") { if plain(s.trim()) == asked { score += 90.0; via = s.trim().clone(); break } }
+    .Some(Hit { row: at, score, via, marks })
+}
+
+/// The best that one word typed finds.
+priv fn best(r: Row, name: str, long: [(u64, u64)], first: str, w: str) -> Got {
+    let g = Got { points: 0.0, via: "", mark: .None }
+    for i in 0..long.len {
+        let p = long[i]
+        let have = word(name, p)
+        let lead = if i == 0 { 5.0 } else { 0.0 }
+        if have == w { better(mut g, 100.0 + lead, "", .Some(p)) }
+        else if have.starts_with(w) { better(mut g, 80.0 + lead, "", .Some((p.0, p.0 + w.len()))) }
+        else if w.len() >= 3 && place(have, w) is .Some(at) { better(mut g, 40.0, "", .Some((p.0 + at, p.0 + at + w.len()))) }
+        else if slip(have, w) { better(mut g, 35.0, "", .Some(p)) }
+    }
+    if first.len() >= 2 && first == w { better(mut g, 60.0, "", .None) }
+    for s in r.also.split(",") {
+        let other = plain(s.trim())
+        for p in pieces(other) {
+            let have = word(other, p)
+            if have == w { better(mut g, 70.0, s.trim(), .None) }
+            else if have.starts_with(w) { better(mut g, 55.0, s.trim(), .None) }
+            else if slip(have, w) { better(mut g, 25.0, s.trim(), .None) }
+        }
+    }
+    for t in r.tags { if plain(t).starts_with(w) { better(mut g, 30.0, "", .None) } }
+    for k in r.keys { if plain(k) == w { better(mut g, 90.0, k, .None) } }
+    let about = plain(r.about)
+    for p in pieces(about) { if word(about, p).starts_with(w) { better(mut g, 20.0, "", .None) } }
+    if g.points <= 0.0 && w.len() >= 3 && scattered(name, long, w) { better(mut g, 10.0, "", .None) }
+    g
+}
+
+priv fn better(mut g: Got, points: f64, via: str, mark: Option<(u64, u64)>) { if points > g.points { g.points = points; g.via = via.clone(); g.mark = mark } }
+
+/// Small letters, and "color" for "colour". Every letter keeps its place up to a "colour".
+pub fn plain(s: str) -> str { s.lower().replace("colour", "color") }
+
+priv fn small(w: str) -> bool { w == "a" || w == "an" || w == "the" || w == "of" || w == "to" || w == "or" || w == "and" }
+priv fn letter(b: u8) -> bool { (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b >= 128u8 }
+priv fn word(s: str, p: (u64, u64)) -> str { s[p.0..p.1].clone() }
+
+/// Where the words of `s` are, each from and up to.
+priv fn pieces(s: str) -> Vec<(u64, u64)> {
+    let all: Vec<(u64, u64)> = []
+    let b = std.bytes.of_str(s)
+    let from: Option<u64> = .None
+    for i in 0..b.len() {
+        if letter(b[i]) { if from is .None { from = .Some(i) } }
+        else if from is .Some(f) { all.push((f, i)); from = .None }
+    }
+    if from is .Some(f) { all.push((f, b.len())) }
+    all
+}
+
+/// "New drawing from the clipboard": ndfc.
+priv fn firsts(name: str, long: [(u64, u64)]) -> str {
+    let all = ""
+    for p in long { if !small(word(name, p)) && name.byte(p.0) < 128u8 { all = "$all${name[p.0..p.0 + 1]}" } }
+    all
+}
+
+priv fn place(have: str, w: str) -> Option<u64> {
+    let (a, b) = (std.bytes.of_str(have), std.bytes.of_str(w))
+    if b.len() > a.len() { return .None }
+    for i in 0..a.len() - b.len() + 1 { let same = true; for k in 0..b.len() { if a[i + k] != b[k] { same = false; break } }; if same { return .Some(i) } }
+    .None
+}
+
+/// One letter too many, missing or wrong, or two the wrong way round. The first letter has to be right. In short words only a missing one counts, or "laso" finds "last".
+priv fn slip(have: str, w: str) -> bool {
+    let (a, b) = (std.bytes.of_str(have), std.bytes.of_str(w))
+    if b.len() < 4 || a.len() < 4 || a[0] != b[0] { return false }
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a[i] == b[i] { i += 1 }
+    // What is left after the first difference.
+    if a.len() == b.len() + 1 { return rest(a, i + 1, b, i) }
+    if b.len() < 5 { return false }
+    if b.len() == a.len() + 1 { return rest(a, i, b, i + 1) }
+    if a.len() != b.len() || i == a.len() { return false }
+    if rest(a, i + 1, b, i + 1) { return true }
+    i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && rest(a, i + 2, b, i + 2)
+}
+priv fn rest(a: [u8], i: u64, b: [u8], k: u64) -> bool {
+    if a.len - i != b.len - k { return false }
+    for n in 0..a.len - i { if a[i + n] != b[k + n] { return false } }
+    true
+}
+
+/// The letters come in this order in the name, from the start of one of its words.
+priv fn scattered(name: str, long: [(u64, u64)], w: str) -> bool {
+    let (a, b) = (std.bytes.of_str(name), std.bytes.of_str(w))
+    for p in long {
+        if a[p.0] != b[0] { continue }
+        let k: u64 = 0
+        for i in p.0..a.len() { if k < b.len() && a[i] == b[k] { k += 1 } }
+        return k == b.len()
+    }
+    false
+}
+
+/// How many of the hits have each of the tags.
+pub fn counts(rows: [Row], hits: [Hit], tags: [str]) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for t in tags { let n: u64 = 0; for h in hits { if rows[h.row].tags.contains(t) { n += 1 } }; all.push(n) }
+    all
+}

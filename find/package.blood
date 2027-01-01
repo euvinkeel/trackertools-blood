@@ -1,0 +1,5 @@
+/// Finds commands and settings by what someone types, and keeps the keys they chose. Knows nothing about the app it is in.
+Package {
+    name: "find"
+    version: "0.1.0"
+}

@@ -1,0 +1,97 @@
+/// The keys: what each command comes with, and what the owner made of it. A key is written as people read it: "Ctrl+Shift+S".
+namespace find
+
+/// A command's keys as the owner wants them. None at all is a choice too.
+@derive(Eq) pub struct Chosen { pub id: str, pub keys: Vec<str> }
+
+/// `own` holds only what differs, so new keys in a later version still arrive.
+@derive(Eq) pub struct Keys { pub first: Vec<Chosen>, pub own: Vec<Chosen> }
+
+/// "ctrl + shift+s" and "Shift+Ctrl+S" are the same key.
+pub fn same_key(a: str, b: str) -> bool { tidy(a) == tidy(b) }
+
+/// The held keys always in the same order, then the key itself.
+pub fn tidy(key: str) -> str {
+    let (ctrl, alt, shift, last) = (false, false, false, "")
+    for p in key.split("+") {
+        let w = p.trim().lower()
+        if w == "ctrl" || w == "cmd" { ctrl = true } else if w == "alt" || w == "option" { alt = true } else if w == "shift" { shift = true } else if !w.is_empty() { last = w }
+    }
+    let name = if last.len() == 1 { last.upper() } else if last.is_empty() { "" } else { "${last[0..1].upper()}${last[1..last.len()]}" }
+    "${if ctrl { "Ctrl+" } else { "" }}${if alt { "Alt+" } else { "" }}${if shift { "Shift+" } else { "" }}$name"
+}
+
+pub fn Keys.of(k: Keys, id: str) -> Vec<str> {
+    for c in k.own { if c.id == id { return c.keys.clone() } }
+    k.by_default(id)
+}
+pub fn Keys.by_default(k: Keys, id: str) -> Vec<str> { for c in k.first { if c.id == id { return c.keys.clone() } }; [] }
+
+pub fn Keys.changed(k: Keys, id: str) -> bool { for c in k.own { if c.id == id { return true } }; false }
+
+/// The command that has this key, if it isn't `but`.
+pub fn Keys.owner(k: Keys, key: str, but: str) -> Option<str> {
+    for c in k.first { if c.id != but { for have in k.of(c.id) { if same_key(have, key) { return .Some(c.id.clone()) } } } }
+    .None
+}
+
+/// Sets all keys of a command. The ones it came with aren't kept as a change.
+pub fn Keys.put(mut k: Keys, id: str, keys: Vec<str>) {
+    let own: Vec<Chosen> = []
+    for c in k.own { if c.id != id { own.push(c.clone()) } }
+    let neat: Vec<str> = []
+    for s in keys { let t = tidy(s); if !neat.contains(t) { neat.push(t) } }
+    let was: Vec<str> = []
+    for s in k.by_default(id) { was.push(tidy(s)) }
+    if neat != was { own.push(Chosen { id: id.clone(), keys: neat }) }
+    k.own = own
+}
+
+/// Back to what it came with. A key that another command took meanwhile comes back too, and that one loses it.
+pub fn Keys.reset(mut k: Keys, id: str) { let was = k.by_default(id); for key in was { k.drop_key(key, id) }; k.put(id, was) }
+pub fn Keys.reset_all(mut k: Keys) { k.own = [] }
+
+/// `id` gets `key`, in the place of its key `old` or as one more, and whoever had it loses it.
+pub fn Keys.take(mut k: Keys, id: str, old: Option<str>, key: str) { k.drop_key(key, id); k.change(id, old, key) }
+
+/// As `take`, but whoever had it gets `old` for it.
+pub fn Keys.swap(mut k: Keys, id: str, old: str, key: str) {
+    let other = k.owner(key, id)
+    k.change(id, .Some(old.clone()), key)
+    if other is .Some(o) { k.change(o, .Some(key.clone()), old) }
+}
+
+/// Takes a key away from a command.
+pub fn Keys.lose(mut k: Keys, id: str, key: str) { let left: Vec<str> = []; for s in k.of(id) { if !same_key(s, key) { left.push(s.clone()) } }; k.put(id, left) }
+
+priv fn Keys.change(mut k: Keys, id: str, old: Option<str>, key: str) {
+    let all: Vec<str> = []
+    let done = false
+    for s in k.of(id) { if old is .Some(o) && same_key(s, o) { all.push(key.clone()); done = true } else if !same_key(s, key) { all.push(s.clone()) } }
+    if !done { all.push(key.clone()) }
+    k.put(id, all)
+}
+priv fn Keys.drop_key(mut k: Keys, key: str, but: str) { while k.owner(key, but) is .Some(o) { k.lose(o, key) } }
+
+/// One line for each changed command: its id, then its keys with spaces between them.
+pub fn Keys.text(k: Keys) -> str {
+    let all = ""
+    for c in k.own { all = "$all${c.id}"; for s in c.keys { all = "$all $s" }; all = "$all\n" }
+    all
+}
+
+/// Reads what `text` wrote. Commands this version doesn't know are kept for the one that does. A key never ends up twice: the owner's choice beats what a command came with.
+pub fn Keys.parse(first: Vec<Chosen>, text: str) -> Keys {
+    let own: Vec<Chosen> = []
+    for line in text.lines() {
+        let parts = line.trim().split(" ")
+        if parts.is_empty() || parts[0].is_empty() { continue }
+        let keys: Vec<str> = []
+        for i in 1..parts.len() { if !parts[i].is_empty() { keys.push(tidy(parts[i])) } }
+        own.push(Chosen { id: parts[0].clone(), keys })
+    }
+    let k = Keys { first: first.clone(), own }
+    let chosen = k.own.clone()
+    for c in chosen { for key in c.keys { k.drop_key(key, c.id) } }
+    k
+}
