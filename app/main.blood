@@ -18,7 +18,12 @@ pub fn main() -> u8 {
         let r = if puppet.on { ui.app.Runner.open_headless<ui.app.Main, Msg>(.Scale1x) } else { ui.app.Runner.open<ui.app.Main, Msg>() }
         defer r.close()
         let own = (try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }).replace("\\", "/")
+        // What came inside the app goes to its folder first: the rest looks for it there.
+        let damaged = kit.unfold(own, root)
         let brain = track.home(root, own)
+        let place = kit.place(root, own)
+        let box = std.sync.Mutex.new(kit.Board {})
+        defer { let _ = std.sync.Mutex.into_inner(move box) }
         let shop = store.Store {}
         let lines = std.sync.Channel.new<str>(1024)
         defer std.sync.Channel.release(move lines)
@@ -26,17 +31,23 @@ pub fn main() -> u8 {
         // The path is kept, so it has to be a whole one.
         if !first.is_empty() && !first.contains(":") && !first.starts_with("/") { first = "${(std.sys.cwd() catch { std.sys.IoError { .. } => "." }).replace("\\", "/")}/$first" }
         let next: Option<Going> = .Some(if store.is_file(first) { Going {} } else { Going { video: first.clone() } })
-        let .Some(tools) = video.find_tools() else {
-            a.trouble = .Some("FFmpeg isn't installed. Install it, or set TT_FFMPEG to its folder.")
-            let _ = session(mut r, mut a, mut check, mut puppet, lines, Going {}, video.Tools { ffmpeg: "", ffprobe: "" }, root, brain, mut shop)
-            return 0u8
-        }
-        // A project file is opened from the start screen, where there is a window to ask for its video in.
-        if store.is_file(first) { a.to = .Some(first) }
+        let none = video.Tools { ffmpeg: "", ffprobe: "" }
+        let tools = video.find_tools(root) ?? none
+        a.trouble = damaged
+        // The first time, or while there is nothing to read videos with.
+        a.setup = tools == none || !video.there("$root/settings.txt") && !brain.there() && first.is_empty() && !check.on
+        // A project file is opened from the start screen, where there is a window to ask for its video in. So is everything, once it can be.
+        if store.is_file(first) || tools == none && !first.is_empty() { a.to = .Some(first); next = .Some(Going {}) }
         scope {
             let on = puppet.on
             let ear = fork { listen_in(on, lines) }
-            while next is .Some(way) { next = session(mut r, mut a, mut check, mut puppet, lines, way, tools, root, brain, mut shop) }
+            let helper = fork { kit.run(box, place) }
+            while next is .Some(way) {
+                if tools == none { tools = video.find_tools(root) ?? none }
+                next = session(mut r, mut a, mut check, mut puppet, lines, way, tools, root, brain, mut shop, box, place.mcp)
+            }
+            box.with { mut b => b.stop = true }
+            helper.join_ok()
             ear.join_ok()
         }
         0u8
@@ -44,7 +55,7 @@ pub fn main() -> u8 {
 }
 
 /// One open video, from opening it until another is opened or the window closes.
-fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store) -> Option<Going>
+fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check, mut puppet: Puppet, lines: std.sync.Channel<str>, way: Going, tools: video.Tools, root: str, brain: track.Home, mut shop: store.Store, box: std.sync.Mutex<kit.Board>, mcp: str) -> Option<Going>
     needs { ui.WindowHost, win.Os, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let path = way.video.clone()
     let reel = std.sync.Mutex.new(video.Reel { path: path.clone(), dir: "", stop: path.is_empty() })
@@ -64,7 +75,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
     a.frames = core.Frames { at: [] }
     a.player = core.Player { pace: a.settings.pace }
-    a.asks = if a.to is .Some(_) { [.Go] } else { [] }
+    a.asks = if a.to is .Some(_) && !tools.ffmpeg.is_empty() { [.Go] } else { [] }
     a.grab = .Nothing
     a.live = Live {}
     a.paint = Painting { ways: if again { a.paint.ways.clone() } else { [] } }
@@ -94,7 +105,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     a.told = .None
     a.home = path.is_empty()
     if a.home { a.look_back(mut r, root) }
-    if !tools.ffmpeg.is_empty() { a.trouble = unread }
+    if unread is .Some(_) || !a.home { a.trouble = unread }
     let next: Option<Going> = .None
     let places = "$root/proxies"
     let size = a.settings.size
@@ -124,10 +135,11 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         while true {
             let busy = s.turn(mut r, mut a, mut check, reel, desk, board, sheet, wake)
             let late = show_films(mut r, mut a, films, call, mut cards, mut turned)
+            a.fit_along(box)
             a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { 60 } else { 500 })
+            r.set_idle_wait_ms(if a.setup || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { 60 } else { 500 })
             if !puppet.turn(a, mut r, lines) { break }
             let open = r.next(mut a, { a, mut sh => sh.window_with(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.called()} - trackertools" }, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 640.0, h: 440.0 }) } }) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => a.on(move m); a.list_cmds(mut c) })
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(a.pointer()) }
@@ -137,7 +149,14 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             for ask in std.mem.replace(mut a.asks, []) {
                 match ask {
                     .Settings => { try { std.sys.Fs.make_dir_all(root)?; std.sys.Fs.write_atomic("$root/settings.txt", a.settings.text())? } catch { std.sys.IoError { .. } => { a.trouble = .Some("Can't save settings to $root.") } } }
-                    .Install => board.with { mut b => b.install = true }
+                    .Get { film, dots } => box.with { mut b => if film { b.want(.Film) }; if dots { b.want(.Dots) } }
+                    .Join { i } => box.with { mut b => b.connect.push(i) }
+                    .Words => {
+                        let text = kit.words_for_agents(mcp)
+                        if puppet.on { puppet.copied = text; a.kit.copied = true } else { let _ = r.with_window(ui.app.MAIN) { mut w => a.kit.copied = w.clipboard_write(text) } }
+                    }
+                    // What it was started with is opened now that it can be.
+                    .Begin => if tools.ffmpeg.is_empty() { next = .Some(Going {}); a.again = false }
                     .Retry => board.with { mut b => b.state = .Resting }
                     .Key => a.keep_key(root, seer)
                     .Copy => {

@@ -83,10 +83,9 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
     let how = if d.settled(board, true) { "Nothing is left to follow." } else {
         let (done, total, rate, sought, to_seek, seek_rate) = board.with { mut b => (b.done, b.total, b.rate, b.sought, b.to_seek, b.seek_rate) }
         match state {
-            .Missing { size } => "Paint can't be followed yet: CoTracker isn't installed. The owner can install it in the trackertools window: paint something there and press \"Set it up\" (a $size download). Patterns, points and images work without it."
+            .Missing { size } => "Paint can't be followed yet: CoTracker isn't installed. Call setup with install to get it (a $size download), or let the owner press \"Set it up\" in the window. Patterns, points and images work without it."
             .Broken { why } => "Following paint went wrong: $why Ask for status again to retry."
             .Elsewhere => "The trackertools window is tracking at the moment. What it finds is used here too."
-            .Installing { what } => "Installing CoTracker: $what."
             .Starting => "CoTracker is starting, which takes a few seconds."
             _ => if to_seek > 0 { "Searching for patterns: $sought of $to_seek frames, ${seek_rate.to_u64()} a second." } else { "Following paint: $done of $total frames of this run, ${rate.to_u64()} a second." }
         }

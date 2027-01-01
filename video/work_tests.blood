@@ -54,7 +54,7 @@ priv fn whole(t: Tools, path: str, root: str) -> Reel needs { std.sys.Fs, std.sy
 
 test "a video stored on its side is upright" {
     provide { std.sys.Host } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -70,7 +70,7 @@ test "a video stored on its side is upright" {
 
 test "when FFmpeg dies, the frames it didn't give stay unbuilt, and the next visit builds them" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -89,7 +89,7 @@ test "when FFmpeg dies, the frames it didn't give stay unbuilt, and the next vis
 
 test "two windows on one video share one proxy, and the second takes over when the first closes" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -124,7 +124,7 @@ test "two windows on one video share one proxy, and the second takes over when t
 
 test "a damaged proxy picture is built again" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -149,7 +149,7 @@ test "a damaged proxy picture is built again" {
 
 test "the proxy stops while the disk is nearly full" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -164,7 +164,7 @@ test "the proxy stops while the disk is nearly full" {
 
 test "the original of a frame is found where seeking lands late, and one that can't be had is asked for once" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let path = "${home.path()}/a.ts"
@@ -188,7 +188,7 @@ test "the original of a frame is found where seeking lands late, and one that ca
 
 test "closing doesn't wait for ffprobe" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         // It waits for a video on its input, which never comes.
         let reel = std.sync.Mutex.new(Reel { path: "pipe:0", dir: "" })
         let took: u64 = 0

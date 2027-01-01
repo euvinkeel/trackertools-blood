@@ -40,7 +40,7 @@ priv fn Film.right(f: Film, n: u64) -> bool {
 
 test "a see-through film shows the picture of the frame asked for, as ProRes, VP9 and PNG" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -57,7 +57,7 @@ test "a see-through film shows the picture of the frame asked for, as ProRes, VP
 
 test "a film built before is there at once, and only what the timeline uses is built" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -74,7 +74,7 @@ test "a film built before is there at once, and only what the timeline uses is b
 
 test "when FFmpeg dies, a film's other frames stay unbuilt, and the next visit builds them" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -92,7 +92,7 @@ test "when FFmpeg dies, a film's other frames stay unbuilt, and the next visit b
 
 test "a damaged picture of a film is built again" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()
@@ -107,7 +107,7 @@ test "a damaged picture of a film is built again" {
 
 test "a file that isn't there or isn't a picture is said to be unreadable, and an image is there whole" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = find_tools() else { return }
+        let .Some(t) = find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()

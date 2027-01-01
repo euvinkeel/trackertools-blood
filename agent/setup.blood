@@ -1,0 +1,28 @@
+/// The setup tool: what is installed, and installing the rest.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Fit { install: bool = false, wait_seconds: f64 = 0.0 }
+
+fn set_up(call: mcp.Tool.Call, box: std.sync.Mutex<kit.Board>, root: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let a: Fit = call.decode<Fit>() catch { bad => return mcp.Tool.Result.error(bad.format()) }
+    let end = std.sys.Clock.now() + (std.num.clamp(a.wait_seconds, 0.0, LONGEST) * 1_000_000_000.0).to_u64()
+    // What is there is looked at once at the start.
+    let until = std.sys.Clock.now() + 5_000_000_000
+    while !(box.with { mut b => b.known }) && std.sys.Clock.now() < until { video.nap(10) }
+    if a.install { box.with { mut b => b.want(.Film); b.want(.Dots) } }
+    while (box.with { mut b => b.film.busy() || b.dots.busy() }) && std.sys.Clock.now() < end { video.nap(100) }
+    let (film, dots) = box.with { mut b => (b.film.clone(), b.dots.clone()) }
+    let window = std.sys.Fs.read_text("$root/program/window.txt") ?? ""
+    mcp.Tool.Result.text("FFmpeg, which reads videos: ${stands(film, .Film)}\nCoTracker, which follows paint: ${stands(dots, .Dots)}${if window.is_empty() { "" } else { "\nThe owner's window is $window. Start it with a video's path to show them your work." }}")
+}
+
+priv fn stands(s: kit.Step, p: kit.Part) -> str {
+    match s {
+        .Missing => "not installed. It is a ${kit.mb(kit.part_size(p))} MB download."
+        .Waiting => "waiting for its turn."
+        .Getting { got, of } => "downloading, ${kit.mb(got)} of ${kit.mb(of)} MB."
+        .Unpacking => "downloaded, being unpacked."
+        .Ready => "ready."
+        .Broken { why } => "didn't work: $why Call setup with install to try again."
+    }
+}

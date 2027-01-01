@@ -53,10 +53,12 @@ pub enum Msg {
     Copy, Save
     /// Something in Jev's settings.
     Jev { what: Query }
+    /// Something on the setup screen.
+    Kit { what: Fitting }
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Install, Retry, Copy, Save, Key }
+@derive(Copy, Eq) pub enum Ask { Open, Keep, KeepAs, Home, Go, Media, Reopen, Settings, Retry, Copy, Save, Key, Get { film: bool, dots: bool }, Join { i: u64 }, Words, Begin }
 
 /// An edge between two parts of the window that can be dragged.
 @derive(Copy, Eq, Show) pub enum Edge { Tree, Panel, Timeline }
@@ -181,6 +183,9 @@ pub struct App {
     pub paint: Painting = Painting {}
     pub jev: Oracle = Oracle {}
     pub about: About = .Shut
+    /// The setup screen is up, over everything else. What it knows.
+    pub setup: bool = false
+    pub kit: Fitted = Fitted {}
 }
 
 /// An object's image on the graphics card. `w`, `h`: its size there against the image's own, larger when it is turned.
@@ -363,6 +368,7 @@ pub fn App.add_media(mut a: App, file: str, w: f64, h: f64, long: i64) {
 }
 
 pub fn App.on(mut a: App, move msg: Msg) {
+    if a.setup { match msg { .Kit { what } => a.fit_on(what), .Into | .Escape => a.fit_on(.Done), _ => {} }; return }
     // The card about the app holds everything else back.
     match msg {
         .About { to } => { if a.idle() { a.about = to }; return }
@@ -372,7 +378,7 @@ pub fn App.on(mut a: App, move msg: Msg) {
     // Under the start screen nothing is changed that can't be seen.
     if a.home {
         match msg {
-            .Home | .GoOn { .. } | .Open => {}
+            .Home | .GoOn { .. } | .Open | .Kit { .. } => {}
             .Into => { a.go_on(0); return }
             .Escape => { a.home = a.name.is_empty(); return }
             .Use { .. } => { if a.name.is_empty() { return }; a.home = false }
@@ -450,7 +456,8 @@ pub fn App.on(mut a: App, move msg: Msg) {
         .Jev { what } => a.jev_on(move what)
         .Along { back, on } => a.track_it(back, on)
         .Halt => a.halt()
-        .Install => a.asks.push(.Install)
+        .Install => a.asks.push(.Get { film: false, dots: true })
+        .Kit { what } => a.fit_on(what)
         .Retry => a.asks.push(.Retry)
         .Copy => if ready && a.on is .Some(_) { a.asks.push(.Copy) }
         .Save => if ready && a.on is .Some(_) { a.asks.push(.Save) }

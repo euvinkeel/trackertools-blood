@@ -113,6 +113,7 @@ pub fn listen_in(on: bool, lines: std.sync.Channel<str>) needs { std.sys.Stdio, 
     timeline: f64, lanes: f64
     tool: str, selected: Option<u64>, inside: Option<u64>
     note: str, trouble: str, tracker: str, busy: bool, copied: str
+    setup: bool, ffmpeg: str, cotracker: str
     objects: Vec<Row>
 }
 @derive(std.Json) struct Row { id: u64, name: str, first: u64, last: u64, up: Option<u64>, x: Option<f64>, y: Option<f64>, turn: f64, scale: f64, sure: bool }
@@ -133,6 +134,6 @@ pub fn App.state(a: App, copied: str) -> str {
         zoom: a.zoom(), left, top, width: a.vw, height: a.vh, timeline: a.time_tall(), lanes: NAMES
         tool: "${a.tool}", selected: a.on, inside: a.within
         note: a.note.clone(), trouble: (if a.unsaved is .Some(_) { a.unsaved.clone() } else { a.trouble.clone() }) ?? "", tracker: "${a.paint.state}"
-        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), objects: move rows
+        busy: a.paint.state is .Working || a.paint.state is .Starting || a.paint.to_seek > 0, copied: copied.clone(), setup: a.setup, ffmpeg: "${a.kit.film}", cotracker: "${a.kit.dots}", objects: move rows
     })
 }

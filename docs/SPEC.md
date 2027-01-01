@@ -1,6 +1,6 @@
 # trackertools in Blood: spec, draft 3 (2026-12-31)
 
-A complete rewrite, not a port. Steps 1 to 6 of section 13 are built. This draft says what was built, where that differs from draft 2, and what was measured. Section 14 lists what your notes changed.
+A complete rewrite, not a port. Steps 1 to 6 of section 14 are built. This draft says what was built, where that differs from draft 2, and what was measured. Section 15 lists what your notes changed.
 
 **[measured]** means I ran it on your PC. **[estimate]** is a judgement.
 
@@ -326,7 +326,9 @@ tt pin   clip.ttp --object car --frame 240 --at 812,440
 tt track clip.ttp --object car
 ```
 
-The same commands can be offered as tools to any AI model through Blood's `mcp` package.
+**What was built.** `tt-mcp` offers the same work as 16 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
+
+**Connecting one.** The setup screen lists Codex, Antigravity and Cursor if they are on the computer, each with a Connect button. It adds one entry to that program's own list of servers, changes nothing else there, and keeps a copy of the file from before. For any other agent, "Copy instructions" gives a text to paste into a chat: it says how to connect, and where the guide is (`docs/AGENTS-GUIDE.md`, which every copy of the app brings along).
 
 The likely split: the model says **what and roughly where** on a few frames, and CoTracker says **exactly where** on every frame between them. To be tested, not assumed.
 
@@ -343,15 +345,32 @@ After Effects, Resolve and rendered video with media burned in come later, if yo
 
 ---
 
-## 11. What gets left behind
+## 11. Setup, and giving it to someone
 
-Nested views, TAPNext, the Inspector, the setup wizard, the updater, and all of the Python editor.
+**One file.** `trackertools.exe` is all there is to send, about 8 MB. The other programs, CoTracker's graphs and the guide for agents are packed at its end. It puts them into the app's data folder when it starts, and again when a newer one is started.
+
+**One button.** If FFmpeg is missing, the setup screen comes up by itself. "Do everything for me" gets FFmpeg (119 MB) and CoTracker (129 MB: Microsoft's ONNX Runtime and C++ runtime, and Meta's weights), each from where its makers put it. FFmpeg comes first, and you can start as soon as it is there. The screen is also behind Setup on the start screen.
+
+- Every file has a fixed version, and is only used if its SHA-256 is the one written in `kit/files.blood`.
+- A download that stops goes on from there the next time, also after the app was closed.
+- Nothing is installed in Windows: no Python, no administrator rights.
+- An agent can do the same with the tool `setup`.
+
+**[measured]** With an empty data folder, no FFmpeg and a made-up user folder on the owner's PC, everything was there 9 seconds after the press. CoTracker then followed something with what had just been downloaded. Not tried: a second computer, Windows 10, an AMD or Intel graphics card, and the agents' own programs.
+
+The file isn't signed, so Windows may warn about it the first time.
+
+---
+
+## 12. What gets left behind
+
+Nested views, TAPNext, the Inspector, the updater, and all of the Python editor.
 
 The Rust app stays installed and keeps working. Nothing in its data folder is touched. The new app uses its own.
 
 ---
 
-## 12. Code layout
+## 13. Code layout
 
 | Folder | Holds | Touches the outside world? |
 |---|---|---|
@@ -360,6 +379,7 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 | `win` | Calls Windows: sound, file picker, free disk space. Decides nothing | Yes |
 | `track` | Talks to the CoTracker program, searches for patterns, works out paths | Yes |
 | `jev` | Cuts the crops, asks Jev, and keeps the key | Yes |
+| `kit` | Downloads and installs what the app needs, unpacks the one file, connects AI agents | Yes |
 | `store` | The project's folder and the project file, shared by the window and AI agents | Yes |
 | `app` | The window and the timeline. Also runs without a window | Yes |
 | `agent` | The MCP server | Yes |
@@ -373,7 +393,7 @@ Blood is pre-alpha and had three releases in the last three days, so the project
 
 ---
 
-## 13. Order of work
+## 14. Order of work
 
 Each step is something you can use, and the next one doesn't start until it's done.
 
@@ -391,7 +411,7 @@ Steps 1 to 6 are built.
 
 ---
 
-## 14. What your notes changed
+## 15. What your notes changed
 
 | You said | Now |
 |---|---|

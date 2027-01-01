@@ -20,19 +20,33 @@ test "Blood's CoTracker is used once all of it is there, else Python's" {
         leave(h.weights, "abc")?
         assert !h.there()
         leave(h.weights, "abcd")?
-        assert h.brain() == .Some(.Python) && h.wanted() == .Python
+        assert h.brain() == .Some(.Python)
         for f in ["look", "solve", "match"] { leave("$dir/app/track/brain/$f.onnx", "")? }
-        assert h.wanted() == .Python
         leave("$dir/app/tt-brain.exe", "")?
         // What is installed goes on working. A new install gets Blood's.
-        assert h.brain() == .Some(.Python) && h.wanted() == .Blood && h.download() == "25 MB"
+        assert h.brain() == .Some(.Python) && h.download() == "27 MB"
         leave("$dir/data/cotracker/runtime/onnxruntime.dll", "")?
         assert h.brain() == .Some(.Python)
-        leave("$dir/data/cotracker/runtime/DirectML.dll", "")?
+        for f in ["DirectML", "msvcp140", "msvcp140_1", "vcruntime140", "vcruntime140_1"] { leave("$dir/data/cotracker/runtime/$f.dll", "")? }
         assert h.download() == "0 MB"
         assert h.brain() == .Some(.Blood) && h.command(.Blood)[0] == "$dir/app/tt-brain.exe"
         assert (Home { force: .Some(.Python), ..h.clone() }).brain() == .Some(.Python)
         std.sys.Fs.remove("$dir/data/cotracker/env/Scripts/python.exe")?
         assert (Home { force: .Some(.Python), ..h.clone() }).brain() is .None
+    }
+}
+
+test "what came packed in the app is found in the data folder" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path().replace("\\", "/")
+        leave("$dir/data/program/tt-brain.exe", "")?
+        for f in ["look", "solve", "match"] { leave("$dir/data/program/track/brain/$f.onnx", "")? }
+        let h = home("$dir/data", "$dir/Downloads/trackertools.exe")
+        assert h.command(.Blood)[0] == "$dir/data/program/tt-brain.exe" && h.graphs == "$dir/data/program/track/brain"
+        // While developing, what lies beside the app is newer.
+        leave("$dir/Downloads/tt-brain.exe", "")?
+        assert home("$dir/data", "$dir/Downloads/trackertools.exe").command(.Blood)[0] == "$dir/Downloads/tt-brain.exe"
     }
 }

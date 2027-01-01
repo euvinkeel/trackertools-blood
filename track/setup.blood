@@ -1,42 +1,33 @@
-/// Finds CoTracker, or installs it, all in one folder of the app. There are two that do the same: one in Blood, on Microsoft's ONNX Runtime and DirectML, and one in Python with PyTorch. Both read Meta's own file of weights.
+/// Finds CoTracker, all in one folder of the app. `kit` puts it there. There are two that do the same: one in Blood, on Microsoft's ONNX Runtime and DirectML, and one in Python with PyTorch. Both read Meta's own file of weights.
 namespace track
 
-/// ONNX Runtime with DirectML, as Microsoft puts it out for Python: a zip with two DLLs inside. No Python is needed for them.
-priv const RUNTIME: str = "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl"
-priv const RUNTIME_SUM: str = "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614"
-priv const UV: str = "https://github.com/astral-sh/uv/releases/download/0.13.3/uv-x86_64-pc-windows-msvc.zip"
-priv const UV_SUM: str = "bb701bd35b586c45966654ea2703c9bd116a6a4fc0a8ca755bd644c2c41c5ebe"
-priv const WEIGHTS: str = "https://huggingface.co/facebook/cotracker3/resolve/bf55ea50d4390e1820a267f131cd6587240fb2c5/scaled_online.pth"
-priv const WEIGHTS_SUM: str = "205d34789f19699d64b22cf93f9b697f15f28d4025240e31532e504109837218"
-priv const WEIGHTS_SIZE: u64 = 101_695_610
+/// Meta's file, in bytes.
+pub const WEIGHTS_SIZE: u64 = 101_695_610
 
 /// Which of the two follows the dots.
 @derive(Eq, Copy, Show) pub enum Brain { Blood, Python }
 
-/// Where CoTracker is, or will be, and what its installer needs to know about this computer. `own`: the program of the Blood one, with its graphs in the folder `graphs`. `force`: use this one, whatever is there. `size`: the bytes of Meta's file.
-@derive(Eq) pub struct Home { pub dir: str, pub python: str, pub weights: str, pub worker: str, pub own: str, pub graphs: str, pub runtime: str, pub force: Option<Brain>, size: u64, sys: str, nvidia: bool, env: Vec<str> }
+/// Where CoTracker is, or will be. `own`: the program of the Blood one, with its graphs in the folder `graphs`. `force`: use this one, whatever is there. `size`: the bytes of Meta's file.
+@derive(Eq) pub struct Home { pub dir: str, pub python: str, pub weights: str, pub worker: str, pub own: str, pub graphs: str, pub runtime: str, pub force: Option<Brain>, size: u64, pub sys: str }
 
-/// `root` is the app's data folder, and `own` the program that is running. For development, `TT_PYTHON`, `TT_RUNTIME` and `TT_WEIGHTS` point somewhere else, and `TT_BRAIN=python` or `blood` says which one follows.
+/// `root` is the app's data folder, and `own` the program that is running. What came packed in the app lies in the data folder's `program`. For development, `TT_PYTHON`, `TT_RUNTIME` and `TT_WEIGHTS` point somewhere else, and `TT_BRAIN=python` or `blood` says which one follows.
 pub fn home(root: str, own: str) -> Home needs { std.sys.Fs, std.sys.Env } {
     let dir = "$root/cotracker"
     // What runs the model lies beside the app, or, while developing, in the repo above it.
     let cut: u64 = 0
     for i in 0..own.len() { if own.byte(i) == 47u8 { cut = i + 1 } }
     let near = own[0..cut].clone()
+    if !video.there("${near}tt-brain.exe") && video.there("$root/program/tt-brain.exe") { near = "$root/program/" }
     let up = if video.there("${near}track/worker.py") || video.there("${near}track/brain/solve.onnx") { near.clone() } else { "${near}../" }
-    // Everything the installer downloads and unpacks stays in this folder.
-    let env: Vec<str> = ["UV_CACHE_DIR=$dir/work/uv", "UV_PYTHON_INSTALL_DIR=$dir/python", "UV_NO_CONFIG=1"]
-    for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
     // Windows' own tar and curl. Another program's, such as Git's, may come first on PATH, and its tar can't read a zip.
     let sys = "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/System32"
     Home {
         python: std.sys.Env.var("TT_PYTHON") ?? "$dir/env/Scripts/python.exe"
         weights: std.sys.Env.var("TT_WEIGHTS") ?? "$dir/scaled_online.pth"
         runtime: std.sys.Env.var("TT_RUNTIME") ?? "$dir/runtime"
-        nvidia: video.there("$sys/nvidia-smi.exe")
         force: match std.sys.Env.var("TT_BRAIN") ?? "" { "python" => .Some(.Python), "blood" => .Some(.Blood), _ => .None }
         own: "${near}tt-brain.exe", graphs: "${up}track/brain", worker: "${up}track/worker.py"
-        size: WEIGHTS_SIZE, sys, dir, env
+        size: WEIGHTS_SIZE, sys, dir
     }
 }
 
@@ -44,10 +35,15 @@ pub fn home(root: str, own: str) -> Home needs { std.sys.Fs, std.sys.Env } {
 priv fn Home.comes(h: Home) -> bool needs { std.sys.Fs } { video.there(h.own) && video.there("${h.graphs}/look.onnx") && video.there("${h.graphs}/solve.onnx") && video.there("${h.graphs}/match.onnx") }
 
 /// Meta's file, all of it.
-priv fn Home.taught(h: Home) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(h.weights)?.len == h.size } catch { std.sys.IoError { .. } => false } }
+pub fn Home.taught(h: Home) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(h.weights)?.len == h.size } catch { std.sys.IoError { .. } => false } }
 
-/// ONNX Runtime and DirectML.
-priv fn Home.runs(h: Home) -> bool needs { std.sys.Fs } { video.there("${h.runtime}/onnxruntime.dll") && video.there("${h.runtime}/DirectML.dll") }
+/// ONNX Runtime and DirectML, and Microsoft's C++ runtime, which they need: beside them, or in Windows.
+pub fn Home.runs(h: Home) -> bool needs { std.sys.Fs } {
+    let all = true
+    for f in ["onnxruntime.dll", "DirectML.dll"] { all = all && video.there("${h.runtime}/$f") }
+    for f in ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] { all = all && (video.there("${h.runtime}/$f") || video.there("${h.sys}/$f")) }
+    all
+}
 
 priv fn Home.has(h: Home, b: Brain) -> bool needs { std.sys.Fs } {
     match b {
@@ -63,17 +59,8 @@ pub fn Home.brain(h: Home) -> Option<Brain> needs { std.sys.Fs } {
 }
 pub fn Home.there(h: Home) -> bool needs { std.sys.Fs } { h.brain() is .Some(_) }
 
-/// The one the installer installs.
-fn Home.wanted(h: Home) -> Brain needs { std.sys.Fs } { h.force ?? (if h.comes() { .Blood } else { .Python }) }
-/// How much it downloads, in words. Without an NVIDIA card, PyTorch is small: 124 MB, and as much again for all the rest.
-pub fn Home.download(h: Home) -> str needs { std.sys.Fs } {
-    let runtime: u64 = if h.runs() { 0 } else { 25 }
-    let weights: u64 = if h.taught() { 0 } else { 102 }
-    match h.wanted() {
-        .Blood => "${runtime + weights} MB"
-        .Python => if h.nvidia { "2.8 GB" } else { "0.3 GB" }
-    }
-}
+/// How much there is to download, in words.
+pub fn Home.download(h: Home) -> str needs { std.sys.Fs } { "${(if h.runs() { 0u64 } else { 27 }) + (if h.taught() { 0u64 } else { 102 })} MB" }
 
 /// The program that follows dots, and what it is told at its start.
 fn Home.command(h: Home, b: Brain) -> Vec<str> {
@@ -81,83 +68,4 @@ fn Home.command(h: Home, b: Brain) -> Vec<str> {
         .Blood => [h.own.clone(), h.runtime.clone(), h.graphs.clone(), h.weights.clone()]
         .Python => [h.python.clone(), "-E", "-s", "-B", h.worker.clone(), h.weights.clone()]
     }
-}
-
-/// Installs it. Returns what went wrong, if something did. What is already there is kept, so it can be tried again.
-priv fn install(board: std.sync.Mutex<Board>, h: Home) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    try { std.sys.Fs.make_dir_all("${h.dir}/work")? } catch { std.sys.IoError { .. } => return .Some("Can't write to ${h.dir}.") }
-    let trouble = match h.wanted() { .Blood => install_blood(board, h), .Python => install_python(board, h) }
-    if trouble is .Some(why) { return .Some(why) }
-    if !h.taught() {
-        board.with { mut b => b.state = .Installing { what: "Getting CoTracker, 102 MB" } }
-        if fetch(board, h, WEIGHTS, WEIGHTS_SUM, h.weights) is .Some(why) { return .Some(why) }
-    }
-    // Downloads that are unpacked by now.
-    try { std.sys.Fs.remove_tree("${h.dir}/work")? } catch { std.sys.IoError { .. } => {} }
-    .None
-}
-
-priv fn install_blood(board: std.sync.Mutex<Board>, h: Home) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    if h.runs() { return .None }
-    board.with { mut b => b.state = .Installing { what: "Getting ONNX Runtime, 25 MB" } }
-    let zip = "${h.dir}/work/runtime.zip"
-    let out = "${h.dir}/work/runtime"
-    if fetch(board, h, RUNTIME, RUNTIME_SUM, zip) is .Some(why) { return .Some(why) }
-    // Unpacked beside its place, and moved there when all of it is there.
-    try { std.sys.Fs.remove_tree(out)? } catch { std.sys.IoError { .. } => {} }
-    try { std.sys.Fs.make_dir_all(out)? } catch { std.sys.IoError { .. } => return .Some("Can't write to $out.") }
-    if step(board, h, ["${h.sys}/tar.exe", "-xf", zip, "-C", out.clone(), "--strip-components", "2", "onnxruntime/capi/onnxruntime.dll", "onnxruntime/capi/DirectML.dll"]) is .Some(why) { return .Some(why) }
-    if step(board, h, ["${h.sys}/tar.exe", "-xf", "${h.dir}/work/runtime.zip", "-C", out.clone(), "--strip-components", "1", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]) is .Some(why) { return .Some(why) }
-    try { std.sys.Fs.remove_tree(h.runtime)? } catch { std.sys.IoError { .. } => {} }
-    try { std.sys.Fs.rename(out, h.runtime)?; .None } catch { std.sys.IoError { .. } => .Some("Can't write to ${h.runtime}.") }
-}
-
-priv fn install_python(board: std.sync.Mutex<Board>, h: Home) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let dir = h.dir.clone()
-    let uv = "$dir/uv.exe"
-    if !video.there(uv) {
-        board.with { mut b => b.state = .Installing { what: "Getting the installer" } }
-        if fetch(board, h, UV, UV_SUM, "$dir/work/uv.zip") is .Some(why) { return .Some(why) }
-        if step(board, h, ["${h.sys}/tar.exe", "-xf", "$dir/work/uv.zip", "-C", dir.clone(), "uv.exe"]) is .Some(why) { return .Some(why) }
-    }
-    let python = "$dir/env/Scripts/python.exe"
-    if !video.there(python) {
-        board.with { mut b => b.state = .Installing { what: "Getting Python" } }
-        if step(board, h, [uv.clone(), "venv", "--python", "3.12", "--managed-python", "$dir/env"]) is .Some(why) { return .Some(why) }
-    }
-    board.with { mut b => b.state = .Installing { what: "Getting PyTorch, 2.7 GB" } }
-    let index = "https://download.pytorch.org/whl/${if h.nvidia { "cu126" } else { "cpu" }}"
-    if step(board, h, [uv.clone(), "pip", "install", "--python", python, "--index-url", index, "torch==2.14.1", "numpy==2.5.2"]) is .Some(why) { return .Some(why) }
-    .None
-}
-
-/// Downloads a file and checks that it is the one expected before giving it its name.
-priv fn fetch(board: std.sync.Mutex<Board>, h: Home, url: str, sum: str, to: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    let part = "$to.part"
-    if step(board, h, ["${h.sys}/curl.exe", "--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--proto-redir", "=https", "--output", part.clone(), url.clone()]) is .Some(why) { return .Some(why) }
-    try {
-        let got = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(part)?))
-        if got != sum { std.sys.Fs.remove(part)?; return .Some("The download of $url isn't the file it should be.") }
-        std.sys.Fs.rename(part, to)?
-        .None
-    } catch { std.sys.IoError { .. } => .Some("Can't write $to.") }
-}
-
-/// Runs a program to its end, or until the app closes. Its own last words if it failed.
-priv fn step(board: std.sync.Mutex<Board>, h: Home, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
-    let cmd = std.sys.argv_command(args.clone())
-    cmd.env = .Some(h.env.clone())
-    let how = std.sys.SpawnOptions.piped()
-    how.stderr = .MergeStdout
-    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return .Some("${args[0]} didn't start.") }
-    let said = std.bytes.Bytes.new()
-    while true {
-        match video.pull(mut child, mut said) { .End => break, _ => {} }
-        if (board.with { mut b => b.stop }) { std.sys.IoChild.abort(move child); return .Some("Stopped.") }
-    }
-    let ok = try { std.sys.IoChild.wait(move child)? == std.sys.Exit.Code { code: 0u8 } } catch { std.sys.IoError { .. } => false }
-    if ok { return .None }
-    let last = ""
-    for line in std.text.from_utf8_lossy(said.view_of().to_vec()).lines() { if !line.trim().is_empty() { last = line.trim().clone() } }
-    .Some(if last.is_empty() { "${args[0]} failed." } else { last })
 }

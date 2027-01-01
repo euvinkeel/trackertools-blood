@@ -1,0 +1,68 @@
+/// The one file that is given away holds the other programs too. After the app itself come their bytes, then a list, a line for each: its size, its sum and its name; then a last line of 32 bytes with the list's length. `tools/pack` puts it together.
+namespace kit
+
+priv const TAIL: u64 = 32
+priv const MARK: str = "trackertools parts "
+
+@derive(Eq, Show) struct Packed { name: str, from: u64, size: u64, sum: str }
+
+/// What lies in a packed app's `bytes`, and the list as it is written there. None: it isn't a packed one.
+fn packed(bytes: [u8]) -> Option<(Vec<Packed>, str)> {
+    if bytes.len < TAIL { return .None }
+    let tail = std.text.from_utf8_lossy(bytes[bytes.len - TAIL..bytes.len])
+    if !tail.starts_with(MARK) { return .None }
+    let long = std.num.parse_u64(tail[MARK.len()..tail.len()].trim()) ?? 0
+    if long == 0 || long + TAIL > bytes.len { return .None }
+    let list = std.text.from_utf8_lossy(bytes[bytes.len - TAIL - long..bytes.len - TAIL])
+    let out: Vec<Packed> = []
+    let all: u64 = 0
+    for line in list.lines() {
+        let w = line.split(" ")
+        if w.len() != 3 || w[1].len() != 64 || w[2].is_empty() || w[2].contains("..") || w[2].contains(":") || w[2].starts_with("/") { return .None }
+        let size = std.num.parse_u64(w[0]) ?? (bytes.len + 1)
+        if size > bytes.len { return .None }
+        out.push(Packed { name: w[2].clone(), from: all, size, sum: w[1].clone() })
+        all += size
+    }
+    if all + long + TAIL > bytes.len { return .None }
+    let start = bytes.len - TAIL - long - all
+    for i in 0..out.len() { out[i].from += start }
+    .Some((move out, list))
+}
+
+/// Puts what came inside the app `own` into the data folder's `program`, unless it is there already. What went wrong, if something did.
+pub fn unfold(own: str, root: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    let bytes = std.sys.Fs.read(own) catch { std.sys.IoError { .. } => return .None }
+    let .Some((files, list)) = packed(bytes) else { return .None }
+    let dir = "$root/program"
+    let bad = Option<str>.Some("Can't write to $dir. Close other trackertools windows and AI programs that use it, and start again.")
+    sweep(dir)
+    let whole = (std.sys.Fs.read_text("$dir/parts.txt") ?? "") == list
+    for f in files { if !video.there("$dir/${f.name}") { whole = false } }
+    if !whole {
+        for f in files {
+            let at = "$dir/${f.name}"
+            let piece = bytes[f.from..f.from + f.size]
+            if std.enc.hex_32(std.crypto.sha256(piece)) != f.sum { return .Some("This copy of trackertools is damaged. Get it again.") }
+            let cut: u64 = 0
+            for i in 0..at.len() { if at.byte(i) == 47u8 { cut = i } }
+            try { std.sys.Fs.make_dir_all(at[0..cut])? } catch { std.sys.IoError { .. } => return bad }
+            // A program that is running can't be written over, but it can be renamed.
+            if !written(at, piece) {
+                try { std.sys.Fs.rename(at, "$at.old-${std.sys.Clock.wall().ns / 1_000_000}")? } catch { std.sys.IoError { .. } => return bad }
+                if !written(at, piece) { return bad }
+            }
+        }
+        if !written("$dir/parts.txt", std.bytes.of_str(list)) { return bad }
+    }
+    // So an AI agent can tell its owner where the window is.
+    let _ = written("$dir/window.txt", std.bytes.of_str(own))
+    .None
+}
+
+priv fn written(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } { try { std.sys.Fs.write_atomic(path, bytes)?; true } catch { std.sys.IoError { .. } => false } }
+
+/// Programs an earlier start had to rename. One that still runs stays for now.
+priv fn sweep(dir: str) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(dir) ?? [] { if e.name.contains(".exe.old-") { try { std.sys.Fs.remove("$dir/${e.name}")? } catch { std.sys.IoError { .. } => {} } } }
+}

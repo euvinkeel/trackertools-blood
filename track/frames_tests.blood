@@ -15,7 +15,7 @@ priv fn all(args: Vec<str>) -> std.bytes.Bytes needs { std.sys.Process } {
 
 test "when FFmpeg dies, the frames it didn't give never come, instead of copies of the last one" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let .Some(t) = video.find_tools() else { return }
+        let .Some(t) = video.find_tools("") else { return }
         let home = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move home)
         let dir = home.path()

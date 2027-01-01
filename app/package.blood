@@ -1,17 +1,18 @@
 /// The window.
 Package {
     name: "app"
-    version: "0.11.0"
+    version: "0.12.0"
     entry: "app.main"
     caps: [.Clock, .Stdio, .Fs, .Process, .Env, .Scheduler]
     // A window only, no terminal.
-    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    ffi: Ffi { windows: Link { libs: ["libvcruntime"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
         Dep { name: "core", source: .Workspace }
         Dep { name: "store", source: .Workspace, caps: [.Clock, .Fs, .Env] }
         Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "jev", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "kit", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
         Dep { name: "win", source: .Workspace, allow_ffi: true }
         Dep { name: "image", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

@@ -4,8 +4,6 @@ namespace track
 @derive(Eq, Show) pub enum State {
     /// CoTracker isn't installed. `size`: how much installing it downloads.
     Missing { size: str }
-    /// It is being installed. `what` is the step.
-    Installing { what: str }
     Resting, Starting, Working
     /// Another program is tracking, such as an AI agent's, or the window. This one waits for its turn.
     Elsewhere
@@ -47,8 +45,6 @@ pub struct Board {
     pub sought: u64 = 0
     pub to_seek: u64 = 0
     pub seek_rate: f64 = 0.0
-    /// The owner asked for CoTracker to be installed.
-    pub install: bool = false
     pub stop: bool = false
 }
 

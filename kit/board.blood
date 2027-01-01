@@ -1,0 +1,43 @@
+/// What the window, or an agent, and the thread that gets things tell each other.
+namespace kit
+
+/// What is got: FFmpeg, and CoTracker with all it needs.
+@derive(Copy, Eq, Show) pub enum Part { Film, Dots }
+
+@derive(Eq, Show) pub enum Step {
+    Missing
+    /// It will be got after the other one, or another program is getting it.
+    Waiting
+    /// Bytes that are here, of how many.
+    Getting { got: u64, of: u64 }
+    Unpacking
+    Ready
+    Broken { why: str }
+}
+pub fn Step.busy(s: Step) -> bool { s is .Waiting || s is .Getting { .. } || s is .Unpacking }
+
+pub struct Board {
+    pub film: Step = .Missing
+    pub dots: Step = .Missing
+    /// What is wanted, in this order.
+    pub ask: Vec<Part> = []
+    /// AI programs on this computer, and the ones to connect, by their places in the list.
+    pub agents: Vec<Agent> = []
+    pub connect: Vec<u64> = []
+    /// What was there has been looked at once.
+    pub known: bool = false
+    pub stop: bool = false
+}
+
+pub fn Board.step(b: Board, p: Part) -> Step { match p { .Film => b.film.clone(), .Dots => b.dots.clone() } }
+fn Board.put(mut b: Board, p: Part, move s: Step) { match p { .Film => { b.film = move s }, .Dots => { b.dots = move s } } }
+
+/// The first thing asked for is done.
+fn Board.asked(mut b: Board) { let _ = b.ask.remove(0) catch { std.NotFound { .. } => return } }
+
+/// Asks for a part, unless it is there or on its way.
+pub fn Board.want(mut b: Board, p: Part) {
+    if b.step(p).busy() || b.step(p) is .Ready || b.ask.contains(p) { return }
+    b.ask.push(p)
+    b.put(p, .Waiting)
+}

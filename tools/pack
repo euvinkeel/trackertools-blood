@@ -1,0 +1,26 @@
+#!/bin/sh
+# Builds all the programs and puts them in one file to give away: build/share/trackertools.exe. `kit/unfold.blood` takes it apart again.
+set -e
+cd "$(dirname "$0")/.."
+mkdir -p build/share
+if [ "$1" != "--no-build" ]; then
+  tools/blood build app.main -o build/trackertools-new.exe
+  tools/blood build brain.main -o build/tt-brain-new.exe
+  tools/blood build agent.main -o build/tt-mcp-new.exe
+fi
+out=build/share/trackertools.exe.part
+list=build/share/parts.txt
+cp build/trackertools-new.exe "$out"
+: > "$list"
+# put FILE NAME
+put() { cat "$1" >> "$out"; echo "$(wc -c < "$1" | tr -d ' ') $(sha256sum < "$1" | cut -d' ' -f1) $2" >> "$list"; }
+put build/tt-brain-new.exe tt-brain.exe
+put build/tt-mcp-new.exe tt-mcp.exe
+for g in look match solve; do put "track/brain/$g.onnx" "track/brain/$g.onnx"; done
+put track/LICENSE-cotracker.md LICENSE-cotracker.md
+put docs/AGENTS-GUIDE.md AGENTS.md
+cat "$list" >> "$out"
+printf 'trackertools parts %012d\n' "$(wc -c < "$list" | tr -d ' ')" >> "$out"
+rm "$list"
+mv -f "$out" build/share/trackertools.exe
+echo "build/share/trackertools.exe: $(wc -c < build/share/trackertools.exe | tr -d ' ') bytes"

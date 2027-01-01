@@ -1,0 +1,152 @@
+/// The setup screen: gets everything the app needs with one button, and connects AI agents. It comes by itself the first time, and from the start screen after that.
+namespace app
+
+pub enum Fitting { Show, Done, All, Get { part: kit.Part }, Join { i: u64 }, Words }
+
+/// What the thread that gets things last said.
+pub struct Fitted { pub film: kit.Step = .Missing, pub dots: kit.Step = .Missing, pub agents: Vec<kit.Agent> = [], pub known: bool = false, pub copied: bool = false }
+
+pub fn App.fit_along(mut a: App, box: std.sync.Mutex<kit.Board>) {
+    box.with { mut b =>
+        a.kit.known = b.known
+        if a.kit.film != b.film { a.kit.film = b.film.clone() }
+        if a.kit.dots != b.dots { a.kit.dots = b.dots.clone() }
+        if a.kit.agents != b.agents { a.kit.agents = b.agents.clone() }
+    }
+}
+
+pub fn App.fit_on(mut a: App, what: Fitting) {
+    match what {
+        .Show => { a.setup = true; a.kit.copied = false }
+        // Without FFmpeg there is nothing to start.
+        .Done => if a.kit.film is .Ready { a.setup = false; a.asks.push(.Settings); a.asks.push(.Begin) }
+        .All => a.asks.push(.Get { film: true, dots: true })
+        .Get { part } => a.asks.push(.Get { film: part is .Film, dots: part is .Dots })
+        .Join { i } => a.asks.push(.Join { i })
+        .Words => a.asks.push(.Words)
+    }
+}
+
+/// How far a part is, in a few words.
+pub fn step_words(s: kit.Step, p: kit.Part) -> str {
+    match s {
+        .Missing => "${kit.mb(kit.part_size(p))} MB"
+        .Waiting => "Next"
+        .Getting { got, of } => if got >= of { "Checking" } else { "${kit.mb(got)} of ${kit.mb(of)} MB" }
+        .Unpacking => "Unpacking"
+        .Ready => "Ready"
+        .Broken { .. } => "Didn't work"
+    }
+}
+
+priv fn green() -> ui.Color { ui.Color.from_rgb(0x5FD38D, 1.0) }
+priv fn blue() -> ui.Color { ui.Color.from_rgb(0x4FA3FF, 1.0) }
+
+/// A bar that fills as a part comes in.
+pub fn progress(mut v: ui.View<Msg>, key: str, long: f64, s: kit.Step) {
+    let part = match s { .Getting { got, of } => got.to_f64() / std.num.max(of, 1).to_f64(), .Unpacking | .Ready => 1.0, _ => 0.0 }
+    v.canvas_static(key, ui.Size { w: long.to_f32(), h: 10.0 }) { mut c =>
+        c.line(pt(2.0, 6.0), pt(long - 2.0, 6.0), ui.canvas.StrokeStyle { width: 4.0, ink: grey(48u8), caps: ui.CAP_ROUND })
+        if part > 0.0 { c.line(pt(2.0, 6.0), pt(2.0 + (long - 4.0) * std.num.min(part, 1.0), 6.0), ui.canvas.StrokeStyle { width: 4.0, ink: blue(), caps: ui.CAP_ROUND }) }
+    }
+}
+
+/// A ring: empty, turning, ticked, or with an exclamation mark.
+priv fn mark(mut v: ui.View<Msg>, s: kit.Step, now: i64) {
+    v.canvas_static("mark", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
+        let ring: fn(f32, ui.Color) -> ui.canvas.StrokeStyle = { w, ink => ui.canvas.StrokeStyle { width: w, ink, caps: ui.CAP_ROUND } }
+        match s {
+            .Ready => { dot(mut c, 12.0, 12.0, 22.0, green().with_alpha(0.18)); c.line(pt(7.5, 12.5), pt(10.7, 15.7), ring(2.2, green())); c.line(pt(10.7, 15.7), pt(16.8, 8.8), ring(2.2, green())) }
+            .Broken { .. } => { let ink = ui.Color.from_rgb(AMBER, 1.0); dot(mut c, 12.0, 12.0, 22.0, ink.with_alpha(0.18)); c.line(pt(12.0, 7.0), pt(12.0, 13.0), ring(2.2, ink)); dot(mut c, 12.0, 16.8, 2.6, ink) }
+            .Getting { .. } | .Unpacking => {
+                let at = ((now / 1_000_000) % 1200).to_f64() / 1200.0 * 6.28318
+                c.arc(pt(12.0, 12.0), 9.0, 0.0, 6.2831, ring(2.4, grey(52u8)))
+                c.arc(pt(12.0, 12.0), 9.0, at.to_f32(), (at + 1.7).to_f32(), ring(2.4, blue()))
+            }
+            _ => c.arc(pt(12.0, 12.0), 9.0, 0.0, 6.2831, ring(2.0, grey(74u8)))
+        }
+    }
+}
+
+/// One thing that is needed. `long`: the card's width.
+priv fn need(a: App, mut v: ui.View<Msg>, key: str, name: str, what: str, s: kit.Step, p: kit.Part, long: f64) {
+    let inner = long - 32.0 - 24.0 - 14.0
+    let right: f64 = 118.0
+    v.row(key, ui.Box { style: v.style(ui.Style { bg: .Some(grey(29u8)), radius: 10.0, pad: ui.Insets.xy(16.0, 13.0) }), w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 14.0 }) { mut v =>
+        mark(mut v, s, a.wall)
+        v.col("words", ui.Box { w: .Fixed { pt: inner.to_f32() }, h: .Hug, gap: 3.0 }) { mut v =>
+            v.row("line", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                v.text_box("name", name, .Fixed { pt: (inner - right).to_f32() }, .Hug, v.style(ui.Style { color: .Some(grey(240u8)), font: ui.Font.sized(14.0, 2u8) }))
+                if s is .Broken { .. } { v.row("again", ui.Box { w: .Fixed { pt: right.to_f32() }, h: .Hug, justify: .End }) { mut v => button(mut v, "press", "  Try again  ", 0.0, true, .Kit { what: .Get { part: p } }) } }
+                else { v.text_box("far", step_words(s, p), .Fixed { pt: right.to_f32() }, .Hug, v.style(ui.Style { color: .Some(if s is .Ready { green() } else { grey(SOFT) }), font: small(), text_align: .Some(.Right) })) }
+            }
+            v.text_box("what", what, .Fixed { pt: inner.to_f32() }, .Hug, words(mut v, FAINT + 18u8))
+            if s is .Broken { why } { v.text_box("why", why, .Fixed { pt: inner.to_f32() }, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
+            if s is .Getting { .. } || s is .Unpacking { progress(mut v, "bar", inner, s) }
+        }
+    }
+}
+
+priv fn setup_screen(a: App, mut v: ui.View<Msg>) {
+    let long = std.num.min(a.vw - 40.0, 540.0)
+    let left = (a.vw - long) / 2.0
+    let (film, dots) = (a.kit.film.clone(), a.kit.dots.clone())
+    let all = film is .Ready && dots is .Ready
+    let wide: ui.Sizing = .Fixed { pt: long.to_f32() }
+    // In the middle while there is room.
+    let tall = 410.0 + a.kit.agents.len().to_f64() * 38.0
+    let back = v.style(ui.Style { clip_children: true, pad: ui.Insets { left: left.to_f32(), top: std.num.max((a.vh - tall) / 2.0, 26.0).to_f32(), right: 0.0, bottom: 26.0, specified: true } })
+    v.scroll("setup", ui.Box { style: back, w: .Fill, h: .Fixed { pt: std.num.max(a.vh, 10.0).to_f32() }, gap: 10.0 }) { mut v =>
+        v.text("title", if all { "You're all set" } else { "Let's set up trackertools" }, v.style(ui.Style { color: .Some(grey(245u8)), font: ui.Font.sized(23.0, 2u8) }))
+        v.text_box("sub", if all { "Everything is installed." } else { "One button gets everything. It all stays in the app's own folder." }, wide, .Hug, v.style(ui.Style { color: .Some(grey(SOFT)), font: ui.Font.sized(13.0, 0u8) }))
+        if a.trouble is .Some(why) { v.text_box("trouble", why, wide, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
+        v.spacer("g1", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
+        need(a, mut v, "film", "FFmpeg", "Reads your videos. Nothing opens without it.", film, .Film, long)
+        need(a, mut v, "dots", "CoTracker", "Follows what you paint over, on your graphics card. Free for non-commercial use.", dots, .Dots, long)
+        v.spacer("g2", .Fixed { pt: 1.0 }, .Fixed { pt: 2.0 })
+        main_button(mut v, a, film, dots, wide)
+        v.spacer("g3", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
+        v.text("agents", "Your AI agent", v.style(ui.Style { color: .Some(grey(240u8)), font: ui.Font.sized(14.0, 2u8) }))
+        v.text_box("agents-what", "Codex, Antigravity and others can open videos, track things and check the result for you.", wide, .Hug, words(mut v, FAINT + 18u8))
+        for i in 0..a.kit.agents.len() {
+            let g = a.kit.agents[i].clone()
+            agent_row(mut v, g.name, if g.why is .Some(w) { w } else if g.on { "Start ${g.name} again, then ask it to use trackertools." } else { "" }, if g.on { "Connected" } else { "" }, "  Connect  ", long, .Kit { what: .Join { i } })
+        }
+        agent_row(mut v, "Any other agent", if a.kit.copied { "Copied. Paste it into a chat with your agent, and it does the rest." } else { "" }, "", if a.kit.copied { "  Copy again  " } else { "  Copy instructions  " }, long, .Kit { what: .Words })
+    }
+}
+
+priv fn agent_row(mut v: ui.View<Msg>, name: str, more: str, done: str, press: str, long: f64, move msg: Msg) {
+    v.row(name, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+        v.text_box("name", name, .Fixed { pt: 108.0 }, .Hug, words(mut v, BRIGHT))
+        v.text_box("more", more, .Fixed { pt: (long - 108.0 - 20.0 - 132.0).to_f32() }, .Hug, words(mut v, FAINT + 18u8))
+        v.row("end", ui.Box { w: .Fixed { pt: 132.0 }, h: .Fixed { pt: 28.0 }, justify: .End, align: .Center }) { mut v =>
+            if done.is_empty() { button(mut v, "press", press, 0.0, false, move msg) } else { v.text("done", done, v.style(ui.Style { color: .Some(green()), font: small() })) }
+        }
+    }
+}
+
+/// The one button that matters, and a small one for who wants less.
+priv fn main_button(mut v: ui.View<Msg>, a: App, film: kit.Step, dots: kit.Step, wide: ui.Sizing) {
+    let big = ui.Style { radius: 10.0, pad: ui.Insets.xy(16.0, 14.0), text_align: .Some(.Center), font: ui.Font.sized(16.0, 2u8), ..face(true) }
+    let open: bool = dots is .Ready || dots.busy()
+    if film is .Ready && open {
+        v.button_box("go", "Start", wide, .Fixed { pt: 50.0 }, v.style(big), .Kit { what: .Done })
+        if dots.busy() { v.text_box("note", "CoTracker goes on in the background.", wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT + 18u8)), font: small(), text_align: .Some(.Center) })) }
+        return
+    }
+    if film.busy() {
+        v.button_box("wait", "Getting everything ready…", wide, .Fixed { pt: 50.0 }, v.style(ui.Style { bg: .Some(grey(40u8)), hover_bg: .Some(grey(40u8)), color: .Some(grey(SOFT)), ..big }), .Kit { what: .Show })
+        v.text_box("note", "You can start as soon as FFmpeg is ready.", wide, .Hug, v.style(ui.Style { color: .Some(grey(FAINT + 18u8)), font: small(), text_align: .Some(.Center) }))
+        return
+    }
+    let size = (if film is .Ready { 0u64 } else { kit.part_size(.Film) }) + (if dots is .Ready { 0u64 } else { kit.part_size(.Dots) })
+    v.button_box("all", "Do everything for me  ·  ${kit.mb(size)} MB", wide, .Fixed { pt: 50.0 }, v.style(big), .Kit { what: .All })
+    v.row("less", ui.Box { w: wide, h: .Hug, justify: .Center }) { mut v =>
+        if film is .Ready { less(mut v, "without", "Start without CoTracker", .Kit { what: .Done }) } else if !open { less(mut v, "only", "Only FFmpeg", .Kit { what: .Get { part: .Film } }) }
+    }
+}
+
+priv fn less(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    v.button_box(key, label, .Fixed { pt: 180.0 }, .Fixed { pt: 27.0 }, v.style(ui.Style { color: .Some(grey(SOFT)), text_align: .Some(.Center), ..bare() }), move msg)
+}

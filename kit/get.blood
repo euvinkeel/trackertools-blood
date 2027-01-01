@@ -1,0 +1,196 @@
+/// The thread that downloads, checks and unpacks.
+namespace kit
+
+/// Where things go, and what is needed to know for that. Made before the thread starts, because a thread can't read the environment. `mcp`: the program AI agents talk to.
+pub struct Place { pub root: str, pub dots: track.Home, pub mcp: str, user: str, from: str, env: Vec<str>, film: bool }
+
+/// `TT_KIT_URL` gets every file from another server, by its name, for tests.
+pub fn place(root: str, own: str) -> Place needs { std.sys.Fs, std.sys.Env } {
+    let dots = track.home(root, own)
+    let cut: u64 = 0
+    for i in 0..dots.own.len() { if dots.own.byte(i) == 47u8 { cut = i } }
+    let env: Vec<str> = []
+    for name in ["SystemRoot", "SystemDrive", "PATH", "TEMP", "TMP", "USERPROFILE", "HTTPS_PROXY", "HTTP_PROXY"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+    Place { root: root.clone(), mcp: "${dots.own[0..cut]}/tt-mcp.exe", dots, user: (std.sys.Env.var("USERPROFILE") ?? "").replace("\\", "/"), from: std.sys.Env.var("TT_KIT_URL") ?? "", env, film: video.find_tools(root) is .Some(_) }
+}
+
+priv fn Place.film_dir(p: Place) -> str { "${p.root}/ffmpeg" }
+/// FFmpeg was there at the start, or is where this puts it.
+priv fn Place.has(p: Place, what: Part) -> bool needs { std.sys.Fs } {
+    match what { .Film => p.film || video.there("${p.film_dir()}/bin/ffmpeg.exe") && video.there("${p.film_dir()}/bin/ffprobe.exe"), .Dots => p.dots.there() }
+}
+
+/// Works until the board says stop.
+pub fn run(board: std.sync.Mutex<Board>, p: Place) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let looked: u64 = 0
+    while !(board.with { mut b => b.stop }) {
+        let now = std.sys.Clock.now()
+        if looked == 0 || now - looked > 2_000_000_000 {
+            looked = now
+            // Another program may have got something, or the owner threw it away.
+            let (film, dots, agents) = (p.has(.Film), p.has(.Dots), agents_of(p.user))
+            board.with { mut b =>
+                for q in [(Part.Film, film), (Part.Dots, dots)] { if !b.step(q.0).busy() { if q.1 { b.put(q.0, .Ready) } else if b.step(q.0) is .Ready { b.put(q.0, .Missing) } } }
+                if b.agents != agents { b.agents = agents.clone() }
+                b.known = true
+            }
+        }
+        let (who, all) = board.with { mut b => (std.mem.replace(mut b.connect, []), b.agents.clone()) }
+        for i in who {
+            if i < all.len() {
+                let why = all[i].join(p.mcp)
+                board.with { mut b => if i < b.agents.len() { b.agents[i].why = why.clone(); b.agents[i].on = why is .None } }
+            }
+        }
+        let next: Option<Part> = board.with { mut b => if b.ask.is_empty() { .None } else { .Some(b.ask[0]) } }
+        let .Some(part) = next else { video.nap(30); continue }
+        // One program at a time.
+        let lock = std.sys.Fs.try_lock_path("${p.root}/kit.lock") catch { std.sys.IoError { .. } => .None }
+        let .Some(mine) = move lock else {
+            try { std.sys.Fs.make_dir_all(p.root)? } catch { std.sys.IoError { .. } => { board.with { mut b => b.ask = []; b.put(part, .Broken { why: "Can't write to ${p.root}." }) }; continue } }
+            if p.has(part) { board.with { mut b => b.asked(); b.put(part, .Ready) } }
+            video.nap(300)
+            continue
+        }
+        defer std.sys.Fs.Lock.release(move mine)
+        let why = if p.has(part) { Option<str>.None } else { match part { .Film => p.get_film(board), .Dots => p.get_dots(board) } }
+        let stopped = board.with { mut b => b.stop }
+        board.with { mut b =>
+            b.asked()
+            b.put(part, if why is .Some(w) { .Broken { why: if stopped { "Stopped." } else { w } } } else { .Ready })
+        }
+    }
+}
+
+priv fn Place.get_film(p: Place, board: std.sync.Mutex<Board>) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let dir = p.film_dir()
+    let work = "$dir/work"
+    let f = ffmpeg()
+    let zip = "$work/${f.called()}"
+    if p.fetch(board, .Film, f, zip, 0) is .Some(why) { return .Some(why) }
+    board.with { mut b => b.put(.Film, .Unpacking) }
+    let top = "ffmpeg-9.1-essentials_build"
+    if p.unpack(board, zip, "$work/new", 1, ["$top/bin/ffmpeg.exe", "$top/bin/ffprobe.exe", "$top/LICENSE"]) is .Some(why) { return .Some(why) }
+    if p.step(board, ["$work/new/bin/ffmpeg.exe", "-version"]) is .Some(why) { return .Some("FFmpeg doesn't start: $why") }
+    drop_tree("$dir/bin")
+    if !moved("$work/new/bin", "$dir/bin") { return .Some("Can't write to $dir. A virus scanner may hold it. Try again.") }
+    let _ = moved("$work/new/LICENSE", "$dir/LICENSE")
+    drop_tree(work)
+    .None
+}
+
+priv fn Place.get_dots(p: Place, board: std.sync.Mutex<Board>) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let h = p.dots
+    let work = "${h.dir}/work"
+    let before: u64 = 0
+    let have = h.runs()
+    for f in [runtime(), cpp()] {
+        if !have && p.fetch(board, .Dots, f, "$work/${f.called()}", before) is .Some(why) { return .Some(why) }
+        before += f.size
+    }
+    if !h.taught() && p.fetch(board, .Dots, weights(), h.weights, before) is .Some(why) { return .Some(why) }
+    board.with { mut b => b.put(.Dots, .Unpacking) }
+    if !have {
+        // All of it beside its place first, and moved there when it is complete.
+        let new = "$work/new"
+        let zip = "$work/${runtime().called()}"
+        if p.unpack(board, zip, new, 2, ["onnxruntime/capi/onnxruntime.dll", "onnxruntime/capi/DirectML.dll"]) is .Some(why) { return .Some(why) }
+        if p.step(board, [p.tar(), "-xf", zip, "-C", new.clone(), "--strip-components", "1", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"]) is .Some(why) { return .Some(why) }
+        let deep = "msvc_runtime-14.51.36231.data/data/Scripts"
+        if p.step(board, [p.tar(), "-xf", "$work/${cpp().called()}", "-C", new.clone(), "--strip-components", "3", "$deep/msvcp140.dll", "$deep/msvcp140_1.dll", "$deep/vcruntime140.dll", "$deep/vcruntime140_1.dll"]) is .Some(why) { return .Some(why) }
+        drop_tree(h.runtime)
+        if !moved(new, h.runtime) { return .Some("Can't write to ${h.runtime}. A virus scanner may hold it. Try again.") }
+    }
+    drop_tree(work)
+    if h.there() { .None } else { .Some("This copy of trackertools came without its own part of CoTracker. Get the whole one.") }
+}
+
+/// Downloads a file, going on where an earlier try stopped, and checks that it is the right one before giving it its name. `before`: bytes of this part that are here already.
+priv fn Place.fetch(p: Place, board: std.sync.Mutex<Board>, part: Part, f: File, to: str, before: u64) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let of = part_size(part)
+    let cut: u64 = 0
+    for i in 0..to.len() { if to.byte(i) == 47u8 { cut = i } }
+    try { std.sys.Fs.make_dir_all(to[0..cut])? } catch { std.sys.IoError { .. } => return .Some("Can't write to ${to[0..cut]}.") }
+    let half = "$to.part"
+    board.with { mut b => b.put(part, .Getting { got: before, of }) }
+    if length(to) == f.size { return .None }
+    if length(half) > f.size { drop_file(half) }
+    if length(half) < f.size {
+        let url = if p.from.is_empty() { f.url.clone() } else { "${p.from}/${f.called()}" }
+        let only = if p.from.is_empty() { "=https" } else { "=http" }
+        let args: Vec<str> = ["${p.dots.sys}/curl.exe", "-q", "--fail", "--location", "--silent", "--show-error", "--proto", only.clone(), "--proto-redir", only, "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "45", "--retry", "3", "--continue-at", "-", "--output", half.clone(), url]
+        let why = p.watched(board, args) { board.with { mut b => b.put(part, .Getting { got: before + std.num.min(length(half), f.size), of }) } }
+        if why is .Some(w) { return .Some("The download stopped. Is the internet there? What is here already is kept. ($w)") }
+    }
+    // Hundreds of megabytes: read piece by piece.
+    let sum = summed(half) ?? ""
+    if sum != f.sum { drop_file(half); return .Some("The download of ${f.called()} isn't the file it should be. Try again.") }
+    board.with { mut b => b.put(part, .Getting { got: before + f.size, of }) }
+    if moved(half, to) { .None } else { .Some("Can't write $to.") }
+}
+
+priv fn length(path: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 } }
+priv fn drop_file(path: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} } }
+priv fn drop_tree(path: str) needs { std.sys.Fs } { try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => {} } }
+
+/// Virus scanners hold on to new files for a moment, so it is tried for a while.
+priv fn moved(from: str, to: str) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    for _ in 0..20u64 {
+        if (try { std.sys.Fs.rename(from, to)?; true } catch { std.sys.IoError { .. } => false }) { return true }
+        video.nap(250)
+    }
+    false
+}
+
+priv fn summed(path: str) -> Option<str> needs { std.sys.Fs } {
+    let h = std.crypto.Sha256.new()
+    let into = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let at: u64 = 0
+        while true {
+            into.clear()
+            let n = std.sys.Fs.read_at(fd, at, 1_048_576, mut into)?
+            if n == 0 { break }
+            h.update(into.view_of())
+            at += n
+        }
+    } catch { std.sys.IoError { .. } => return .None }
+    .Some(std.enc.hex_32(h.finish()))
+}
+
+/// Windows' own: Git's tar, which may come first on PATH, can't read a zip.
+priv fn Place.tar(p: Place) -> str { "${p.dots.sys}/tar.exe" }
+
+priv fn Place.unpack(p: Place, board: std.sync.Mutex<Board>, zip: str, to: str, strip: u64, files: [str]) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    drop_tree(to)
+    try { std.sys.Fs.make_dir_all(to)? } catch { std.sys.IoError { .. } => return .Some("Can't write to $to.") }
+    let args: Vec<str> = [p.tar(), "-xf", zip.clone(), "-C", to.clone(), "--strip-components", "$strip"]
+    for f in files { args.push(f.clone()) }
+    p.step(board, args)
+}
+
+priv fn Place.step(p: Place, board: std.sync.Mutex<Board>, args: Vec<str>) -> Option<str> needs { std.sys.Process } { p.watched(board, args) {} }
+
+/// Runs a program to its end, or until the app closes, and calls `tick` many times a second meanwhile. Its own last words if it failed.
+priv fn Place.watched(p: Place, board: std.sync.Mutex<Board>, args: Vec<str>, tick: || -> ()) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args.clone())
+    cmd.env = .Some(p.env.clone())
+    let how = std.sys.SpawnOptions.piped()
+    how.stderr = .MergeStdout
+    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return .Some("${args[0]} didn't start.") }
+    defer std.sys.IoChild.abort(move child)
+    let said = std.bytes.Bytes.new()
+    let n: u64 = 0
+    while true {
+        match video.pull(mut child, mut said) { .End => break, _ => {} }
+        if (board.with { mut b => b.stop }) { return .Some("Stopped.") }
+        n += 1
+        if n % 6 == 0 { tick() }
+    }
+    if video.ended_well(mut child) { return .None }
+    let last = ""
+    for line in std.text.from_utf8_lossy(said.view_of()).lines() { if !line.trim().is_empty() { last = line.trim().clone() } }
+    .Some(if last.is_empty() { "${args[0]} failed" } else { last })
+}

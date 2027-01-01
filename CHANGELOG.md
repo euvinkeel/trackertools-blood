@@ -3,6 +3,13 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.12, 2026-12-31
+
+- One file is all you need to send to someone. It brings its other parts along.
+- A setup screen gets FFmpeg and CoTracker with one button, and shows how far it is.
+- Codex, Antigravity and Cursor connect with one press. For other agents there is a text to paste.
+- Setup is on the start screen.
+
 ## 0.11, 2026-12-31
 
 - Jev sees how a small thing moves: it gets the moments before and after each frame too. In a rough sketch it finds more, and takes fewer wrong things for it.

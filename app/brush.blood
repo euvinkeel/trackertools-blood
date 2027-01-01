@@ -223,7 +223,6 @@ pub fn App.spotted(a: App, traces: [core.Trace]) -> Vec<Spot> {
 pub fn App.tracking(a: App) -> str {
     if a.paint.to_seek > 0 { return "Searching ${a.paint.sought * 100 / a.paint.to_seek}%, ${a.paint.seek_rate.to_u64()} frames a second" }
     match a.paint.state {
-        .Installing { what } => "$what…"
         .Starting => "Starting CoTracker…"
         .Elsewhere => "Another program is tracking…"
         .Working => "Tracking ${a.paint.done * 100 / std.num.max(a.paint.total, 1)}%, ${a.paint.rate.to_u64()} frames a second${if a.paint.slow { ", without a graphics card" } else { "" }}"

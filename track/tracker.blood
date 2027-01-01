@@ -4,19 +4,16 @@ namespace track
 /// Frames sent ahead of the answers. The worker holds more than this, so sending never waits for it.
 priv const AHEAD: u64 = 48
 
-/// Works until the board says stop: installs CoTracker if asked, and follows whatever is wanted.
+/// Works until the board says stop: follows whatever is wanted, once CoTracker is installed.
 pub fn run(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools, h: Home) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let failed: u64 = 0
     let cleaned = false
+    let looked: u64 = 0
     // Whether it has to be set up is said before it is needed.
     if h.brain() is .None { let size = h.download(); board.with { mut b => b.state = .Missing { size } } }
     while !(board.with { mut b => b.stop }) {
-        if (board.with { mut b => std.mem.replace(mut b.install, false) }) {
-            match install(board, h) {
-                .None => board.with { mut b => b.state = .Resting }
-                .Some(why) => board.with { mut b => b.state = .Broken { why } }
-            }
-        }
+        // It may be installed any moment.
+        if std.sys.Clock.now() - looked > 1_000_000_000 && (board.with { mut b => b.state is .Missing { .. } }) { looked = std.sys.Clock.now(); if h.there() { board.with { mut b => b.state = .Resting } } }
         if !(reel.with { mut r => r.frames.len() > 0 }) || (board.with { mut b => b.state is .Broken { .. } }) { video.nap(30); continue }
         if !cleaned && (board.with { mut b => b.told }) { cleaned = true; tidy(board) }
         load(board, reel)
@@ -93,14 +90,14 @@ priv fn serve(board: std.sync.Mutex<Board>, reel: std.sync.Mutex<video.Reel>, to
         let .Some(mine) = turn(h.dir) else { elsewhere(board); return .None }
         defer std.sys.Fs.Lock.release(move mine)
         while !ready {
-            if (board.with { mut b => b.stop || b.install }) { return .None }
+            if (board.with { mut b => b.stop }) { return .None }
             match video.pull(mut child, mut inbox) { .End => return .Some(last_words(mut child)), _ => {} }
             if std.sys.Clock.now() - began > 120_000_000_000 { return .Some("CoTracker didn't start within two minutes.") }
             match take(mut inbox) { .Some(.Ready { slow }) => { ready = true; board.with { mut b => b.slow = slow } }, .Some(.Wrong { why }) => return .Some(why), _ => {} }
         }
     }
     let idle = std.sys.Clock.now()
-    while !(board.with { mut b => b.stop || b.install }) {
+    while !(board.with { mut b => b.stop }) {
         // The search has found that the video can't be read.
         if (board.with { mut b => b.state is .Broken { .. } }) { video.nap(30); continue }
         load(board, reel)

@@ -143,7 +143,7 @@ fn open(dir: str, weights: str) -> Ort needs { Sys, Call } fails { Wrong } {
     // Windows has a DirectML.dll of its own, often an older one. The first one loaded is the one used.
     if o.dll("$dir/DirectML.dll")? == 0 { fail Wrong { why: "Windows can't load DirectML.dll. It needs Windows 10 or later with DirectX 12." } }
     let dll = o.dll("$dir/onnxruntime.dll")?
-    if dll == 0 { fail Wrong { why: "Windows can't load onnxruntime.dll. Install Microsoft's Visual C++ runtime from aka.ms/vc14/vc_redist.x64.exe and try again." } }
+    if dll == 0 { fail Wrong { why: "Windows can't load onnxruntime.dll." } }
     let get = Sys.find(dll, o.name("OrtGetApiBase")?)
     if get != 0 { o.api = Call.c1(read(Call.c0(get)), API) }
     if o.api == 0 { fail Wrong { why: "This onnxruntime.dll is too old." } }

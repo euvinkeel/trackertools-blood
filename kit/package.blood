@@ -1,0 +1,11 @@
+/// Gets what the app needs from elsewhere, unpacks what came inside it, and connects AI agents to it.
+Package {
+    name: "kit"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Process, .Env]
+    test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "video", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+        Dep { name: "track", source: .Workspace, caps: [.Clock, .Fs, .Process, .Env] }
+    ]
+}

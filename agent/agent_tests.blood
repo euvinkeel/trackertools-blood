@@ -68,7 +68,7 @@ test "tiles fill the picture, and no more" {
     assert laid(1, 16.0, 16.0).2 == 8.0 && step(0.75) == 100.0 && step(8.0) == 10.0
 }
 
-test "every tool's description is sound" { let all = hands()?; assert all.len() == 15 }
+test "every tool's description is sound" { let all = hands()?; assert all.len() == 16 }
 
 test "once the owner changes the project, what was wanted before isn't tracked any more" {
     provide { std.sys.Host, std.tasks.PoolTasks } {

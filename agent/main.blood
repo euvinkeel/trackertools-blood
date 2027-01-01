@@ -1,14 +1,16 @@
 namespace agent
 
 /// What an agent is told about the program before anything else.
-priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWhich object to use: add_paint for a thing with some texture that moves, turns or grows (you paint over it, a model follows it); add_pattern for something small that always looks the same, such as a mouse cursor or an icon; add_point to place something by hand on a few frames, with a smooth way between them; add_image to put a picture on the video. After adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong: paint again on that frame, show another look, or pin it."
+priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. If anything isn't installed yet, setup tells, and installs it. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWhich object to use: add_paint for a thing with some texture that moves, turns or grows (you paint over it, a model follows it); add_pattern for something small that always looks the same, such as a mouse cursor or an icon; add_point to place something by hand on a few frames, with a smooth way between them; add_image to put a picture on the video. After adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong: paint again on that frame, show another look, or pin it."
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
         let root = store.home()
         let own = (try { std.os.self_path()? } catch { std.os.Errno { .. } => "" }).replace("\\", "/")
         let brain = track.home(root, own)
-        let tools = video.find_tools() ?? video.Tools { ffmpeg: "", ffprobe: "" }
+        let place = kit.place(root, own)
+        let box = std.sync.Mutex.new(kit.Board {})
+        defer { let _ = std.sync.Mutex.into_inner(move box) }
         try {
             let config = mcp.Session.Config.new("trackertools", "0.1.0")
             config.instructions = .Some(ABOUT)
@@ -16,7 +18,13 @@ pub fn main() -> u8 {
             let runner = mcp.stdio.Runner.new()
             let desk = Desk {}
             let owed: Option<mcp.CallId> = .None
-            while move visit(mut session, mut runner, mut desk, owed, tools, root, brain) is .Some(next) { desk = move next.0; owed = .Some(next.1) }
+            scope {
+                let t = fork { kit.run(box, place) }
+                // It may have been installed since.
+                while move visit(mut session, mut runner, mut desk, owed, found(root), root, brain, box) is .Some(next) { desk = move next.0; owed = .Some(next.1) }
+                box.with { mut b => b.stop = true }
+                t.join_ok()
+            }
             0u8
         } catch {
             mcp.Error { message, .. } => { std.sys.Stdio.eprintln("trackertools: $message"); 1u8 }
@@ -24,8 +32,10 @@ pub fn main() -> u8 {
     }
 }
 
+priv fn found(root: str) -> video.Tools needs { std.sys.Env, std.sys.Fs } { video.find_tools(root) ?? video.Tools { ffmpeg: "", ffprobe: "" } }
+
 /// One open video, from opening it until another is opened or the agent leaves. `owed`: the call that opened it and waits for its answer.
-priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: Desk, owed: Option<mcp.CallId>, tools: video.Tools, root: str, brain: track.Home) -> Option<(Desk, mcp.CallId)> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: Desk, owed: Option<mcp.CallId>, tools: video.Tools, root: str, brain: track.Home, box: std.sync.Mutex<kit.Board>) -> Option<(Desk, mcp.CallId)> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let none = desk.path.is_empty()
     let reel = std.sync.Mutex.new(video.Reel { path: desk.path.clone(), dir: "", info: desk.info, frames: desk.frames.clone(), stop: none })
     let board = std.sync.Mutex.new(track.Board { dir: "${desk.shop.dir}/traces", stop: none })
@@ -43,8 +53,9 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
             match move event {
                 .None => break
                 .Some(.CallTool(call)) => {
-                    if call.name == "open_video" {
-                        match move open(call, desk.path, desk.shop.file, tools, root) {
+                    if call.name == "setup" { let _ = session.reply_tool(call.id, set_up(call, box, root)) }
+                    else if call.name == "open_video" {
+                        match move open(call, desk.path, desk.shop.file, found(root), root) {
                             .Failed { why } => { let _ = session.reply_tool(call.id, mcp.Tool.Result.error(why)) }
                             .Same => { let _ = session.reply_tool(call.id, desk.answer(call, board, mark, reel, tools)) }
                             .Opened { desk: d } => { next = .Some((move d, call.id)); break }
@@ -92,7 +103,7 @@ priv fn open(call: mcp.Tool.Call, now: str, now_file: str, tools: video.Tools, r
         }
     }
     if path == now && store.same_file(file, now_file) { return .Same }
-    if tools.ffmpeg.is_empty() { return .Failed { why: "FFmpeg isn't installed on this computer. It has to be on PATH, or in the folder TT_FFMPEG names." } }
+    if tools.ffmpeg.is_empty() { return .Failed { why: "FFmpeg isn't installed on this computer. Call setup with install to get it." } }
     if !video.there(path) { return .Failed { why: "There is no file $path. Give the whole path." } }
     let .Some(info) = (video.probe(tools, path) { false }) else { return .Failed { why: "$path isn't a video FFmpeg can read." } }
     let .Some(frames) = video.times(tools, path) else { return .Failed { why: "$path has no frames FFmpeg can read." } }

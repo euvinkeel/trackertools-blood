@@ -7,7 +7,7 @@ Package {
     ffi: Ffi {
         symbols: ["LoadLibraryExW", "GetProcAddress", "VirtualAlloc", "VirtualFree", "memcpy", "QueryPerformanceCounter", "QueryPerformanceFrequency", "Sleep", "SetPriorityClass", "@indirect"]
         // No terminal.
-        windows: Link { libs: ["kernel32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["kernel32", "libvcruntime"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [Dep { name: "core", source: .Workspace }]
 }
