@@ -1,20 +1,156 @@
 /// A video's projects: which one is open, what it is called, and starting another.
 namespace app
 
-pub enum Titled { Menu, Shut, New, Open { n: u64 }, Name { text: str }, Typed }
+/// What the mouse does with them. `Menu`: the name in the toolbar was pressed, which starts at `x`. `Twin`: a copy of the open one. `Typed`: the name is done.
+pub enum Titled { Menu { x: f64 }, Shut, New, Twin, File, Open { n: u64 }, Name { text: str }, Typed }
 
 pub struct Binder {
     /// Which of the video's projects is open, or 0 for a project file's.
     pub n: u64 = 0
+    /// The video has more than one.
+    pub many: bool = false
     /// All of them, looked up when the menu opens.
     pub all: Vec<store.Sister> = []
     pub menu: bool = false
+    /// The name was changed since, so an empty one is shown as it is.
+    typed: bool = false
+    /// Where the menu hangs, in points from the left.
+    pub x: f64 = 0.0
+    /// Which one `App.to` means, or 0 for the last one.
+    pub to: u64 = 0
 }
 
-pub fn App.project_on(mut a: App, move what: Titled) {}
-/// The project's name in the toolbar. Pressed, it opens the menu.
-priv fn project_name(a: App, mut v: ui.View<Msg>) {}
+pub fn App.project_on(mut a: App, move what: Titled) {
+    if a.name.is_empty() { return }
+    match move what {
+        .Menu { x } => { a.binder.menu = !a.binder.menu; a.binder.typed = false; a.binder.x = x; if a.binder.menu { a.around.card = false; a.asks.push(.Projects) } }
+        .Shut | .Typed => { a.binder.menu = false }
+        .New => { a.binder.menu = false; a.asks.push(.Fresh) }
+        .Twin => { a.binder.menu = false; a.asks.push(.Twin) }
+        .File => { a.binder.menu = false; a.asks.push(.KeepAs) }
+        .Open { n } => { a.binder.menu = false; if n != a.binder.n { a.asks.push(.Other { n }) } }
+        .Name { text } => if a.doc.file.is_empty() { a.binder.typed = true; let _ = a.do(.Title { name: text }) }
+    }
+}
+
+/// What the open project is called: its file's name without the ending, or its own.
+pub fn App.titled(a: App) -> str {
+    if !a.doc.file.is_empty() { let name = store.name_of(a.doc.file); return name[0..name.len() - store.ENDING.len()].clone() }
+    store.title(a.h_.now, std.num.max(a.binder.n, 1))
+}
+
+/// What the window is called. The project's name is only said if it tells anything.
+pub fn App.window_title(a: App) -> str {
+    if a.name.is_empty() { return "trackertools" }
+    let more = a.doc.file.is_empty() && (a.binder.many || store.named(a.h_.now, std.num.max(a.binder.n, 1)))
+    "${a.called()}${if more { " · ${a.titled()}" } else { "" }} - trackertools"
+}
+
+/// `3 objects, 1 note`, or `Empty`.
+pub fn held_in(things: u64, notes: u64) -> str {
+    let out = ""
+    for k in [(things, "object"), (notes, "note")] { if k.0 > 0 { if !out.is_empty() { out.push(", ") }; out.push(if k.0 == 1 { "1 ${k.1}" } else { "${k.0} ${k.1}s" }) } }
+    if out.is_empty() { "Empty" } else { out }
+}
+
+/// The project's name in the toolbar, `long` points of it at most. Pressed, it opens the menu.
+priv fn project_name(a: App, mut v: ui.View<Msg>, long: f64) {
+    if a.name.is_empty() || a.home { return }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), ..(if a.binder.menu { ui.Style { bg: .Some(grey(52u8)), radius: 5.0 } } else { bare() }) })
+    v.row("project", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 5.0 }) { mut v =>
+        v.text("name", shorter(mut v, a.titled(), long), words(mut v, 200u8))
+        v.canvas_static("more", ui.Size { w: 10.0, h: 8.0 }) { mut c => fold_mark(mut c, 5.0, 4.0, false, grey(135u8)) }
+    }
+    v.on_input_masked(ui.InputMask.of(.Down)) { move e => match e.kind { .Down { button: .Left, .. } => .Send(.Project { what: .Menu { x: e.rect.x.to_f64() } }), _ => .Pass } }
+}
+
+/// How high one of the projects is in the menu, and how many show before the list scrolls.
+priv const EACH: f64 = 42.0
+priv const SHOWN: f64 = 6.0
+
 /// The menu, over the window.
-priv fn project_menu(a: App, mut v: ui.View<Msg>) {}
-/// Marks the pin on this frame as a guess, or as sure.
-pub fn App.guess(mut a: App) {}
+priv fn project_menu(a: App, mut v: ui.View<Msg>) {
+    if !a.binder.menu || a.home { return }
+    let wide = std.num.min(300.0, a.vw - 16.0)
+    let long = wide - 16.0
+    let left = std.num.max(std.num.min(a.binder.x, a.vw - wide - 8.0), 8.0)
+    v.stack("projects", ui.Box { style: v.style(ui.Style { overlay: true }), w: .Fill, h: .Fill }) { mut v =>
+        v.stack("behind", ui.Box { w: .Fill, h: .Fill }) { mut _ => }
+        v.on_click(.Project { what: .Shut })
+        // The window's own keys don't work under this.
+        v.key(.Escape, ui.Mods {}, .Project { what: .Shut })
+        v.stack("place", ui.Box { pad: at_pad(left, TOP - 4.0), w: .Hug, h: .Hug }) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(grey(30u8)), radius: 8.0, border_w: 1.0, border: .Some(grey(58u8)), clip_children: true, pad: ui.Insets.xy(8.0, 8.0) })
+            v.col("card", ui.Box { style: card, w: .Fixed { pt: wide.to_f32() }, h: .Hug, gap: 2.0 }) { mut v =>
+                if !a.doc.file.is_empty() { open_row(a, mut v, long) }
+                let all: Vec<store.Sister> = []
+                for s in a.binder.all { if s.n != a.binder.n && !s.unused { all.push(s.clone()) } }
+                let rows = all.len() + (if a.binder.n > 0 { 1 } else { 0 })
+                let most = std.num.clamp((a.vh - TOP - 150.0) / EACH, 1.5, SHOWN + 0.5)
+                let tall = std.num.min(rows.to_f64(), most) * EACH
+                if rows > 0 {
+                    v.scroll("all", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+                        // The open one comes first, so it is never scrolled away.
+                        if a.binder.n > 0 { open_row(a, mut v, long) }
+                        for s in all { other_row(a, mut v, s, long) }
+                    }
+                }
+                rule(mut v, "r1", long)
+                does(mut v, "new", "New project", "", long, .New)
+                if a.doc.file.is_empty() && !store.unused(a.h_.now, a.binder.n) { does(mut v, "twin", "Duplicate this one", "", long, .Twin) }
+                does(mut v, "file", if a.doc.file.is_empty() { "Save as a file…" } else { "Save as another file…" }, "Ctrl+Shift+S", long, .File)
+            }
+        }
+    }
+}
+
+priv fn does(mut v: ui.View<Msg>, key: str, name: str, hint: str, long: f64, move what: Titled) {
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0), ..bare() }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, words(mut v, BRIGHT))
+        if !hint.is_empty() { v.text("hint", hint, words(mut v, FAINT)) }
+    }
+    v.on_click(.Project { what: move what })
+}
+
+/// The open project, marked with a dot. Its name can be typed right there. A file's name is the file's.
+priv fn open_row(a: App, mut v: ui.View<Msg>, long: f64) {
+    v.row("open", ui.Box { style: v.style(ui.Style { bg: .Some(grey(40u8)), radius: 5.0, pad: ui.Insets.xy(9.0, 0.0) }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: EACH.to_f32() }, align: .Center, gap: if a.doc.file.is_empty() { 8.0 } else { 16.0 } }) { mut v =>
+        v.canvas_static("dot", ui.Size { w: 8.0, h: 8.0 }) { mut c => dot(mut c, 4.0, 4.0, 7.0, ui.Color.from_rgb(0x4FA3FF, 1.0)) }
+        let held = held_in(a.h_.now.objects.len(), a.h_.now.notes.len())
+        if !a.doc.file.is_empty() {
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("name", shorter(mut v, store.name_of(a.doc.file), long - 40.0), words(mut v, BRIGHT))
+                v.text("held", "$held, in a file of its own", words(mut v, FAINT))
+            }
+            return
+        }
+        let room = long - 18.0 - 16.0 - 8.0 - v.measure_text(held, small()).to_f64() - 1.0
+        let st = v.style(ui.Style { bg: .Some(grey(14u8)), color: .Some(grey(BRIGHT)), radius: 5.0, font: small(), pad: ui.Insets.xy(8.0, 5.0) })
+        let box: ui.Sizing = .Fixed { pt: room.to_f32() }
+        v.stack("field", ui.Box { w: box, h: .Fixed { pt: 27.0 } }) { mut v =>
+            v.field("name", "Name", if a.h_.now.name.is_empty() && !a.binder.typed { a.titled() } else { a.h_.now.name }, ui.FieldSpec { w: box, h: .Fixed { pt: 27.0 }, font: .Some(small()), style: st }) { move s => .Project { what: .Name { text: move s } } }
+            v.on_key(.Enter, ui.Mods {}, .Project { what: .Typed })
+        }
+        v.text("held", held, words(mut v, FAINT))
+    }
+}
+
+priv fn other_row(a: App, mut v: ui.View<Msg>, s: store.Sister, long: f64) {
+    v.row_ix(s.n, ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 33.0, top: 0.0, right: 9.0, bottom: 0.0, specified: true }, ..bare() }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: EACH.to_f32() }, align: .Center }) { mut v =>
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("name", shorter(mut v, s.name, long - 40.0), words(mut v, BRIGHT))
+            v.text("held", "${held_in(s.things, s.notes)}, ${ago(a.wall - s.at)}", words(mut v, FAINT))
+        }
+    }
+    v.on_click(.Project { what: .Open { n: s.n } })
+}
+
+/// Marks the pin on this frame as a guess, or as sure. Something tracked says itself where it was seen.
+pub fn App.guess(mut a: App) {
+    let .Some(id) = a.on else { return }
+    let .Some(i) = a.h_.now.index(id) else { return }
+    if a.h_.now.objects[i].tracked() { return }
+    if a.h_.now.objects[i].locked { a.note = "It is locked."; return }
+    let f = a.seen()
+    for p in a.h_.now.objects[i].pins { if p.frame == f { let _ = a.do(.SetPin { id, pin: core.Pin { guess: !p.guess, ..p } }); return } }
+}

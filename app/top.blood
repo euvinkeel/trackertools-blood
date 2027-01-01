@@ -3,25 +3,72 @@ namespace app
 
 priv fn top(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(grey(28u8)), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
-    // Small windows lose the keys first, then the names.
-    let (keys, names) = (a.vw >= 880.0, a.vw >= 700.0)
+    let all: [(Tool, Icon, str, str); 7] = [(.Select, .Select, "Select", "V"), (.Sketch, .Sketch, "Sketch", "S"), (.Paint, .Paint, "Paint", "P"), (.Pattern, .Pattern, "Pattern", "T"), (.Jev, .Jev, "Jev", "G"), (.Point, .Point, "Point", "D"), (.Note, .Note, "Note", "N")]
+    let wide: fn(f32) -> f64 = { w => w.to_f64() + 6.0 }
+    let names_wide = wide(v.measure_text("Media", small()))
+    let keys_wide = wide(v.measure_text("M", ui.Font.sized(10.5, 0u8)))
+    for t in all { names_wide += wide(v.measure_text(t.2, small())); keys_wide += wide(v.measure_text(t.3, ui.Font.sized(10.5, 0u8))) }
+    // What is always there: the icons, the spaces between them, and the agents, if any are here.
+    let most = std.num.clamp(a.vw * 0.13, 70.0, 180.0)
+    let named = if a.name.is_empty() || a.home { 0.0 } else { std.num.min(v.measure_text(a.titled(), small()).to_f64(), most) + 37.0 }
+    let left = a.vw - 16.0 - 2.0 * 36.0 - 2.0 * 38.0 - 14.0 - 12.0 - 8.0 * 33.0 - named - badge_wide(a, mut v)
+    // Small windows lose the least needed first, and the names of the tools last.
+    let open = take(mut left, wide(v.measure_text("Open", small())), 0.0)
+    let names = take(mut left, names_wide, 0.0)
+    let save = take(mut left, wide(v.measure_text("Save", small())), 0.0)
+    let age = take(mut left, 44.0, 0.0)
+    let keys = take(mut left, keys_wide, 190.0)
+    let other = take(mut left, 48.0, 330.0)
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
         icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Tree)
-        tool(mut v, "open", .Open, "Open", "", a.home, .Home)
-        if a.vw >= 860.0 { tool(mut v, "save", .Save, "Save", "", false, .Keep) } else { icon_button(mut v, "save", .Save, 30.0, true, .Keep) }
-        if a.vw >= 760.0 { quiet(mut v, "as", "As…", 42.0, false, .KeepAs) }
-        project_name(a, mut v)
-        v.spacer("gap", .Fixed { pt: if keys { 8.0 } else { 0.0 } }, .Fixed { pt: 1.0 })
+        tool(mut v, "open", .Open, if open { "Open" } else { "" }, "", a.home, .Home)
+        tool(mut v, "save", .Save, if save { "Save" } else { "" }, "", false, .Keep)
+        if other { quiet(mut v, "as", "As…", 42.0, false, .KeepAs) }
+        project_name(a, mut v, most)
+        v.spacer("gap", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
         v.row("tools", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 8.0, pad: ui.Insets.all(2.0) }), w: .Hug, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
-            let all: [(Tool, Icon, str, str); 7] = [(.Select, .Select, "Select", "V"), (.Sketch, .Sketch, "Sketch", "S"), (.Paint, .Paint, "Paint", "P"), (.Pattern, .Pattern, "Pattern", "T"), (.Jev, .Jev, "Jev", "G"), (.Point, .Point, "Point", "D"), (.Note, .Note, "Note", "N")]
             for t in all { tool(mut v, t.2, t.1, if names { t.2 } else { "" }, if keys { t.3 } else { "" }, a.tool == t.0, .Use { tool: t.0 }) }
             tool(mut v, "media", .Media, if names { "Media" } else { "" }, if keys { "M" } else { "" }, false, .Media)
         }
-        v.text_box("how", if a.vw >= 960.0 { a.how() } else { "" }, .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
+        v.text_box("how", two_lines(mut v, a.how(), left - 20.0), .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
         guest_badge(a, mut v)
-        if names { quiet(mut v, "version", version(), 38.0, false, .About { to: .News }) }
+        if age { quiet(mut v, "version", version(), 38.0, false, .About { to: .News }) }
         icon_button(mut v, "panel", .Right, 30.0, a.right() > 0.0, .Panel)
     }
+}
+
+/// The room `guest_badge` takes at most, and the space before it. A test sees to it that the two agree.
+priv fn badge_wide(a: App, mut v: ui.View<Msg>) -> f64 {
+    let all = a.company()
+    if all.is_empty() { return 0.0 }
+    let wide = 0.0
+    for q in all { wide += v.measure_text(q.0, small()).to_f64() + 22.0 }
+    if a.vw >= 1100.0 && all.len() <= 3 && wide <= (if a.vw >= 1500.0 { 320.0 } else { 150.0 }) { wide + 22.0 } else { std.num.min(all.len(), if a.vw >= 960.0 { 5 } else { 3 }).to_f64() * 14.0 + (if all.len() > 1 { 42.0 } else { 22.0 }) }
+}
+
+/// Takes `some` of what is left, if `rest` stays. False if it doesn't.
+priv fn take(mut left: f64, some: f64, rest: f64) -> bool { if left < some + rest { return false }; left -= some; true }
+
+/// As many whole sentences as go on two lines.
+priv fn two_lines(mut v: ui.View<Msg>, text: str, wide: f64) -> str {
+    let out = ""
+    for part in text.split(". ") {
+        let more = if out.is_empty() { part.clone() } else { "$out. $part" }
+        if lines(mut v, more, wide) > 2 { return if out.is_empty() { out } else { "$out." } }
+        out = more
+    }
+    out
+}
+
+/// How many lines a text takes.
+priv fn lines(mut v: ui.View<Msg>, text: str, wide: f64) -> u64 {
+    let n: u64 = 1
+    let line = ""
+    for word in text.split(" ") {
+        let more = if line.is_empty() { word.clone() } else { "$line $word" }
+        if v.measure_text(more, small()).to_f64() <= wide { line = more } else { n += 1; line = word.clone() }
+    }
+    n
 }
 
 /// An icon, a name, and the key that does the same.

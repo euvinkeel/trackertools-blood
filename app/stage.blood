@@ -29,6 +29,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
         let y = e.y.to_f64()
         match e.kind {
             .Wheel { dy, .. } => .Send(.Look { x, y, by: if dy < 0.0 { 1.2 } else { 1.0 / 1.2 }, mods: e.mods })
+            .Down { .. } | .Move if a.on_draft(x, y) => .Pass
             .Down { button, clicks } => .Send(.Press { x, y, button, clicks, mods: e.mods })
             .Move => if a.tool is .Select && a.grab is .Nothing { .Pass } else { .Send(.Move { x, y, mods: e.mods }) }
             .Up { .. } | .Cancel => .Send(.Let)

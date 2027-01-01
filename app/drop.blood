@@ -14,6 +14,7 @@ pub fn App.dropped(mut a: App, file: str) {
     let path = file.replace("\\", "/")
     if win.fits(win.IMAGES, path) { a.extra = path; a.asks.push(.Extra); return }
     a.to = .Some(path)
+    a.binder.to = 0
     a.trouble = .None
     if a.setup {
         // Without FFmpeg it waits for Start.

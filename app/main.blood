@@ -71,11 +71,16 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     let post = std.sync.Mutex.new(Post {})
     // Opened again only to change the proxy: everything else stays as it is.
     let again = a.again
-    let keep: Option<u64> = if again { .Some(a.player.head()) } else { .None }
+    // Another project of the same video starts where this one was.
+    let same = !again && !path.is_empty() && path == a.h_.now.video && a.frames.len() > 0
+    let keep: Option<u64> = if again || same { .Some(a.player.head()) } else { .None }
+    let (look, near, lens) = (a.look, a.near, a.lens)
     a.again = false
     a.name = path[(last(path, 47u8) ?? 0)..path.len()].clone()
-    a.frames = core.Frames { at: [] }
+    let shown = a.player.shown
     a.player = core.Player { pace: a.settings.pace }
+    if same && keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release(); let _ = a.player.take_order(); a.player.shown = shown }
+    else { a.frames = core.Frames { at: [] } }
     a.asks = if a.to is .Some(_) && !tools.ffmpeg.is_empty() { [.Go] } else { [] }
     a.grab = .Nothing
     a.live = Live {}
@@ -83,11 +88,12 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
     let unread: Option<str> = .None
     if !again {
         let wall = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
-        let (opened, project, why) = if way.file.is_empty() { store.Store.open_one(root, path, if way.n > 0 { way.n } else { store.last_sister(root, path) }, wall, "") } else { store.Store.open_file(root, way.file, path, wall, "") }
+        let n = if way.like.is_empty() { way.n } else { store.twin(root, path, way.like) ?? 0 }
+        let (opened, project, why) = if way.file.is_empty() { store.Store.open_one(root, path, if n > 0 { n } else { store.last_sister(root, path) }, wall, "") } else { store.Store.open_file(root, way.file, path, wall, "") }
         a.doc = Doc { file: way.file.clone() }
         shop = move opened
-        a.binder = Binder { n: shop.n }
-        unread = why
+        a.binder = Binder { n: shop.n, many: !path.is_empty() && store.several(root, path), to: a.binder.to }
+        unread = if !way.like.is_empty() && n == 0 { .Some("Can't write a copy of this project.") } else { why }
         let (takes, stroke) = shop.takes(project)
         a.takes = move takes
         a.owed = []
@@ -95,14 +101,13 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         // Counted from the time, so another window or an agent never gives a take the same number.
         a.stroke = std.num.max(stroke, (std.sys.Clock.wall().ns / 1_000_000).to_u64())
         a.start(move project)
+        if same { a.look = look; a.near = near; a.lens = lens }
     }
     let phone = jev.home(root)
     a.jev_start(phone.has_key(), shop.dir, again)
     board.with { mut b => b.dir = "${shop.dir}/traces" }
-    a.w = 0
-    a.h = 0
-    a.tall = 0
-    a.built = 0.0
+    // The picture stays up until there is a new one.
+    if !same { a.w = 0; a.h = 0; a.tall = 0; a.built = 0.0 }
     a.sharp = false
     a.told = .None
     a.home = path.is_empty()
@@ -130,7 +135,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         let f4 = fork { write_files(post, root) }
         let f5 = fork { jev.run(seer, reel, tools, phone) }
         let f6 = fork { tend(rack, reel) }
-        let s = Stage { keep }
+        let s = Stage { keep, same }
         let cards: Vec<Card> = []
         let turned: Vec<u8> = []
         if again { a.shelf = [] }
@@ -142,12 +147,12 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             a.jev_along(mut r, seer, rack, shop.dir, std.sys.Clock.now())
             r.invalidate(ui.app.MAIN)
             if busy || late { r.wake_now() }
-            r.set_idle_wait_ms(if a.setup || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { 60 } else { 500 })
+            r.set_idle_wait_ms(if a.setup || a.kit.dots.busy() || (a.built > 0.0 && a.built < 1.0) || a.paint.state is .Working || a.jev.busy || !a.jev.cutting.is_empty() || a.paint.to_seek > 0 || a.doc.busy || a.doc.asked || !a.doc.to.is_empty() { std.num.min(a.guests_rest(), 60) } else { a.guests_rest() })
             if !puppet.turn(a, mut r, lines) { break }
             let came: Option<str> = if puppet.on { puppet.let_go() } else { door.dropped() }
             if came is .Some(file) { a.dropped(file) }
             if puppet.on { a.held = if puppet.held.is_empty() || !win.fits(a.takes_in(), puppet.held) { .None } else { .Some(puppet.held.clone()) } } else { door.open(a.takes_in()); a.held = door.over() }
-            let open = r.next(mut a, { a, mut sh => sh.window_with(ui.app.MAIN, if a.name.is_empty() { "trackertools" } else { "${a.called()} - trackertools" }, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 640.0, h: 440.0 }) } }) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => a.on(move m); a.list_cmds(mut c) })
+            let open = r.next(mut a, { a, mut sh => sh.window_with(ui.app.MAIN, a.window_title(), ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 640.0, h: 440.0 }) } }) }, { _, a, mut v => draw(a, mut v) }, { mut a, move m, mut c => a.on(move m); a.list_cmds(mut c) })
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(a.pointer()) }
             a.save(mut shop, false)
             a.send(mut shop, post, board, std.sys.Clock.now())
@@ -182,7 +187,15 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                         if ok { a.note = "Copied. Paste it into a chat with your agent." } else { a.trouble = .Some("Windows didn't let it be copied. Try again.") }
                     }
                     .Projects => a.binder.all = store.sisters(root, path)
-                    .Fresh => if !path.is_empty() { next = .Some(Going { video: path.clone(), n: store.next_sister(root, path) }); a.again = false }
+                    .Fresh => if !path.is_empty() {
+                        if a.doc.file.is_empty() && store.unused(a.h_.now, shop.n) { a.note = "This project is still empty." }
+                        else {
+                            // What was just made counts, so this one isn't taken for an unused one.
+                            a.save(mut shop, true)
+                            if store.fresh(root, path) is .Some(n) { next = .Some(Going { video: path.clone(), n }); a.again = false } else { a.trouble = .Some("Can't write a new project to $root.") }
+                        }
+                    }
+                    .Twin => if !path.is_empty() { next = .Some(Going { video: path.clone(), like: shop.dir.clone() }); a.again = false }
                     .Other { n } => if !path.is_empty() { next = .Some(Going { video: path.clone(), n }); a.again = false }
                     .Keep => if a.doc.file.is_empty() { a.ask_new(mut puppet) } else { a.doc.asked = true }
                     .KeepAs => a.ask_new(mut puppet)
@@ -229,6 +242,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
         post.with { mut m => m.stop = true }
         f4.join_ok()
         a.settle(mut shop, post, board)
+        a.note_on(.Typed)
         a.save(mut shop, true)
         // The picture on screen, or, when that was the original, the nearest one in memory.
         if !a.again { reel.with { mut q =>
@@ -267,6 +281,8 @@ fn App.warned(mut a: App, q: video.Reel) { if q.trouble is .Some(_) && a.told !=
 /// What one open video's loop remembers from turn to turn.
 struct Stage {
     keep: Option<u64> = .None
+    /// What is on screen is still the last project's, and right for this one too, until the video is read again.
+    same: bool = false
     then: u64 = 0
     still: u64 = 0
     wave: Vec<u8> = []
@@ -310,14 +326,15 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         samples = q.peaks.samples
         if samples > 0 { file = "${q.dir}/sound.pcm" }
         a.warned(q)
-        if a.frames.len() == 0 && q.spots.len() > 0 {
+        if (a.frames.len() == 0 || s.same) && q.spots.len() > 0 {
             a.frames = q.frames.clone()
             a.made = []
             a.tall = q.tall
             a.wide = q.info.width.to_f64()
             a.high = q.info.height.to_f64()
             a.fps = q.info.fps
-            if s.keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release() }
+            if !s.same && s.keep is .Some(k) { a.player.scrub(a.frames, k); a.player.release() }
+            if s.same { s.same = false; s.still = now }
         }
         if q.spots.len() > 0 {
             a.built = q.built.to_f64() / q.spots.len().to_f64()
@@ -375,7 +392,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     // The sound's picture changes when the timeline moves, or up to ten times a second while more is ready.
     let wide = (a.lanes() * scale).to_u64()
     let of = Drawn { lens: a.lens, wide, samples, built: (a.built * 100_000.0).to_u64() }
-    if of != s.wave_of && (of.lens != s.wave_of.lens || of.wide != s.wave_of.wide || now - s.wave_at > 100_000_000) && wide > 0 {
+    if of != s.wave_of && (of.lens != s.wave_of.lens || of.wide != s.wave_of.wide || now - s.wave_at > 100_000_000) && wide > 0 && !s.same {
         s.wave_of = of
         s.wave_at = now
         let high = ((WAVE - 1.0) * scale).to_u64()
@@ -387,7 +404,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
     if fresh { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(MOVES, s.easel.px, s.easel.w, s.easel.h * a.tracks.strip.rows.len(), ui.PixelOrder.Bgra8) } }
 
     // The cache line follows the pictures in memory too, so it is painted 30 times a second.
-    if a.frames.len() > 0 && wide > 0 && now - s.line_at > 33_000_000 {
+    if a.frames.len() > 0 && !s.same && wide > 0 && now - s.line_at > 33_000_000 {
         s.line_at = now
         reel.with { mut q => paint_cache(a, q, wide, mut s.line) }
         let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.upload_external(CACHED, s.line, wide, 1, ui.PixelOrder.Bgra8) }
@@ -406,5 +423,5 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
             if heard is .At { us } { check.tally.heard += 1; let d = std.f64.abs(us - a.player.at); if check.tally.turns > 60 && d > check.tally.off_worst { check.tally.off_worst = d } }
         }
     }
-    more || a.gone < 1.0 || !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
+    more || s.same || a.gone < 1.0 || !a.player.settled() || check.on || !(a.grab is .Nothing) || a.frames.len() == 0 && !a.name.is_empty() && a.trouble is .None || (!a.sharp && a.tall > 0 && now - s.still < 3_000_000_000)
 }

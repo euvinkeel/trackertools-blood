@@ -105,32 +105,93 @@ priv fn one(base: Option<core.Object>, mine: Option<core.Object>, theirs: Option
     let .Some(m) = mine else { return if base is .Some(_) { .None } else { theirs.clone() } }
     let .Some(t) = theirs else { return if base is .Some(b) && b == m { .None } else { .Some(m.clone()) } }
     let .Some(b) = base else { return .Some(m.clone()) }
-    let q = m.clone()
-    if m.name == b.name { q.name = t.name.clone() }
-    if m.guide == b.guide { q.guide = t.guide }
-    // Nudges count a sketch's takes, so the two go together.
-    if m.kind == b.kind && m.nudges == b.nudges { q.kind = t.kind.clone(); q.nudges = t.nudges.clone() }
-    if m.hidden == b.hidden { q.hidden = t.hidden }
-    if m.locked == b.locked { q.locked = t.locked }
-    if m.by == b.by { q.by = t.by.clone() }
-    if m.first == b.first { q.first = t.first }
-    if m.last == b.last { q.last = t.last }
-    if q.first > q.last { q.first = m.first; q.last = m.last }
-    // Pins are measured from what is followed, so the two go together.
-    if m.follows == t.follows { q.pins = pins(b.pins, m.pins, t.pins) }
-    else if m.follows == b.follows && m.pins == b.pins { q.follows = t.follows; q.pins = t.pins.clone() }
-    if q.pins.is_empty() && !q.tracked() { q.pins = m.pins.clone() }
-    .Some(q)
+    .Some(both(b, m, t))
 }
 
-/// Frame by frame: a pin set or taken away by either of us.
-priv fn pins(base: [core.Pin], mine: [core.Pin], theirs: [core.Pin]) -> Vec<core.Pin> {
-    let at: fn([core.Pin], u64) -> Option<core.Pin> = { v, f => for p in v { if p.frame == f { return .Some(p) } }; .None }
-    let out: Vec<core.Pin> = []
-    for m in mine {
-        if at(base, m.frame) != .Some(m) { core.pin_in(mut out, m) }
-        else if at(theirs, m.frame) is .Some(t) { core.pin_in(mut out, t) }
+/// One object that all three have.
+priv fn both(b: core.Object, m: core.Object, t: core.Object) -> core.Object {
+    if t == b { return m.clone() }
+    if m == b { return t.clone() }
+    let q = m.clone()
+    // Pins are measured from what is followed, so the two go together.
+    let all = m.follows != t.follows && m.follows == b.follows && m.pins == b.pins
+    Edit.of(b, t).into(mut q)
+    if m.guide == b.guide { q.guide = t.guide }
+    if all { q.follows = t.follows; q.pins = t.pins.clone() }
+    q
+}
+
+/// What they changed of one object, apart from what it is inside of.
+struct Edit { was: core.Object, now: core.Object, name: bool, kind: bool, pins: Vec<u64> }
+
+fn Edit.of(b: core.Object, t: core.Object) -> Edit {
+    let e = Edit { was: b.clone(), now: t.clone(), name: b.name != t.name, kind: b.kind != t.kind || b.nudges != t.nudges, pins: [] }
+    let (i, k): (u64, u64) = (0, 0)
+    while i < b.pins.len() || k < t.pins.len() {
+        let f = if k >= t.pins.len() || i < b.pins.len() && b.pins[i].frame < t.pins[k].frame { b.pins[i].frame } else { t.pins[k].frame }
+        let (had, has) = (i < b.pins.len() && b.pins[i].frame == f, k < t.pins.len() && t.pins[k].frame == f)
+        if !(had && has && b.pins[i] == t.pins[k]) { e.pins.push(f) }
+        if had { i += 1 }
+        if has { k += 1 }
     }
-    for t in theirs { if at(mine, t.frame) is .None && at(base, t.frame) != .Some(t) { core.pin_in(mut out, t) } }
+    e
+}
+
+/// Does the same to `q`, but for what was changed there too.
+fn Edit.into(e: Edit, mut q: core.Object) {
+    let b = e.was
+    let t = e.now
+    if e.name && q.name == b.name { q.name = t.name.clone() }
+    // Nudges count a sketch's takes, so the two go together.
+    if e.kind && q.kind == b.kind && q.nudges == b.nudges { q.kind = t.kind.clone(); q.nudges = t.nudges.clone() }
+    if q.hidden == b.hidden { q.hidden = t.hidden }
+    if q.locked == b.locked { q.locked = t.locked }
+    if q.by == b.by { q.by = t.by.clone() }
+    let (first, last) = (q.first, q.last)
+    if first == b.first { q.first = t.first }
+    if last == b.last { q.last = t.last }
+    if q.first > q.last { q.first = first; q.last = last }
+    if e.pins.is_empty() || q.follows != t.follows { return }
+    let one: Option<core.Pin> = if q.pins.is_empty() { .None } else { .Some(q.pins[0]) }
+    let all = if e.pins.len() > 8 { pins(b.pins, q.pins, t.pins) } else {
+        let p = std.mem.replace(mut q.pins, [])
+        for f in e.pins {
+            let i = pin_at(p, f)
+            let mine: Option<core.Pin> = if i < p.len() && p[i].frame == f { .Some(p[i]) } else { .None }
+            let k = pin_at(b.pins, f)
+            if mine != (if k < b.pins.len() && b.pins[k].frame == f { Option.Some(b.pins[k]) } else { .None }) { continue }
+            let n = pin_at(t.pins, f)
+            if n < t.pins.len() && t.pins[n].frame == f { if mine is .Some(_) { p[i] = t.pins[n] } else { p.insert(i, t.pins[n]) catch { std.NotFound { .. } => {} } } }
+            else if mine is .Some(_) { let _ = p.try_remove(i) }
+        }
+        p
+    }
+    // Something placed by hand needs a place.
+    if all.is_empty() && !q.tracked() { if one is .Some(p) { all = [p] } }
+    q.pins = move all
+}
+
+/// The place of the first pin on `f` or after it.
+priv fn pin_at(v: [core.Pin], f: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = v.len
+    while lo < hi { let mid = (lo + hi) / 2; if v[mid].frame < f { lo = mid + 1 } else { hi = mid } }
+    lo
+}
+
+/// Frame by frame: a pin set or taken away by either of us. They are all in order.
+priv fn pins(base: [core.Pin], mine: [core.Pin], theirs: [core.Pin]) -> Vec<core.Pin> {
+    let out: Vec<core.Pin> = Vec.with_capacity<core.Pin>(mine.len + theirs.len)
+    let (b, m, t): (u64, u64, u64) = (0, 0, 0)
+    while m < mine.len || t < theirs.len {
+        let f = if t >= theirs.len || m < mine.len && mine[m].frame < theirs[t].frame { mine[m].frame } else { theirs[t].frame }
+        while b < base.len && base[b].frame < f { b += 1 }
+        let old = b < base.len && base[b].frame == f
+        let (has, had) = (m < mine.len && mine[m].frame == f, t < theirs.len && theirs[t].frame == f)
+        if has { if !old || base[b] != mine[m] { out.push(mine[m]) } else if had { out.push(theirs[t]) } }
+        else if !old || base[b] != theirs[t] { out.push(theirs[t]) }
+        if has { m += 1 }
+        if had { t += 1 }
+    }
     out
 }

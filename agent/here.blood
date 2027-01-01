@@ -1,0 +1,196 @@
+/// Who this agent is to the owner and to other agents, what it is at, and who else is here.
+namespace agent
+
+pub struct Me {
+    /// Its own, as long as the program runs.
+    pub id: str = ""
+    /// What the program that talks to us calls itself.
+    pub client: str = ""
+    /// The name it asked for, or "".
+    pub wish: str = ""
+    /// What the owner sees, and every name it had before in this visit.
+    pub name: str = ""
+    pub was: Vec<str> = []
+    /// What it did last, and where.
+    did: str = ""
+    object: Option<u64> = .None
+    frame: Option<u64> = .None
+}
+
+/// Longer than this, and a name is cut off.
+const NAME: u64 = 32
+
+/// One line, and not too long.
+fn short(s: str, most: u64) -> str {
+    let t = joined(std.text.split_whitespace(s), " ")
+    if t.len() <= most { return t }
+    "${std.text.trim(t[0..std.text.floor_char_boundary(t, most)])}…"
+}
+
+/// A name for a program that talks to us, such as `claude-code`.
+fn known(client: str) -> str {
+    let c = std.text.lower(client)
+    for n in ["Claude", "Codex", "Antigravity", "Gemini", "Cursor"] { if c.contains(std.text.lower(n)) { return n.clone() } }
+    "Agent"
+}
+
+/// `wish`, or with a number if someone has it already.
+fn free_name(wish: str, here: [store.Guest]) -> str {
+    for n in 1..1000u64 {
+        let s = if n == 1 { wish.clone() } else { "$wish $n" }
+        let used = false
+        for g in here { if std.text.eq_ignore_ascii_case(g.name, s) { used = true } }
+        if !used { return s }
+    }
+    wish.clone()
+}
+
+/// Is `by` this agent?
+fn Me.is(m: Me, by: str) -> bool { !by.is_empty() && (m.name == by || m.was.contains(by)) }
+
+/// Everyone here but this one.
+fn Desk.others(d: Desk) -> Vec<store.Guest> needs { std.sys.Fs, std.sys.Clock } {
+    let all = store.guests(d.shop.dir, std.sys.Clock.wall().ns)
+    all.retain { g => g.id != d.me.id }
+    all
+}
+
+/// Takes a name nobody else here has, and says that it is here.
+pub fn Desk.arrive(mut d: Desk) needs { std.sys.Fs, std.sys.Clock } {
+    if d.shop.dir.is_empty() || d.me.id.is_empty() { return }
+    // Two that come in the same moment wait for each other, or they would both take the same name.
+    let door: Option<std.sys.Fs.Lock> = try { std.sys.Fs.make_dir_all("${d.shop.dir}/with")?; .Some(std.sys.Fs.lock_path_within("${d.shop.dir}/with/door", std.time.Duration { ns: 1_000_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+    defer if move door is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    let name = free_name(if d.me.wish.is_empty() { known(d.me.client) } else { d.me.wish.clone() }, d.others())
+    if !d.me.was.contains(name) { d.me.was.push(name.clone()) }
+    d.me.name = name
+    d.sign(false, "")
+}
+
+/// The same project with another name for what `old` made and took.
+fn signed(p: core.Project, old: str, new: str) -> core.Project {
+    let q = p.clone()
+    for i in 0..q.objects.len() { if q.objects[i].by == old { q.objects[i].by = new.clone() } }
+    for i in 0..q.notes.len() { if q.notes[i].taken == old { q.notes[i].taken = new.clone() } }
+    q
+}
+
+/// Takes another name while it is here. What it made and took goes along, or nobody would know whose it is.
+pub fn Desk.rename(mut d: Desk, wish: str, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>) needs { std.sys.Fs, std.sys.Clock } {
+    let old = d.me.name.clone()
+    d.me.wish = wish.clone()
+    d.arrive()
+    if old.is_empty() || old == d.me.name { return }
+    let lock = d.shop.lock(3000)
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    if lock is .None { return }
+    match d.shop.news() {
+        .New { project } => { d.now = project.clone(); d.shop.was = move project }
+        .Nothing => {}
+        .Lost => return
+    }
+    let p = signed(d.now, old, d.me.name)
+    if p != d.now && d.shop.write(p) {
+        d.now = move p
+        for i in 0..d.steps.len() { d.steps[i] = (signed(d.steps[i].0, old, d.me.name), signed(d.steps[i].1, old, d.me.name)) }
+    }
+    d.hand(board, mark)
+}
+
+/// Says what it is at, or, if that is "", what it did last.
+fn Desk.sign(d: Desk, busy: bool, doing: str) needs { std.sys.Fs, std.sys.Clock } {
+    store.sign(d.shop.dir, store.Guest { id: d.me.id.clone(), name: d.me.name.clone(), at: std.sys.Clock.wall().ns, busy, doing: if doing.is_empty() { d.me.did.clone() } else { doing.clone() }, object: d.me.object, frame: d.me.frame })
+}
+
+/// Does what a call asks, and lets the others see it.
+pub fn Desk.call(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    if d.path.is_empty() { return d.answer(call, board, mark, reel, tools) }
+    // After a long silence the others take it to be gone, and its name may be someone else's now.
+    if !(std.sys.Fs.exists("${d.shop.dir}/with/${d.me.id}.json") ?? true) { d.arrive() }
+    let was = d.now.clone()
+    let (object, frame) = (d.me.object, d.me.frame)
+    let now = deed(call.name, call.arguments_raw, was, was)
+    if !now.at.is_empty() { d.me.object = now.object; d.me.frame = now.frame; d.sign(true, now.at) }
+    let r = d.answer(call, board, mark, reel, tools)
+    let then = deed(call.name, call.arguments_raw, was, d.now)
+    if r.is_error() { d.me.object = object; d.me.frame = frame } else if !then.did.is_empty() { d.me.did = then.did.clone(); d.me.object = then.object; d.me.frame = then.frame }
+    d.sign(false, "")
+    r
+}
+
+/// What a call says about where the agent is at. The rest of it is for the tool itself.
+@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<u64> = .None, done: Option<bool> = .None }
+@derive(std.Json) struct On1 { frame: u64 = 0 }
+
+/// A call in a few words for the owner: while it is at it, and when it is done. "" says nothing.
+@derive(Eq, Show) struct Deed { at: str = "", did: str = "", object: Option<u64> = .None, frame: Option<u64> = .None }
+
+/// `was`, `now`: the project before and after the call.
+fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
+    let g: Gist = std.json.decode<Gist>(raw) catch { std.json.Bad { .. } => Gist {} }
+    let fs = g.frames.clone()
+    for p in g.pins { fs.push(p.frame) }
+    fs.sort()
+    let object = g.object
+    let frame: Option<u64> = if g.frame is .Some(_) { g.frame } else if fs.is_empty() { .None } else { .Some(fs[0]) }
+    let on = match fs.len() { 0 => if g.frame is .Some(f) { "frame $f" } else { "" }, 1 => "frame ${fs[0]}", _ => "${fs.len()} frames" }
+    let from = if fs.len() > 1 { "frames ${fs[0]} to ${fs[fs.len() - 1]}" } else { on.clone() }
+    let it = if g.object is .Some(id) { let n = label(now, id); short(if n.is_empty() { label(was, id) } else { n }, 30) } else { "" }
+    let plain = tool.starts_with("add_") && g.object is .None
+    if plain {
+        let what = if g.name is .Some(n) { short(n, 30) } else { match tool { "add_paint" => "paint", "add_pattern" => "a pattern", "add_image" => "a picture", _ => "a point" } }
+        let new: Option<u64> = .None
+        for o in now.objects { if was.index(o.id) is .None { new = .Some(o.id) } }
+        if new is .Some(id) { it = short(label(now, id), 30) }
+        return Deed { at: "Adding $what", did: "Added ${if it.is_empty() { what.clone() } else { it.clone() }}", object: new, frame }
+    }
+    let (at, did): (str, str) = match tool {
+        "look" => if it.is_empty() { ("Looking at $from", "Looked at $from") } else { ("Checking $it on $from", "Checked $it on $from") }
+        "path" => ("Checking where $it is", "Checked where $it is")
+        "export" => ("Saving the motion of $it", "Saved the motion of $it")
+        "add_paint" => ("Painting $it on $on", "Painted $it on $on")
+        "add_pattern" => ("Showing $it on $on", "Showed $it on $on")
+        "pin" => ("Pinning $it on $on", "Pinned $it on $on")
+        "clear_frame" => ("Clearing $it on $on", "Cleared $it on $on")
+        "change" => { let old = short(label(was, g.object ?? 0), 30); ("Changing $old", if old == it { "Changed $it" } else { "Renamed $old to $it" }) }
+        "put_inside" => if g.inside is .Some(up) { let into = short(label(now, up), 30); ("Putting $it inside $into", "Put $it inside $into") } else { ("Taking $it out", "Took $it out") }
+        "delete" => ("Deleting $it", "Deleted $it")
+        "undo" => ("Taking its last change back", "Took its last change back")
+        "note" => { let n = "note ${g.note ?? 0}"; if g.done == .Some(true) { ("Finishing $n", "Finished $n") } else { ("Taking $n", if now.note(g.note ?? 0) is .Some(k) && now.notes[k].taken.is_empty() { "Put $n back" } else { "Working on $n" }) } }
+        _ => ("", "")
+    }
+    if g.note is .Some(n) && now.note(n) is .Some(k) { frame = .Some(now.notes[k].frame) }
+    Deed { at, did, object, frame }
+}
+priv fn label(p: core.Project, id: u64) -> str { if p.index(id) is .Some(i) { p.objects[i].name.clone() } else { "" } }
+
+/// Who made an object, for an answer: nothing if it was this agent.
+fn Desk.maker(d: Desk, o: core.Object) -> str { if d.me.is(o.by) { "" } else if o.by.is_empty() { "the owner" } else { o.by.clone() } }
+
+/// What an answer ends with when a call changed something that isn't this agent's own.
+fn Desk.whose(d: Desk, before: core.Project, tool: str, raw: str) -> str {
+    let g: Gist = std.json.decode<Gist>(raw) catch { std.json.Bad { .. } => return "" }
+    let .Some(i) = before.index(g.object ?? 0) else { return "" }
+    let who = d.maker(before.objects[i])
+    if who.is_empty() { "" } else { " ${called(before.objects[i])} ${if tool == "delete" { "belonged" } else { "belongs" }} to $who." }
+}
+
+/// `40 seconds ago`.
+fn ago(ns: i64) -> str {
+    let s = std.num.max(ns, 0) / 1_000_000_000
+    if s < 2 { "just now" } else if s < 120 { "$s seconds ago" } else { "${s / 60} minutes ago" }
+}
+
+/// Who else is here, one a line.
+fn company(here: [store.Guest], now: i64) -> str {
+    if here.len == 0 { return "" }
+    let s = "Also here:"
+    for g in here {
+        s.push("\n  ${g.name}, ")
+        let what = if g.doing.is_empty() { "nothing yet" } else { g.doing.clone() }
+        s.push(if g.busy { "right now: $what" } else { "${ago(now - g.at)}: $what" })
+        if g.object is .Some(id) { s.push(" (#$id)") }
+    }
+    s.push("\n")
+    s
+}

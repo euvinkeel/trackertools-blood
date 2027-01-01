@@ -18,31 +18,13 @@ fn App.save(mut a: App, mut s: store.Store, at_once: bool) needs { std.sys.Fs, s
     match s.keep(a.h_.now, now, at_once) {
         .Same => {}
         .Failed => { a.unsaved = .Some("Can't save the project to ${s.dir}.") }
-        .Theirs { project } => {
+        .Theirs { project, base, theirs } => {
             for t in s.takes(project).0 { let have = false; for q in a.takes { if q.0 == t.0 { have = true } }; if !have { a.takes.push((t.0, t.1.clone())) } }
-            a.take_in(project)
+            a.look_around(s.dir)
+            a.take_both(base, theirs, project)
         }
     }
     if a.h_.now == s.was { a.unsaved = a.doc.failed.clone() }
-}
-
-/// The project as someone else left it, as one step of undo.
-pub fn App.take_in(mut a: App, p: core.Project) {
-    if !become(mut a.h_, p) { return }
-    a.note = "Changed by another program. Ctrl+Z takes it back."
-    if a.on is .Some(id) && p.index(id) is .None { a.on = .None }
-    if a.within is .Some(id) && p.index(id) is .None { a.enter(.None) }
-    if a.frames.len() > 0 { a.work() }
-}
-
-/// The whole project becomes `p`, as one step.
-priv fn become(mut h: core.History, p: core.Project) -> bool {
-    if h.held || h.now == p { return false }
-    h.past.push(h.now.clone())
-    h.future = []
-    h.naming = .None
-    h.now = p.clone()
-    true
 }
 
 /// The project file the window works on, "" if none, and how far behind it is. The folder has everything at once; the file is written from it by a thread of its own, a few seconds later.
@@ -153,6 +135,7 @@ priv fn App.told_of(mut a: App, move said: Answer, mut s: store.Store, board: st
         .Moved { shop, from } => {
             s = move shop
             a.doc = Doc { file: s.file.clone(), from }
+            a.binder.n = s.n
             board.with { mut b => b.dir = "${s.dir}/traces" }
             // Undo can bring back a sketch the file has no takes of.
             for t in a.takes { if !(std.sys.Fs.exists("${s.dir}/take-${t.0}.json") ?? false) && !a.owed.contains(t.0) { a.owed.push(t.0) } }
@@ -191,12 +174,13 @@ pub fn App.new_file(a: App) -> str {
     "${if dot > (last(video, 47u8) ?? 0) + 1 { video[0..dot - 1].clone() } else { video }}${store.ENDING}"
 }
 
-/// A video to open, and the project file it belongs to, or "". `n`: which of the video's projects, or 0 for the last one.
-pub struct Going { pub video: str = "", pub file: str = "", pub n: u64 = 0 }
+/// A video to open, and the project file it belongs to, or "". `n`: which of the video's projects, or 0 for the last one. `like`: a new one, a copy of what is in this folder by then.
+pub struct Going { pub video: str = "", pub file: str = "", pub n: u64 = 0, pub like: str = "" }
 
 /// How to open `path`, a video or a project file. Asks where its video is if nobody knows. None: it stays as it is.
 fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Option<Going> needs { std.sys.Fs, win.Os } {
-    if !store.is_file(path) { return .Some(Going { video: path.clone() }) }
+    let n = std.mem.replace(mut a.binder.to, 0)
+    if !store.is_file(path) { return .Some(Going { video: path.clone(), n }) }
     if store.same_file(path, a.doc.file) && !held { a.home = false; return .None }
     match store.look_at(root, path) {
         .No { why } => { a.trouble = .Some(why); .None }

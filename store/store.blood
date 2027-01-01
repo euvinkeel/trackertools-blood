@@ -23,8 +23,8 @@ pub struct Store {
 pub enum Kept {
     Same
     Failed
-    /// Someone else changed the project. This is theirs and ours together.
-    Theirs { project: core.Project }
+    /// Someone else changed the project, from `base` to `theirs`. `project` is theirs and ours together.
+    Theirs { project: core.Project, base: core.Project, theirs: core.Project }
 }
 
 /// Where the app keeps its things: `TT_DATA_DIR`, or its own folder in the user's local data.
@@ -143,15 +143,17 @@ pub fn Store.keep(mut s: Store, p: core.Project, now: u64, at_once: bool) -> Kep
     if lock is .None && !at_once { return if now - s.since > 10 * SOON && mine { .Failed } else { .Same } }
     let next = p.clone()
     let mark = s.mark
+    let other: Option<(core.Project, core.Project)> = .None
     match s.news() {
         .Nothing => {}
-        .New { project } => { next = merge(s.was, p, project); if !mine { s.was = project.clone() } }
+        .New { project } => { next = merge(s.was, p, project); other = .Some((s.was.clone(), project.clone())); if !mine { s.was = project.clone() } }
         .Lost => { if !mine { return .Same }; if !s.set_aside(now) { return .Failed } }
     }
     // What couldn't be written now is read and merged again the next time.
     if mine && !s.write(next) { s.since = now; s.mark = mark; return .Failed }
     s.since = 0
-    if next == p { .Same } else { .Theirs { project: move next } }
+    if next == p { return .Same }
+    if move other is .Some(o) { let (base, theirs) = move o; .Theirs { project: move next, base: move base, theirs: move theirs } } else { .Same }
 }
 
 /// A name for a file about object `name` beside the video, as `clip - Paint 1.json`. Never one that is there already.

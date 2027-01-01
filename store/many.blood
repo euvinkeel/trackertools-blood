@@ -1,34 +1,96 @@
 /// A video can have many projects, each in a folder of its own. The first has the video's name and size for its folder's name; the others have their number too.
 namespace store
 
-/// One of a video's projects. `n`: its number, from 1.
-@derive(Eq, Show) pub struct Sister { pub n: u64, pub dir: str, pub name: str, pub things: u64, pub at: i64 }
+/// One of a video's projects. `n`: its number, from 1. `unused`: nobody has made anything in it or named it, so it needn't be shown.
+@derive(Eq, Show) pub struct Sister { pub n: u64, pub dir: str, pub name: str, pub things: u64, pub at: i64, pub notes: u64 = 0, pub unused: bool = false }
 
-priv fn folder(root: str, path: str, n: u64) -> str needs { std.sys.Fs } {
-    let size: u64 = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
-    "$root/projects/${core.fingerprint("${name_of(path)}|$size${if n > 1 { "|$n" } else { "" }}")}"
-}
+priv fn folder(root: str, path: str, n: u64) -> str needs { std.sys.Fs } { folder_at(root, path, long(path), n) }
+fn folder_at(root: str, path: str, size: u64, n: u64) -> str { "$root/projects/${core.fingerprint("${name_of(path)}|$size${if n > 1 { "|$n" } else { "" }}")}" }
 
 /// What to call a project that has no name.
-pub fn title(p: core.Project, n: u64) -> str { if p.name.is_empty() { "Project $n" } else { p.name.clone() } }
+pub fn title(p: core.Project, n: u64) -> str { if p.name.trim().is_empty() { "Project $n" } else { p.name.trim().clone() } }
+/// Did somebody give it a name?
+pub fn named(p: core.Project, n: u64) -> bool { title(p, n) != "Project $n" }
+/// Nothing was ever made in it, and it has no name. Numbers are never used twice, so the next one tells.
+pub fn unused(p: core.Project, n: u64) -> bool { p.next == 1 && p.objects.is_empty() && p.notes.is_empty() && p.in_ is .None && p.out is .None && !named(p, n) }
 
-/// All projects of a video, by number.
+/// All projects of a video, by number. One that can't be read has its number for a name.
 pub fn sisters(root: str, path: str) -> Vec<Sister> needs { std.sys.Fs } {
     let out: Vec<Sister> = []
+    let size = long(path)
     for n in 1..1000u64 {
-        let dir = folder(root, path, n)
+        let dir = folder_at(root, path, size, n)
         let m = stamp(dir)
         if m == (Mark {}) { if n == 1 { continue }; break }
-        let p = core.Project.read(std.sys.Fs.read_text("$dir/project.json") catch { _ => "" }) ?? core.Project {}
-        out.push(Sister { n, dir, name: title(p, n), things: p.objects.len() + p.notes.len(), at: m.at })
+        let read = project_in(dir)
+        let sound = read is .Some(_)
+        let p = read ?? core.Project {}
+        out.push(Sister { n, dir, name: title(p, n), things: p.objects.len(), notes: p.notes.len(), at: m.at, unused: sound && unused(p, n) })
     }
     out
 }
+
+/// Does a video have more than one project?
+pub fn several(root: str, path: str) -> bool needs { std.sys.Fs } { stamp(folder(root, path, 2)) != (Mark {}) }
 
 /// The number a new project of this video gets.
 pub fn next_sister(root: str, path: str) -> u64 needs { std.sys.Fs } {
     for n in 1..1000u64 { if stamp(folder(root, path, n)) == (Mark {}) { return n } }
     1000
+}
+
+/// Which of the video's projects is in folder `dir`, or 0 if none is.
+fn number_of(root: str, path: str, dir: str) -> u64 needs { std.sys.Fs } {
+    let size = long(path)
+    for n in 1..1000u64 {
+        let at = folder_at(root, path, size, n)
+        if at == dir { return n }
+        if n > 1 && stamp(at) == (Mark {}) { break }
+    }
+    0
+}
+
+/// Starts a new project of a video, and gives its number. It is in its folder at once, so that it is listed and agents find it. One that nobody ever used is taken first, so they don't pile up. None: it can't be written.
+pub fn fresh(root: str, path: str) -> Option<u64> needs { std.sys.Fs, std.sys.Clock } {
+    for s in sisters(root, path) { if s.unused { return .Some(s.n) } }
+    let n = next_sister(root, path)
+    if begin(root, path, n, core.Project { video: path.clone(), name: "Project $n" }) { .Some(n) } else { .None }
+}
+
+/// Starts a new project of a video with a copy of everything in folder `from`. None: it can't be written.
+pub fn twin(root: str, path: str, from: str) -> Option<u64> needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(p) = project_in(from) else { return .None }
+    let all = sisters(root, path)
+    let was = ""
+    for s in all { if s.dir == from { was = s.name.clone() } }
+    if was.is_empty() { was = if p.name.trim().is_empty() { "Project" } else { p.name.trim().clone() } }
+    // A copy of a copy is another copy.
+    let parts = was.split(" copy")
+    let end = parts[parts.len() - 1].clone()
+    if parts.len() > 1 && (end.is_empty() || (std.num.parse_u64(end.trim()) ?? 0) > 0) { was = was[0..was.len() - end.len() - 5].clone() }
+    let name = ""
+    for i in 1..1000u64 { name = "$was copy${if i == 1 { "" } else { " $i" }}"; let used = false; for s in all { if s.name == name { used = true } }; if !used { break } }
+    let n = next_sister(root, path)
+    let to = folder(root, path, n)
+    // The project itself comes last: without it, a copy that broke off isn't there.
+    try {
+        std.sys.Fs.make_dir_all("$to/traces")?
+        for e in std.sys.Fs.list(from)? { if e.name == "look.rgba" || e.name.ends_with(".json") && (e.name.starts_with("take-") || e.name.starts_with(SAID)) { let _ = std.sys.Fs.copy_file("$from/${e.name}", "$to/${e.name}")? } }
+        // Traces can be worked out again.
+        for e in std.sys.Fs.list("$from/traces") catch { std.sys.IoError { .. } => [] } { if trace_key(e.name) is .Some(_) { let _ = std.sys.Fs.copy_file("$from/traces/${e.name}", "$to/traces/${e.name}") catch { std.sys.IoError { .. } => 0 } } }
+    } catch { std.sys.IoError { .. } => return .None }
+    let q = p.clone()
+    q.name = name
+    q.video = path.clone()
+    if begin(root, path, n, q) { .Some(n) } else { .None }
+}
+
+/// Writes the first state of project `n`, unless it is there already.
+priv fn begin(root: str, path: str, n: u64, p: core.Project) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let s = Store { dir: folder(root, path, n), n }
+    let lock = s.lock(2000)
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    lock is .Some(_) && stamp(s.dir) == (Mark {}) && s.write(p)
 }
 
 /// The one the owner had open last.

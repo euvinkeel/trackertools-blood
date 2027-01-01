@@ -93,7 +93,10 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     let pins = a.h_.now.objects[i].pins.len()
     counted(mut v, "pins", "Pins", if pins == 0 { "none" } else { "$pins" }, grey(if pins == 0 { FAINT } else { BRIGHT }), "Remove", here && (a.h_.now.objects[i].tracked() || pins > 1), long, .Unpin)
     // Something tracked says itself where it was seen.
-    if here && !a.h_.now.objects[i].tracked() { switch(mut v, "guess", "This pin is a guess", unsure, long, .Guess) }
+    if !a.h_.now.objects[i].tracked() {
+        if here { switch(mut v, "guess", "This pin is a guess", unsure, long, .Guess) }
+        else { v.row("guess", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 25.0 }, align: .Center }) { mut v => v.text("name", "No pin on this frame", v.style(ui.Style { color: .Some(grey(72u8)), font: small() })) } }
+    }
     if kind is .Sketch { .. } { rule(mut v, "r5", long); drive_settings(a, mut v, long) }
     // The tool in hand may be another one than made this.
     if (a.tool is .Sketch && !(kind is .Sketch { .. })) || (a.tool is .Paint && !(kind is .Paint { .. })) || (a.tool is .Jev && !(kind is .Jev { .. })) { rule(mut v, "r2", long); let _ = in_hand(a, mut v, long) }

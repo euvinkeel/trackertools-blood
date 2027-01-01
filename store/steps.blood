@@ -1,0 +1,98 @@
+/// Someone else's work in the owner's undo. It is no step of its own: it is worked into every step, so going back and forth through them only moves what the owner did.
+namespace store
+
+/// Takes in what someone else did. `theirs` was made from `base`, and `now` is what that and the owner's work came to. Returns what they made of `base`, with the numbers their things have now.
+pub fn take_in(mut h: core.History, base: core.Project, theirs: core.Project, now: core.Project) -> core.Project {
+    let t = apart(base, h.now, theirs)
+    // What they deleted while the owner changed it stays, here and in every step.
+    for i in 0..base.objects.len() {
+        let id = base.objects[i].id
+        if t.index(id) is .Some(_) || now.index(id) is .None { continue }
+        let all: Vec<core.Object> = []
+        if i == 0 { all.push(base.objects[0].clone()) }
+        for o in t.objects { all.push(o.clone()); if i > 0 && o.id == base.objects[i - 1].id { all.push(base.objects[i].clone()) } }
+        if all.len() == t.objects.len() { all.push(base.objects[i].clone()) }
+        t.objects = move all
+    }
+    let next = free_numbers(mut h, base, t, now)
+    h.now = now.clone()
+    h.now.next = next
+    let w = Weave.of(base, t)
+    for i in 0..h.past.len() { w.into(mut h.past[i], next) }
+    for i in 0..h.future.len() { w.into(mut h.future[i], next) }
+    t
+}
+
+/// Something the owner made, took back and never saved can have the number of something new of theirs. In the steps it gets another one. Returns the next free number.
+priv fn free_numbers(mut h: core.History, base: core.Project, t: core.Project, now: core.Project) -> u64 {
+    let next = std.num.max(now.next, t.next)
+    let new: Vec<u64> = []
+    for o in t.objects { if base.index(o.id) is .None { new.push(o.id) } }
+    for n in t.notes { if base.note(n.id) is .None { new.push(n.id) } }
+    if new.is_empty() { return next }
+    for p in h.past { next = std.num.max(next, p.next) }
+    for p in h.future { next = std.num.max(next, p.next) }
+    for id in new {
+        let used = false
+        for i in 0..h.past.len() { used = other_number(mut h.past[i], id, next) || used }
+        for i in 0..h.future.len() { used = other_number(mut h.future[i], id, next) || used }
+        if used { next += 1 }
+    }
+    next
+}
+
+priv fn other_number(mut p: core.Project, id: u64, to: u64) -> bool {
+    if p.note(id) is .Some(i) { p.notes[i].id = to; return true }
+    let .Some(i) = p.index(id) else { return false }
+    p.objects[i].id = to
+    for k in 0..p.objects.len() {
+        if p.objects[k].follows == .Some(id) { p.objects[k].follows = .Some(to) }
+        if p.objects[k].guide == .Some(id) { p.objects[k].guide = .Some(to) }
+    }
+    true
+}
+
+/// A change, ready to be worked into many steps. There can be 200, each with thousands of pins, so most of them stays out of the merging: of everything in `light`, `base` and `theirs` have only the number and what it is inside of.
+struct Weave { base: core.Project, theirs: core.Project, light: Vec<u64>, gone: Vec<u64>, edits: Vec<Edit>, new: core.Project }
+
+/// What is left of an object without its own things.
+priv fn bones(o: core.Object) -> core.Object { core.Object { id: o.id, name: "", follows: o.follows, guide: o.guide, kind: .Point } }
+
+fn Weave.of(base: core.Project, theirs: core.Project) -> Weave {
+    let w = Weave { base: base.clone(), theirs: theirs.clone(), light: [], gone: [], edits: [], new: theirs.clone() }
+    for i in 0..base.objects.len() {
+        let id = base.objects[i].id
+        let .Some(k) = theirs.index(id) else { w.gone.push(id); continue }
+        if theirs.objects[k].follows != base.objects[i].follows || theirs.objects[k].guide != base.objects[i].guide { continue }
+        w.light.push(id)
+        if theirs.objects[k] != base.objects[i] { w.edits.push(Edit.of(base.objects[i], theirs.objects[k])) }
+        w.base.objects[i] = bones(base.objects[i])
+        w.theirs.objects[k] = bones(theirs.objects[k])
+    }
+    w
+}
+
+/// Works the change into one step.
+fn Weave.into(w: Weave, mut p: core.Project, next: u64) {
+    // What they deleted doesn't come back because the owner once moved it.
+    if !w.gone.is_empty() { p.objects.retain { o => !w.gone.contains(o.id) } }
+    let mine: Vec<core.Object> = []
+    for i in 0..p.objects.len() { if w.light.contains(p.objects[i].id) { let b = bones(p.objects[i]); mine.push(std.mem.replace(mut p.objects[i], move b)) } }
+    let q = merge(w.base, p, w.theirs)
+    for i in 0..q.objects.len() {
+        let id = q.objects[i].id
+        if !w.light.contains(id) { continue }
+        let (up, guide) = (q.objects[i].follows, q.objects[i].guide)
+        let .Some(t) = w.new.index(id) else { continue }
+        let at: Option<u64> = .None
+        for k in 0..mine.len() { if mine[k].id == id { at = .Some(k) } }
+        if at is .Some(k) {
+            for e in w.edits { if e.now.id == id { e.into(mut mine[k]) } }
+            q.objects[i] = std.mem.replace(mut mine[k], core.Object { id, name: "", kind: .Point })
+        } else { q.objects[i] = w.new.objects[t].clone() }
+        q.objects[i].follows = up
+        q.objects[i].guide = guide
+    }
+    q.next = next
+    p = move q
+}

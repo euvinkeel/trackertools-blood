@@ -20,7 +20,24 @@ pub fn sign(dir: str, g: Guest) needs { std.sys.Fs } {
     if dir.is_empty() || g.id.is_empty() { return }
     try { std.sys.Fs.make_dir_all("$dir/with")?; std.sys.Fs.write_atomic("$dir/with/${g.id}.json", std.json.encode(g))? } catch { std.sys.IoError { .. } => {} }
 }
-pub fn sign_out(dir: str, id: str) needs { std.sys.Fs } { if !dir.is_empty() && !id.is_empty() { try { std.sys.Fs.remove("$dir/with/$id.json")? } catch { std.sys.IoError { .. } => {} } } }
+pub fn sign_out(dir: str, id: str) needs { std.sys.Fs } {
+    if dir.is_empty() || id.is_empty() { return }
+    // The lock is a file of its own beside the name it is for.
+    for at in ["$id.json", ".$id.alive.lock"] { try { std.sys.Fs.remove("$dir/with/$at")? } catch { std.sys.IoError { .. } => {} } }
+}
+
+/// Kept by an agent as long as it is here. If its program is stopped, Windows lets go of it, and the others know that it is gone.
+pub fn hold(dir: str, id: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } {
+    if dir.is_empty() || id.is_empty() { return .None }
+    try { std.sys.Fs.make_dir_all("$dir/with")?; .Some(std.sys.Fs.lock_path_within("$dir/with/$id.alive", std.time.Duration { ns: 300_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+}
+priv fn dead(dir: str, id: str) -> bool needs { std.sys.Fs } {
+    let at = "$dir/with/$id.alive"
+    // One that couldn't say so is taken to be here.
+    if !(std.sys.Fs.exists("$dir/with/.$id.alive.lock") ?? false) { return false }
+    let l: Option<std.sys.Fs.Lock> = try { std.sys.Fs.try_lock_path(at)? } catch { std.sys.IoError { .. } => .None }
+    if move l is .Some(k) { std.sys.Fs.Lock.release(move k); true } else { false }
+}
 
 /// Everyone who is here at `now`, by name. Files of agents long gone are taken away.
 pub fn guests(dir: str, now: i64) -> Vec<Guest> needs { std.sys.Fs } {
@@ -29,7 +46,7 @@ pub fn guests(dir: str, now: i64) -> Vec<Guest> needs { std.sys.Fs } {
         if !std.text.ends_with(e.name, ".json") { continue }
         // One that is just being written is there the next time.
         let g: Guest = std.json.decode<Guest>(std.sys.Fs.read_text("$dir/with/${e.name}") catch { _ => "" }) catch { std.json.Bad { .. } => continue }
-        if now - g.at > GONE { sign_out(dir, g.id) } else { out.push(move g) }
+        if now - g.at > GONE || dead(dir, g.id) { sign_out(dir, g.id) } else { out.push(move g) }
     }
     out.sort_by { a, b => let c = a.name.cmp(b.name); if c is .Equal { a.id.cmp(b.id) } else { c } }
     out

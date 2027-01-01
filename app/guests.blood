@@ -10,12 +10,304 @@ pub struct Around {
     pub looked: u64 = 0
     /// The card with what they did is open.
     pub card: bool = false
+    /// What they changed lately, the newest last, and what of it still lights up.
+    pub deeds: Vec<Deed> = []
+    pub glows: Vec<Glow> = []
+    /// Everyone's colour, by name, in the order they came.
+    hues: Vec<(str, u64)> = []
+    /// What the row under the picture says about them, and since when.
+    said: str = ""
+    said_at: i64 = 0
 }
 
-pub fn App.guest_on(mut a: App, what: Guesting) { match what { .Card => { a.around.card = !a.around.card }, .Shut => { a.around.card = false }, .TakeBack { .. } => {} } }
+/// Something one of them did: the project before and after it, without what the owner did meanwhile. `from`, `at`: the start and the last of it, in nanoseconds since 1970.
+pub struct Deed { pub who: str, pub words: str, pub from: i64, pub at: i64, pub ids: Vec<u64>, pub before: core.Project, pub after: core.Project }
+
+/// An object they changed, and the frames where.
+pub struct Glow { pub id: u64, pub who: str, pub at: i64, pub spans: Vec<(u64, u64)> }
+
+/// How many changes are kept to be taken back.
+priv const KEPT: u64 = 30
+/// Changes of one agent to the same things are one, if no more time than this lies between them, and they don't go on for longer than that.
+priv const GOES_ON: i64 = 20_000_000_000
+priv const LONGEST: i64 = 90_000_000_000
+/// How long a change lights up, and how long the row under the picture says it.
+pub const GLOW: i64 = 2_500_000_000
+priv const SAYS: i64 = 6_000_000_000
+/// One who did nothing for this long is quiet.
+pub const QUIET: i64 = 60_000_000_000
+pub const NOBODY: str = "Another program"
+
+/// Not the objects' colours, and as far from each other as ten can be.
+priv const HUES: [u32; 10] = [0xF0A080, 0x8FD8C8, 0xD6B4F8, 0xE6E27A, 0x9CC4F6, 0xF6A6C8, 0xB4E08C, 0xE8C8A0, 0x9AA8F0, 0xD0D4DC]
+
+priv const KNOWN: [(str, u64); 5] = [("Claude", 0), ("Codex", 1), ("Antigravity", 2), ("Gemini", 4), ("Cursor", 9)]
+
+/// An agent's colour. It is the same every time, unless someone else here has it.
+pub fn App.ink_of(a: App, who: str) -> ui.Color {
+    if who.is_empty() || who == NOBODY { return grey(200u8) }
+    for h in a.around.hues { if h.0 == who { return ui.Color.from_rgb(HUES[h.1], 1.0) } }
+    ui.Color.from_rgb(HUES[first_hue(who)], 1.0)
+}
+/// The ones many people have are always the same.
+priv fn first_hue(who: str) -> u64 { for k in KNOWN { if who == k.0 { return k.1 } }; let n: u64 = 7; for c in who.chars() { n = (n * 31 + c.to_u64()) % 1_000_003 }; n % HUES.len() }
+
+/// Keeps a colour for `who`.
+fn App.meet(mut a: App, who: str) {
+    if who.is_empty() || who == NOBODY { return }
+    for h in a.around.hues { if h.0 == who { return } }
+    let n = first_hue(who)
+    for _ in 0..HUES.len() {
+        let free = true
+        for h in a.around.hues { if h.1 == n { free = false } }
+        if free { break }
+        n = (n + 1) % HUES.len()
+    }
+    a.around.hues.push((who.clone(), n))
+}
+
+/// The project as someone else left it, when the owner did nothing meanwhile.
+pub fn App.take_in(mut a: App, p: core.Project) { let base = a.h_.now.clone(); a.take_both(base, p, p) }
+
+/// Takes in what someone else did to the project: `theirs` was made from `base`, and `now` is that with the owner's work.
+pub fn App.take_both(mut a: App, base: core.Project, theirs: core.Project, now: core.Project) {
+    let t = store.take_in(mut a.h_, base, theirs, now)
+    let all = store.changes(base, t)
+    // Two agents can change something in the same half second. Each gets what it is at, or made.
+    let whose: Vec<str> = [a.whose(base, t, c.id) for c in all]
+    if all.is_empty() { whose.push(a.whose(base, t, 0)) }
+    let told: Vec<str> = []
+    for who in whose {
+        if told.contains(who) { continue }
+        told.push(who.clone())
+        a.meet(who)
+        let others: Vec<u64> = []
+        for i in 0..all.len() { if whose[i] != who { others.push(all[i].id) } }
+        // What isn't about an object goes with the first.
+        let after = if others.is_empty() { t.clone() } else { store.without(base, t, others, told.len() == 1) }
+        let words = store.in_words(base, after)
+        if words.is_empty() { continue }
+        let ids: Vec<u64> = []
+        for i in 0..all.len() { if whose[i] == who { ids.push(all[i].id); if !(all[i].how is .Gone) { a.around.glows.push(Glow { id: all[i].id, who: who.clone(), at: a.wall, spans: all[i].spans.clone() }) } } }
+        a.keep_deed(Deed { who: who.clone(), words, from: a.wall, at: a.wall, ids: move ids, before: base.clone(), after: move after })
+        // The owner's own messages come first.
+        if a.note.is_empty() || a.note == a.around.said {
+            let w = a.around.deeds[a.around.deeds.len() - 1].words.clone()
+            a.note = "$who: ${std.text.lower(w[0..1])}${w[1..w.len()]}"
+            a.around.said = a.note.clone()
+            a.around.said_at = a.wall
+        }
+    }
+    a.around.glows.retain { g => a.wall - g.at < GLOW }
+    a.still_there()
+}
+
+/// What is selected, or what we are inside of, may be gone.
+fn App.still_there(mut a: App) {
+    if a.on is .Some(id) && a.h_.now.index(id) is .None { a.on = .None }
+    if a.within is .Some(id) && a.h_.now.index(id) is .None { a.enter(.None) }
+    if a.frames.len() > 0 { a.work() }
+}
+
+/// Adds to what they did. More of the same goes on with what is there.
+priv fn App.keep_deed(mut a: App, move d: Deed) {
+    let last: Option<u64> = .None
+    for i in 0..a.around.deeds.len() { if a.around.deeds[i].who == d.who { last = .Some(i) } }
+    if last is .Some(i) && d.at - a.around.deeds[i].at < GOES_ON && d.at - a.around.deeds[i].from < LONGEST && !d.ids.is_empty() {
+        let (new, old): (Vec<u64>, Vec<u64>) = ([], [])
+        for id in d.ids { if !a.around.deeds[i].ids.contains(id) { new.push(id) } }
+        for id in a.around.deeds[i].ids { if !d.ids.contains(id) { old.push(id) } }
+        if new.is_empty() || old.is_empty() {
+            let e = try { a.around.deeds.remove(i)? } catch { std.NotFound { .. } => return }
+            // Only what they did, not what the owner did in between.
+            let after = store.merge(d.before, e.after, d.after)
+            let words = store.in_words(e.before, after)
+            if !words.is_empty() { a.around.deeds.push(Deed { who: e.who.clone(), words, from: e.from, at: d.at, ids: if new.is_empty() { e.ids.clone() } else { d.ids.clone() }, before: e.before.clone(), after }) }
+            return
+        }
+    }
+    a.around.deeds.push(move d)
+    if a.around.deeds.len() > KEPT { let _ = a.around.deeds.try_remove(0) }
+}
+
+/// Who changed object `id`, or, with 0, something else? What was made says so itself. Otherwise whoever is at it, then the one that made it, then the last one who did anything and isn't at something else.
+priv fn App.whose(a: App, was: core.Project, now: core.Project, id: u64) -> str {
+    let by = if now.index(id) is .Some(i) { now.objects[i].by.clone() } else if was.index(id) is .Some(i) { was.objects[i].by.clone() } else { "" }
+    if !by.is_empty() && was.index(id) is .None { return by }
+    if id == 0 { for n in now.notes { if !n.taken.is_empty() && (if was.note(n.id) is .Some(i) { was.notes[i] != n } else { false }) { return n.taken.clone() } } }
+    let best = NOBODY.clone()
+    let most: i64 = 0
+    for g in a.around.all {
+        if a.wall - g.at > QUIET { continue }
+        let at_it = id > 0 && g.object == .Some(id)
+        let made = !by.is_empty() && g.name == by
+        if !at_it && !made && g.busy && g.object is .Some(_) { continue }
+        let worth = g.at + QUIET * (if at_it { 4 } else if made { 2 } else { 0 })
+        if worth > most { most = worth; best = g.name.clone() }
+    }
+    best
+}
+
+pub fn App.guest_on(mut a: App, what: Guesting) {
+    match what {
+        .Card => { a.around.card = !a.around.card }
+        .Shut => { a.around.card = false }
+        .TakeBack { i } => {
+            if i >= a.around.deeds.len() || !a.idle() { return }
+            let d = try { a.around.deeds.remove(i)? } catch { std.NotFound { .. } => return }
+            if a.h_.put(store.merge(d.after, a.h_.now, d.before)) { a.note = "Taken back. Ctrl+Z brings it in again."; a.still_there() }
+            else { a.note = "There is nothing left of it to take back." }
+        }
+    }
+}
+
+/// Does `msg` mean that the owner goes on with something else, so the card is in the way?
+fn App.card_before(mut a: App, msg: Msg) {
+    if !a.around.card { return }
+    match msg {
+        .Press { .. } | .Hold { .. } | .Dive { .. } | .Use { .. } | .Home | .Grip { .. } | .About { .. } => { a.around.card = false }
+        .List { what } => if what is .Down { .. } { a.around.card = false }
+        .Track { what } => if what is .Down { .. } { a.around.card = false }
+        _ => {}
+    }
+}
+
 /// Every refresh: who is here. `dir`: the project's folder.
-fn App.guests_along(mut a: App, dir: str, now: u64) needs { std.sys.Fs } { if now - a.around.looked < 400_000_000 { return }; a.around.looked = now; a.around.all = store.guests(dir, a.wall) }
+fn App.guests_along(mut a: App, dir: str, now: u64) needs { std.sys.Fs } {
+    if !a.around.said.is_empty() && (a.note != a.around.said || a.wall - a.around.said_at > SAYS) { if a.note == a.around.said { a.note = "" }; a.around.said = "" }
+    if !a.around.glows.is_empty() { a.around.glows.retain { g => a.wall - g.at < GLOW } }
+    if now - a.around.looked < 400_000_000 { return }
+    a.look_around(dir)
+    a.around.looked = now
+}
+
+fn App.look_around(mut a: App, dir: str) needs { std.sys.Fs } {
+    a.around.all = store.guests(dir, a.wall)
+    let names = [g.name.clone() for g in a.around.all]
+    for o in a.h_.now.objects { if !o.by.is_empty() && !names.contains(o.by) { names.push(o.by.clone()) } }
+    for n in names { a.meet(n) }
+}
+
+/// How long the window may rest, in thousandths of a second: not long while something fades or breathes.
+fn App.guests_rest(a: App) -> u64 {
+    if !a.around.glows.is_empty() { return 25 }
+    for g in a.around.all { if g.busy { return 70 } }
+    500
+}
+
+/// How much of a change still lights up, from 1 to 0.
+fn App.left_of(a: App, g: Glow) -> f64 { let k = std.num.clamp(1.0 - (a.wall - g.at).to_f64() / GLOW.to_f64(), 0.0, 1.0); k * (2.0 - k) }
+
+/// The colour of whoever just changed object `id`, and how much of it is left.
+fn App.glow_of(a: App, id: u64) -> Option<(ui.Color, f64)> {
+    let best: Option<(ui.Color, f64)> = .None
+    for g in a.around.glows { if g.id == id { let k = a.left_of(g); if (if best is .Some(b) { k >= b.1 } else { k > 0.0 }) { best = .Some((a.ink_of(g.who), k)) } } }
+    best
+}
+
+/// How bright an agent's dot is: it breathes while the agent is at something, and is dim once it is quiet.
+fn App.breath(a: App, g: store.Guest) -> f64 {
+    if a.wall - g.at > QUIET { return 0.35 }
+    if g.busy { 0.78 + 0.22 * std.f64.cos((a.wall % 2_400_000_000).to_f64() / 2_400_000_000.0 * 6.2831853) } else { 0.85 }
+}
+
+/// The colour of an agent that is at object `id` right now.
+fn App.guest_at(a: App, id: u64) -> Option<ui.Color> {
+    for g in a.around.all { if g.object == .Some(id) && a.wall - g.at <= QUIET { return .Some(a.ink_of(g.name).with_alpha(a.breath(g).to_f32())) } }
+    .None
+}
+
+/// Everyone there is to show: who is here, and then who did something and left.
+fn App.company(a: App) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = [(g.name.clone(), a.breath(g)) for g in a.around.all]
+    for i in 0..a.around.deeds.len() {
+        let who = a.around.deeds[a.around.deeds.len() - 1 - i].who.clone()
+        let there = false
+        for q in out { if q.0 == who { there = true } }
+        if !there { out.push((who, 0.25)) }
+    }
+    out
+}
+
+/// A round dot, `big` points across, in the middle of a box of its own.
+priv fn agent_dot(mut v: ui.View<Msg>, key: str, big: f64, ink: ui.Color) { v.rect(key, ui.Box { style: v.style(ui.Style { bg: .Some(ink), radius: (big / 2.0).to_f32() }), w: .Fixed { pt: big.to_f32() }, h: .Fixed { pt: big.to_f32() } }) }
+
 /// Who is here, in the toolbar.
-priv fn guest_badge(a: App, mut v: ui.View<Msg>) {}
+priv fn guest_badge(a: App, mut v: ui.View<Msg>) {
+    let all = a.company()
+    if all.is_empty() { return }
+    // Their names if they fit, else one name, else only dots.
+    let names = a.vw >= 1100.0 && all.len() <= 3
+    let wide = 0.0
+    for q in all { wide += v.measure_text(q.0, small()).to_f64() + 22.0 }
+    if wide > (if a.vw >= 1500.0 { 320.0 } else { 150.0 }) { names = false }
+    let most: u64 = if a.vw >= 960.0 { 5 } else { 3 }
+    let st = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), ..(if a.around.card { ui.Style { bg: .Some(grey(52u8)), ..bare() } } else { bare() }) })
+    v.row("guests", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 25.0 }, align: .Center, gap: if names { 7.0 } else { 5.0 } }) { mut v =>
+        for i in 0..std.num.min(all.len(), most) {
+            v.row_ix(i, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                agent_dot(mut v, "dot", 9.0, a.ink_of(all[i].0).with_alpha(all[i].1.to_f32()))
+                if names { v.text("name", all[i].0, words(mut v, if all[i].1 < 0.5 { FAINT } else { SOFT })) }
+            }
+        }
+        if !names && all.len() > 1 { v.text("count", "${all.len()}", words(mut v, SOFT)) }
+    }
+    v.on_click(.Guest { what: .Card })
+}
+
+/// `just now`, `40 s`, `2 min`.
+fn since(ns: i64) -> str { let s = std.num.max(ns, 0) / 1_000_000_000; if s < 5 { "just now" } else if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else { "${s / 3600} h" } }
+
 /// What they did, over the window.
-priv fn guest_card(a: App, mut v: ui.View<Msg>) {}
+priv fn guest_card(a: App, mut v: ui.View<Msg>) {
+    if !a.around.card { return }
+    let wide = std.num.min(340.0, a.vw - 24.0)
+    let long = wide - 24.0
+    let left = a.company()
+    let some = a.around.deeds.len()
+    // The window behind it stays as it is, and can be used.
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("guest-card", ui.Box { style: over, w: .Fill, h: .Fill, pad: at_pad(a.vw - wide - 12.0, TOP + 4.0) }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(grey(32u8)), radius: 8.0, border_w: 1.0, border: .Some(grey(62u8)), clip_children: true, pad: ui.Insets.all(12.0) })
+        v.col("card", ui.Box { style: card, w: .Fixed { pt: wide.to_f32() }, h: .Hug, gap: 8.0 }) { mut v =>
+            if left.is_empty() { v.text("nobody", "No agent is here.", words(mut v, SOFT)) }
+            for i in 0..left.len() {
+                let (name, light) = left[i].clone()
+                let at = ""
+                let doing = "Not here any more"
+                let busy = false
+                if i < a.around.all.len() { let g = a.around.all[i].clone(); busy = g.busy; at = if g.busy { "now" } else { since(a.wall - g.at) }; doing = if g.doing.is_empty() { "Is here" } else { g.doing } }
+                v.row_ix(i, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 9.0 }) { mut v =>
+                    v.stack("place", ui.Box { w: .Hug, h: .Hug, pad: at_pad(0.0, 3.0) }) { mut v => agent_dot(mut v, "dot", 9.0, a.ink_of(name).with_alpha(light.to_f32())) }
+                    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.row("line", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            v.text_box("name", name, .Fill, .Hug, words(mut v, BRIGHT))
+                            if !at.is_empty() { v.text("at", at, words(mut v, FAINT)) }
+                        }
+                        v.text("doing", shorter(mut v, doing, long - 18.0), words(mut v, if busy { SOFT } else { FAINT }))
+                    }
+                }
+            }
+            if some > 0 {
+                rule(mut v, "rule", long)
+                let room = std.num.max(a.vh - TOP - 60.0 - left.len().to_f64() * 42.0, 60.0)
+                let tall = std.num.min(some.to_f64() * 30.0, std.num.min(room, 300.0))
+                v.scroll("deeds", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+                    for k in 0..some {
+                        let i = some - 1 - k
+                        let when = since(a.wall - a.around.deeds[i].at)
+                        let taken = v.measure_text(when, small()).to_f64() + 76.0 + 7.0 + 24.0 + 8.0
+                        v.row_ix(i, ui.Box { w: .Fixed { pt: (long - 6.0).to_f32() }, h: .Fixed { pt: 30.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                            agent_dot(mut v, "dot", 7.0, a.ink_of(a.around.deeds[i].who))
+                            v.text_box("words", shorter(mut v, a.around.deeds[i].words, long - taken), .Fill, .Hug, words(mut v, SOFT))
+                            v.text("when", when, words(mut v, FAINT))
+                            button(mut v, "back", "Take back", 76.0, false, .Guest { what: .TakeBack { i } })
+                        }
+                    }
+                }
+            }
+        }
+        // A press beside the buttons is not for what is behind the card.
+        v.on_input_masked(ui.InputMask.pointer()) { move e => if e.kind is .Down { .. } { .Take } else { .Pass } }
+    }
+}
