@@ -19,6 +19,14 @@ put build/tt-mcp-new.exe tt-mcp.exe
 for g in look match solve; do put "track/brain/$g.onnx" "track/brain/$g.onnx"; done
 put track/LICENSE-cotracker.md LICENSE-cotracker.md
 put docs/AGENTS-GUIDE.md AGENTS.md
+# The licences of what is inside.
+blood=$(ls -d .toolchain/blood-*/ | tail -1)
+for l in LICENSE "${blood}LICENSE" "${blood}THIRD-PARTY-NOTICES.md" "${blood}UNICODE-LICENSE.txt"; do
+  case $l in LICENSE) echo "# trackertools";; *) echo "# Blood, the language it is written in: ${l##*/}";; esac
+  echo; cat "$l"; echo; echo
+done > build/share/licences.txt
+put build/share/licences.txt LICENSES.txt
+rm build/share/licences.txt
 cat "$list" >> "$out"
 printf 'trackertools parts %012d\n' "$(wc -c < "$list" | tr -d ' ')" >> "$out"
 rm "$list"

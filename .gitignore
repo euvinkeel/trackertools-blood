@@ -4,3 +4,4 @@ local/
 *.exe
 *.obj
 *.pdb
+__pycache__/
