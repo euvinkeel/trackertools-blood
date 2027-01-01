@@ -11,5 +11,6 @@ version=$(sed -n 's/^## \([0-9.]*\),.*/\1/p' CHANGELOG.md | head -1)
     tr -d '\r' < CHANGELOG.md | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/{/\\{/g' | awk '{ printf "%s\\n", $0 }'
     echo '"'
 } > app/news.blood
-sed -i "s/^    version: \".*\"/    version: \"$version.0\"/" app/package.blood
+# Without -i, which a Mac's sed writes another way.
+sed "s/^    version: \".*\"/    version: \"$version.0\"/" app/package.blood > app/package.new && cat app/package.new > app/package.blood && rm app/package.new
 echo "version $version"

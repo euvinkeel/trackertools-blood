@@ -14,7 +14,7 @@ Three rules keep it simple:
 
 1. **One project value.** Everything you make is in one plain struct. The screen is drawn from it.
 2. **One way to change it.** Every edit is a command. The mouse, the keyboard, a script and an AI model all send the same commands.
-3. **No native code of our own.** No Rust, no C. Blood's own packages draw the window and decode the pictures. Sound and fast mouse readings call Windows directly from Blood.
+3. **No native code of our own.** No Rust, no C. Blood's own packages draw the window and decode the pictures. Sound, file windows and drag and drop call the system, Windows or macOS, directly from Blood.
 
 The Rust app is 52,600 lines **[measured]**. The target is under 11,000 lines of Blood for everything in this spec **[estimate]**.
 
@@ -90,7 +90,7 @@ This is the part that has to feel great, so it comes first. DaVinci Resolve is t
 - The waveform sits on the timeline under the ruler.
 - Scrubbing plays a short slice at each new position, as Resolve does. Stepping plays one frame's worth.
 - While playing, the picture follows the sound, so they can't drift apart.
-- Blood's new `audio` package makes and processes sound but doesn't play it. The app plays through Windows directly.
+- Blood's new `audio` package makes and processes sound but doesn't play it. The app plays through the system directly.
 
 **Targets**
 
@@ -164,6 +164,8 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | A picture dropped on the window | Puts it on the open video, as Media does |
 | F1, or a click on the version at the top right | The card with the version, what's new, and all the keys |
 
+On a Mac Ctrl is Cmd. Two fingers on the trackpad move the picture, and zoom it with Cmd; on the timeline they move along, and zoom up and down. All of it goes as far as the fingers went.
+
 What's new comes from `CHANGELOG.md`. `tools/news` puts it into the app, and its newest version into the exe.
 
 ---
@@ -181,7 +183,7 @@ Everything on the timeline is an object: a bar with a start, an end, and a posit
 | **Point** | A dot you place by hand | Your keys, smoothly joined |
 | **Media** | An image, GIF or video | Placed by hand, or follows another object |
 
-- Press M to add Media. (Blood can't take files dropped on a window on Windows yet.) Drag a bar to move it, drag an end to trim it. Ends snap to the playhead and to other bars.
+- Press M to add Media. Drag a bar to move it, drag an end to trim it. Ends snap to the playhead and to other bars.
 - **Any object can follow any other.** Drag a logo's bar onto "Car" and the logo sticks to the car. This one rule replaces the Rust app's subjects, members, layers and nested views.
 - **You can always correct by hand.** Drag any object on the video to pin it on that frame. The path bends to pass through the pin. A sketch is pulled instead (section 6).
 
@@ -363,6 +365,20 @@ After Effects, Resolve and rendered video with media burned in come later, if yo
 
 The file isn't signed, so Windows may warn about it the first time.
 
+### On a Mac
+
+One code for both. What the systems call differently is in `core/system.blood` (names, paths, keys) and in `win` (everything the system is asked for), and the rest of the app doesn't know which one it is on. Macs with Apple's chip and macOS 15 or later.
+
+- **The app** is `trackertools.app`, 3 MB as a zip. The program for agents and their guide lie inside it, in the same form as in the one file for Windows, and are put into the data folder the same way.
+- **The data folder** is `~/Library/Application Support/trackertools-blood`.
+- **FFmpeg** is the one on PATH or in Homebrew's folder, or else 9.1 from Martin Riedl (57 MB), signed by him.
+- **CoTracker** isn't there yet. Painting works, and is kept, but isn't followed. Setup, the paint settings and the tool for agents say so, and nothing is downloaded for it.
+- The app has no signature from Apple, so a Mac asks before it opens it the first time.
+
+**[measured, on an M4 Pro]** 300 random jumps in each of five clips, among them one with gaps, one cut in the middle and one in 4K: no wrong picture. A jump took 1 to 3 ms on average. Proxies were built at 993 frames a second in 1080p60 and at 332 in 4K60. With a made-up user folder and no FFmpeg, setup took 12 seconds.
+
+Not tried, because it would take over the owner's screen or speakers: a real window, the real trackpad, real file windows, dragging from the Finder, and sound by ear.
+
 ---
 
 ## 12. What gets left behind
@@ -377,9 +393,9 @@ The Rust app stays installed and keeps working. Nothing in its data folder is to
 
 | Folder | Holds | Touches the outside world? |
 |---|---|---|
-| `core` | Project, commands, undo, timing, sketch, pattern matching, dot voting | No. Pure and fully testable |
+| `core` | Project, commands, undo, timing, sketch, pattern matching, dot voting, what the systems call differently | No. Pure and fully testable |
 | `video` | Proxy, FFmpeg, decoding | Yes |
-| `win` | Calls Windows: sound, file picker, free disk space. Decides nothing | Yes |
+| `win` | Calls Windows or macOS: sound, file picker, drag and drop, free disk space. Decides nothing | Yes |
 | `track` | Talks to the CoTracker program, searches for patterns, works out paths | Yes |
 | `jev` | Cuts the crops, asks Jev, and keeps the key | Yes |
 | `kit` | Downloads and installs what the app needs, unpacks the one file, connects AI agents | Yes |

@@ -3,6 +3,11 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.15, 2026-12-31
+
+- There is an app for Macs with Apple's chip. Everything works there but following paint: CoTracker doesn't run on a Mac yet.
+- On a Mac's trackpad two fingers move the picture, and zoom it with Cmd. On the timeline they move along, and zoom up and down.
+
 ## 0.14, 2026-12-31
 
 - Drop a video or a project on the window to open it. A picture goes on top of the open video.

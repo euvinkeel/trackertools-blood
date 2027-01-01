@@ -1,26 +1,75 @@
 #!/bin/sh
-# Builds all the programs and puts them in one file to give away: build/share/trackertools.exe. `kit/unfold.blood` takes it apart again.
+# Builds all the programs and makes the one thing to give away: build/share/trackertools.exe, or on a Mac build/share/trackertools.app, and the same as a zip. `kit/unfold.blood` takes the parts out again.
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build/share
+if [ "$(uname)" = Darwin ]; then mac=1 x=; else mac= x=.exe; fi
 if [ "$1" != "--no-build" ]; then
-  tools/blood build app.main -o build/trackertools-new.exe
-  tools/blood build brain.main -o build/tt-brain-new.exe
-  tools/blood build agent.main -o build/tt-mcp-new.exe
+  tools/blood build app.main -o build/trackertools-new$x
+  # CoTracker doesn't run on a Mac yet.
+  [ "$mac" ] || tools/blood build brain.main -o build/tt-brain-new.exe
+  tools/blood build agent.main -o build/tt-mcp-new$x
 fi
-out=build/share/trackertools.exe.part
+out=build/share/trackertools.part
 list=build/share/parts.txt
-cp build/trackertools-new.exe "$out"
+# On a Mac the parts are a file of their own, because nothing may follow a program that is signed.
+if [ "$mac" ]; then : > "$out"; else cp build/trackertools-new.exe "$out"; fi
 : > "$list"
+sum() { if [ "$mac" ]; then shasum -a 256; else sha256sum; fi; }
 # put FILE NAME
-put() { cat "$1" >> "$out"; echo "$(wc -c < "$1" | tr -d ' ') $(sha256sum < "$1" | cut -d' ' -f1) $2" >> "$list"; }
-put build/tt-brain-new.exe tt-brain.exe
-put build/tt-mcp-new.exe tt-mcp.exe
-for g in look match solve; do put "track/brain/$g.onnx" "track/brain/$g.onnx"; done
-put track/LICENSE-cotracker.md LICENSE-cotracker.md
-put docs/AGENTS-GUIDE.md AGENTS.md
+put() { cat "$1" >> "$out"; echo "$(wc -c < "$1" | tr -d ' ') $(sum < "$1" | cut -d' ' -f1) $2" >> "$list"; }
+put build/tt-mcp-new$x tt-mcp$x
+if [ "$mac" ]; then
+  # The guide, with names and paths as a Mac has them.
+  sed 's/tt-mcp\.exe/tt-mcp/g; s/\\\\/\//g; s/\\/\//g; s/%USERPROFILE%/~/g' docs/AGENTS-GUIDE.md > build/share/guide.md
+  put build/share/guide.md AGENTS.md
+  rm build/share/guide.md
+else
+  put build/tt-brain-new.exe tt-brain.exe
+  for g in look match solve; do put "track/brain/$g.onnx" "track/brain/$g.onnx"; done
+  put track/LICENSE-cotracker.md LICENSE-cotracker.md
+  put docs/AGENTS-GUIDE.md AGENTS.md
+fi
 cat "$list" >> "$out"
 printf 'trackertools parts %012d\n' "$(wc -c < "$list" | tr -d ' ')" >> "$out"
 rm "$list"
-mv -f "$out" build/share/trackertools.exe
-echo "build/share/trackertools.exe: $(wc -c < build/share/trackertools.exe | tr -d ' ') bytes"
+if [ -z "$mac" ]; then
+  mv -f "$out" build/share/trackertools.exe
+  echo "build/share/trackertools.exe: $(wc -c < build/share/trackertools.exe | tr -d ' ') bytes"
+  exit
+fi
+
+app=build/share/trackertools.app
+version=$(sed -n 's/^    version: "\(.*\)"/\1/p' app/package.blood)
+rm -rf "$app" build/share/icon.iconset
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" build/share/icon.iconset
+cp build/trackertools-new "$app/Contents/MacOS/trackertools"
+mv "$out" "$app/Contents/Resources/parts"
+for s in 16 32 128 256; do
+  sips -s format png -z $s $s app/trackertools.ico --out build/share/icon.iconset/icon_${s}x$s.png >/dev/null
+  [ $s = 256 ] || sips -s format png -z $((s * 2)) $((s * 2)) app/trackertools.ico --out build/share/icon.iconset/icon_${s}x$s@2x.png >/dev/null
+done
+iconutil -c icns build/share/icon.iconset -o "$app/Contents/Resources/trackertools.icns"
+rm -r build/share/icon.iconset
+cat > "$app/Contents/Info.plist" <<END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>trackertools</string>
+  <key>CFBundleIdentifier</key><string>trackertools.blood</string>
+  <key>CFBundleExecutable</key><string>trackertools</string>
+  <key>CFBundleIconFile</key><string>trackertools</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+END
+# Signed by nobody in particular: enough for a Mac to run it, not for it to trust it.
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+rm -f build/share/trackertools-mac.zip
+ditto -c -k --keepParent "$app" build/share/trackertools-mac.zip
+echo "$app, and build/share/trackertools-mac.zip: $(wc -c < build/share/trackertools-mac.zip | tr -d ' ') bytes"
