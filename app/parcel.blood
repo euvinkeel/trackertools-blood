@@ -36,7 +36,7 @@ fn haul(depot: std.sync.Mutex<Depot>, load: std.sync.Mutex<store.Load>, free: |s
 
 /// Asks where the zip is to go. `room`: the owner's folder for such things, or "".
 fn App.ask_parcel(mut a: App, mut p: Puppet, room: str) needs { std.sys.Fs, win.Os } {
-    let name = store.tame(if !a.doc.file.is_empty() || store.named(a.h_.now, std.num.max(a.binder.n, 1)) { a.titled() } else { stem(a.name) })
+    let name = store.tame(a.titled())
     let place = if room.is_empty() { a.h_.now.video[0..a.h_.now.video.len() - store.name_of(a.h_.now.video).len()].clone() } else { "$room/" }
     let to = "$place$name${store.PARCEL}"
     for n in 2..100u64 { if !(std.sys.Fs.exists(to) ?? false) { break }; to = "$place$name $n${store.PARCEL}" }
@@ -51,8 +51,6 @@ fn App.ask_parcel(mut a: App, mut p: Puppet, room: str) needs { std.sys.Fs, win.
         .Failed { code } => { a.trouble = .Some("Windows couldn't ask for a name (error $code).") }
     }
 }
-priv fn stem(name: str) -> str { let dot = last(name, 46u8) ?? 0; if dot > 1 { name[0..dot - 1].clone() } else { name.clone() } }
-
 /// Hands over what is wanted once everything is saved, and says what came of it. `room`: where unpacked projects go, or "" for beside the zip.
 fn App.parcel_along(mut a: App, mut s: store.Store, depot: std.sync.Mutex<Depot>, load: std.sync.Mutex<store.Load>, board: std.sync.Mutex<track.Board>, room: str) needs { std.sys.Fs, std.sys.Clock } {
     a.parcel_news(depot, load)

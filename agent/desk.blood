@@ -18,10 +18,9 @@ pub struct Desk {
     /// The project before and after each of the agent's changes in this visit.
     pub steps: Vec<(core.Project, core.Project)> = []
     pub trouble: Option<str> = .None
-    /// Who the agent is, where the app keeps its things, and which of the video's projects the owner had open last when we came.
+    /// Who the agent is, where the app keeps its things.
     pub me: Me = Me {}
     pub root: str = ""
-    pub last: u64 = 0
     /// The subject the agent took without having read it: the answer tells it all.
     pub tell: Option<u64> = .None
     /// What the last call made: an object or a subject.

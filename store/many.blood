@@ -1,4 +1,4 @@
-/// A video can have many projects, each in a folder of its own. The first has the video's name and size for its folder's name; the others have their number too.
+/// How projects were kept before each had a file: a video can have many projects, each in a folder of its own. The first has the video's name and size for its folder's name; the others have their number too.
 namespace store
 
 /// One of a video's projects. `n`: its number, from 1. `unused`: nobody has made anything in it or named it, so it needn't be shown.
@@ -33,12 +33,6 @@ pub fn sisters(root: str, path: str) -> Vec<Sister> needs { std.sys.Fs } {
 /// Does a video have more than one project?
 pub fn several(root: str, path: str) -> bool needs { std.sys.Fs } { stamp(folder(root, path, 2)) != (Mark {}) }
 
-/// The number a new project of this video gets.
-pub fn next_sister(root: str, path: str) -> u64 needs { std.sys.Fs } {
-    for n in 1..1000u64 { if stamp(folder(root, path, n)) == (Mark {}) { return n } }
-    1000
-}
-
 /// Which of the video's projects is in folder `dir`, or 0 if none is.
 fn number_of(root: str, path: str, dir: str) -> u64 needs { std.sys.Fs } {
     let size = long(path)
@@ -48,49 +42,6 @@ fn number_of(root: str, path: str, dir: str) -> u64 needs { std.sys.Fs } {
         if n > 1 && stamp(at) == (Mark {}) { break }
     }
     0
-}
-
-/// Starts a new project of a video, and gives its number. It is in its folder at once, so that it is listed and agents find it. One that nobody ever used is taken first, so they don't pile up. None: it can't be written.
-pub fn fresh(root: str, path: str) -> Option<u64> needs { std.sys.Fs, std.sys.Clock } {
-    for s in sisters(root, path) { if s.unused { return .Some(s.n) } }
-    let n = next_sister(root, path)
-    if begin(root, path, n, core.Project { video: path.clone(), name: "Project $n" }) { .Some(n) } else { .None }
-}
-
-/// Starts a new project of a video with a copy of everything in folder `from`. None: it can't be written.
-pub fn twin(root: str, path: str, from: str) -> Option<u64> needs { std.sys.Fs, std.sys.Clock } {
-    let .Some(p) = project_in(from) else { return .None }
-    let all = sisters(root, path)
-    let was = ""
-    for s in all { if s.dir == from { was = s.name.clone() } }
-    if was.is_empty() { was = if p.name.trim().is_empty() { "Project" } else { p.name.trim().clone() } }
-    // A copy of a copy is another copy.
-    let parts = was.split(" copy")
-    let end = parts[parts.len() - 1].clone()
-    if parts.len() > 1 && (end.is_empty() || (std.num.parse_u64(end.trim()) ?? 0) > 0) { was = was[0..was.len() - end.len() - 5].clone() }
-    let name = ""
-    for i in 1..1000u64 { name = "$was copy${if i == 1 { "" } else { " $i" }}"; let used = false; for s in all { if s.name == name { used = true } }; if !used { break } }
-    let n = next_sister(root, path)
-    let to = folder(root, path, n)
-    // The project itself comes last: without it, a copy that broke off isn't there.
-    try {
-        std.sys.Fs.make_dir_all("$to/traces")?
-        for e in std.sys.Fs.list(from)? { if e.name == "look.rgba" || e.name.ends_with(".json") && (e.name.starts_with("take-") || e.name.starts_with(SAID)) { let _ = std.sys.Fs.copy_file("$from/${e.name}", "$to/${e.name}")? } }
-        // Traces can be worked out again.
-        for e in std.sys.Fs.list("$from/traces") catch { std.sys.IoError { .. } => [] } { if trace_key(e.name) is .Some(_) { let _ = std.sys.Fs.copy_file("$from/traces/${e.name}", "$to/traces/${e.name}") catch { std.sys.IoError { .. } => 0 } } }
-    } catch { std.sys.IoError { .. } => return .None }
-    let q = p.clone()
-    q.name = name
-    q.video = path.clone()
-    if begin(root, path, n, q) { .Some(n) } else { .None }
-}
-
-/// Writes the first state of project `n`, unless it is there already.
-priv fn begin(root: str, path: str, n: u64, p: core.Project) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let s = Store { dir: folder(root, path, n), n }
-    let lock = s.lock(2000)
-    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
-    lock is .Some(_) && stamp(s.dir) == (Mark {}) && s.write(p)
 }
 
 /// The one the owner had open last.

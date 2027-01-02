@@ -38,7 +38,7 @@ test "Save as moves the work to a file, which is kept up to date by itself, and 
             let t = fork { write_files(post, root) }
             a.doc.to = file.clone()
             turns(mut a, mut s, post, board, mut now, 500)
-            heads.push(a.doc.file == file && s.dir != first && a.called() == "Cut.trackertools" && a.note == "Saved Cut.trackertools" && (board.with { mut b => b.dir == "${s.dir}/traces" }))
+            heads.push(a.doc.file == file && s.dir != first && a.titled() == "Cut" && a.note == "Saved Cut.trackertools" && (board.with { mut b => b.dir == "${s.dir}/traces" }))
             // The take only undo knows is there too.
             heads.push(std.sys.Fs.exists("${s.dir}/take-7.json") ?? false)
             let was = store.look_at("$root/other", file)
@@ -126,13 +126,18 @@ test "a card of a project file opens the file, also when it is gone" {
     let a = opened()
     a.name = "clip.mp4"
     a.h_.now.video = "C:/clip.mp4"
-    let of = store.Recent { dir: "", video: "C:/clip.mp4", things: 1, at: 0, there: true }
+    let of = store.Recent { dir: "C:/data/one", video: "C:/clip.mp4", things: 1, at: 0, there: true }
     a.lately = [Lately { what: of.clone() }, Lately { what: store.Recent { file: "C:/Cut.trackertools", gone: true, ..of } }]
     a.home = true
     a.on(.GoOn { i: 1 })
     assert a.to == .Some("C:/Cut.trackertools") && a.asks.contains(Ask.Go)
     a.to = .None
+    // An old project without a file is brought into one.
     a.on(.GoOn { i: 0 })
+    assert a.to == .Some("C:/clip.mp4") && a.binder.from == "C:/data/one"
+    a.to = .None
+    a.doc.file = "C:/Cut.trackertools"
+    a.on(.GoOn { i: 1 })
     assert a.to is .None && !a.home
 }
 
@@ -141,10 +146,10 @@ test "a new project file is offered in the folder for them, and never over one t
         let temp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close(move temp)?
         let root = temp.path().replace("\\", "/")
-        // Somebody without Documents gets it beside the video.
-        assert room_in("") == "" && room_in(root) == ""
+        // Somebody without Documents has it with the app's things.
+        assert store.room_at(root, "") == "$root/files" && store.room_at(root, root) == "$root/files"
         std.sys.Fs.make_dir_all("$root/Documents")?
-        let room = room_in(root)
+        let room = store.room_at(root, root)
         assert room == "$root/Documents/Trackertools" && std.sys.Fs.exists(room)?
         let a = opened()
         a.h_.now.video = "$root/clip.mp4"

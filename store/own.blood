@@ -1,0 +1,113 @@
+/// Every project is a file of the owner's, and its video is only something in it. Here files are made, renamed, and found by their video. Before 0.29 a project could also be kept with its video only, in the app's own folder: that is brought into a file when it is opened, and the old one stays as it was.
+namespace store
+
+/// The folder new projects go to, made if it isn't there. A test's own, or somebody without Documents, has them with the app's things.
+pub fn room(root: str, tested: bool) -> str needs { std.sys.Env, std.sys.Fs } {
+    let user = (std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "").replace("\\", "/")
+    room_at(root, if tested || std.sys.Env.var("TT_DATA_DIR") is .Some(_) { "" } else { user })
+}
+pub fn room_at(root: str, user: str) -> str needs { std.sys.Fs } {
+    let out = if user.is_empty() || !there("$user/Documents") { "$root/files" } else { "$user/Documents/Trackertools" }
+    try { std.sys.Fs.make_dir_all(out)?; out } catch { std.sys.IoError { .. } => "$root/files" }
+}
+
+/// What a project file is called: its name without the ending.
+pub fn called(file: str) -> str { stem(name_of(file)) }
+priv fn stem(name: str) -> str { let dot = last(name, 46u8) ?? 0; if dot > 1 { name[0..dot - 1].clone() } else { name.clone() } }
+
+/// A new project file in folder `room`, on `video`, or on none if that is "". It is called `name`, or after the video. One there already that nobody has used is taken, so they don't pile up. None: it can't be written.
+pub fn make(root: str, room: str, video: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let plain = tame(if name.is_empty() { stem(name_of(video)) } else { name })
+    for n in 1..1000u64 {
+        let file = "$room/$plain${if n > 1 { " $n" } else { "" }}$ENDING"
+        let dir = folder_of(root, file)
+        let (here, kept) = (there(file), project_in(dir))
+        let (b, _) = pack(video, long(video), [(PROJECT.clone(), std.bytes.of_str(core.Project { video: video.clone() }.text()))])
+        if here {
+            // As it was made, and never opened.
+            if kept is .None && long(file) == b.view_of().len && bytes_of(file) is .Some(q) && b.view_of() == q { return .Some(file) }
+            if kept is .Some(p) && unused(p, 0) && same_file(p.video, video) && now_in(file) is .Head { line } && line == link_of(dir).head { return .Some(file) }
+            continue
+        }
+        // Work whose file was deleted can still be brought back, so its name isn't given away.
+        if kept is .Some(p) && !unused(p, 0) { continue }
+        try { std.sys.Fs.make_dir_all(room)?; std.sys.Fs.write_durable(file, b.view_of(), .Ordered)? } catch { std.sys.IoError { .. } => return .None }
+        return .Some(file)
+    }
+    .None
+}
+
+/// Where a project that had no file was brought to, while that file is there.
+fn brought(root: str, dir: str) -> Option<str> needs { std.sys.Fs } {
+    let to = (std.sys.Fs.read_text("$dir/moved.txt") catch { _ => "" }).trim().clone()
+    if to.is_empty() { return .None }
+    let file = file_of("$root/projects/$to")
+    if there(file) { .Some(file) } else { .None }
+}
+
+/// Puts the project in folder `dir`, which has no file, into a new one in `room`. The folder stays as it is, and only remembers where its work went.
+pub fn bring(root: str, dir: str, room: str, now: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    if brought(root, dir) is .Some(f) { return .Some(f) }
+    let .Some(p) = project_in(dir) else { return .None }
+    let name = p.name.trim().clone()
+    // "Project 2" says nothing.
+    if name.is_empty() || name.starts_with("Project ") && (std.num.parse_u64(name[8..name.len()].trim()) ?? 0) > 0 { name = stem(name_of(p.video)) }
+    let plain = tame(if name.is_empty() { "Untitled" } else { name })
+    for n in 1..1000u64 {
+        let file = "$room/$plain${if n > 1 { " $n" } else { "" }}$ENDING"
+        let to = folder_of(root, file)
+        if there(file) || project_in(to) is .Some(_) { continue }
+        try { std.sys.Fs.make_dir_all(room)? } catch { std.sys.IoError { .. } => return .None }
+        if Store.save_as(root, dir, file, p.video, .None, now) is .None { return .None }
+        if there("$dir/look.rgba") { let _ = std.sys.Fs.copy_file("$dir/look.rgba", "$to/look.rgba") catch { std.sys.IoError { .. } => 0 } }
+        try { std.sys.Fs.write_atomic("$dir/moved.txt", name_of(to))? } catch { std.sys.IoError { .. } => {} }
+        return .Some(file)
+    }
+    .None
+}
+
+/// What came of giving a file another name.
+@derive(Eq, Show) pub enum Renamed { Done { file: str }, No { why: str } }
+
+/// Gives project file `file` another name, in the same place. Its folder `dir` stays, so whoever works on it notices nothing.
+pub fn rename(root: str, dir: str, file: str, name: str) -> Renamed needs { std.sys.Fs, std.sys.Clock } {
+    let plain = tame(name)
+    let to = "${file[0..file.len() - name_of(file).len()]}$plain$ENDING"
+    if to == file { return .Done { file: to } }
+    // Nobody may write the file meanwhile.
+    let lock: Option<std.sys.Fs.Lock> = try { .Some(std.sys.Fs.lock_path_within("$dir/file.json", std.time.Duration { ns: 5_000_000_000 })?) } catch { std.sys.IoError { .. } => .None }
+    defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    if lock is .None { return .No { why: "${name_of(file)} is being written. Try again." } }
+    if !there(file) { return .No { why: "${name_of(file)} isn't there any more. Ctrl+S writes it again." } }
+    if !same_file(to, file) && there(to) { return .No { why: "There is already a project called $plain in that folder." } }
+    let head = link_of(dir).head
+    try { std.sys.Fs.rename(file, to)? } catch { std.sys.IoError { .. } => return .No { why: "Windows didn't let ${name_of(file)} be renamed to $plain." } }
+    let ok = tie(dir, to, head)
+    // From the new name to the folder, which is named after the first one.
+    let sign = first_folder(root, to, 1)
+    if ok && sign != dir { ok = try { std.sys.Fs.make_dir_all(sign)?; std.sys.Fs.write_durable("$sign/to.txt", std.bytes.of_str(name_of(dir)).view_of(), .Ordered)?; true } catch { std.sys.IoError { .. } => false } }
+    if ok { return .Done { file: to } }
+    let _ = tie(dir, file, head)
+    try { std.sys.Fs.rename(to, file)? } catch { std.sys.IoError { .. } => {} }
+    .No { why: "Can't write to $dir, so the name stays." }
+}
+
+/// A project on a video. `file`: "" for an old one that has none yet.
+@derive(Eq, Show) pub struct OnVideo { pub name: str, pub file: str, pub dir: str, pub at: i64 }
+
+/// Is `now` the video that was at `was`? It may have been moved, and then it still has its name.
+fn same_video(was: str, now: str) -> bool needs { std.sys.Fs } { same_file(was, now) || !was.is_empty() && same_file(name_of(was), name_of(now)) && !there(was) }
+
+/// All projects on a video, the one changed last first.
+pub fn on_video(root: str, video: str) -> Vec<OnVideo> needs { std.sys.Fs } {
+    let out: Vec<OnVideo> = []
+    for s in sisters(root, video) { if !s.unused && brought(root, s.dir) is .None { out.push(OnVideo { name: s.name.clone(), file: "", dir: s.dir.clone(), at: s.at }) } }
+    for e in std.sys.Fs.list("$root/projects") catch { std.sys.IoError { .. } => [] } {
+        let dir = "$root/projects/${e.name}"
+        let file = file_of(dir)
+        if file.is_empty() || !there(file) { continue }
+        if project_in(dir) is .Some(p) && same_video(p.video, video) { out.push(OnVideo { name: called(file), file, dir: dir.clone(), at: stamp(dir).at }) }
+    }
+    out.sort_by { a, b => if a.at > b.at { .Less } else if a.at < b.at { .Greater } else { .Equal } }
+    out
+}

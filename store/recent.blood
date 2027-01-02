@@ -19,17 +19,22 @@ pub fn recent(root: str, most: u64) -> Vec<Recent> needs { std.sys.Fs } {
     }
     all.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
     for (at, dir) in all {
-        if out.len() == most { break }
         let .Some(p) = core.Project.read(std.sys.Fs.read_text("$dir/project.json") catch { _ => "" }) else { continue }
-        if p.video.is_empty() { continue }
         let file = file_of(dir)
+        if p.video.is_empty() && file.is_empty() || brought(root, dir) is .Some(_) { continue }
         let n = if file.is_empty() && there(p.video) { number_of(root, p.video, dir) } else { 0 }
         let called = n > 0 && named(p, n)
-        if p.objects.is_empty() && p.subjects.is_empty() && !called { continue }
+        // A file is there because somebody wants it, unless it has neither a name, nor a video, nor work.
+        let bare = p.objects.is_empty() && p.subjects.is_empty()
+        if bare && !called && (!there(file) || p.video.is_empty() && name_of(file).starts_with("Untitled")) { continue }
         // Without its video its number isn't known, but it may have a name.
         let name = if !file.is_empty() { "" } else if n == 0 { p.name.trim().clone() } else if called || several(root, p.video) { title(p, n) } else { "" }
-        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), subjects: p.subjects.len(), at, there: find_video(file, p.video) is .Some(_), gone: !file.is_empty() && !there(file), file, n, name })
+        out.push(Recent { dir: dir.clone(), video: p.video.clone(), things: p.objects.len(), subjects: p.subjects.len(), at, there: p.video.is_empty() || find_video(file, p.video) is .Some(_), gone: !file.is_empty() && !there(file), file, n, name })
     }
+    // Too many: those with nothing in them go first, the oldest of them before the others.
+    let i = out.len()
+    while i > 0 && out.len() > most { i -= 1; if out[i].things + out[i].subjects == 0 { let _ = out.remove(i) ?? continue } }
+    if out.len() > most { out = out[0..most].to_vec() }
     out
 }
 

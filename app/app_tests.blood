@@ -335,7 +335,9 @@ test "the start screen goes on with the last work, says when a video is gone, an
     press(mut s, .Char { ch: 32 }, ui.Mods {})
     assert s.a.h_.now.objects.len() == 1 && s.a.player.motion is .Rest && s.a.home
     s.a.on(.GoOn { i: 1 })
-    assert s.a.to == .None && s.a.trouble is .Some(_)
+    // It opens without its video.
+    assert s.a.to == .Some("c:/gone.mp4") && s.a.binder.from == "d"
+    s.a.asks = []
     press(mut s, .Enter, ui.Mods {})
     assert s.a.to == .Some("c:/v/last.mp4") && s.a.asks.contains(Ask.Go)
     press(mut s, .Escape, ui.Mods {})

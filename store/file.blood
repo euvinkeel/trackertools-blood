@@ -2,20 +2,32 @@
 namespace store
 
 /// What the folder remembers: which file it belongs to, and the head of what it last read or wrote there.
-@derive(std.Json) priv struct Link { file: str = "", head: str = "" }
-priv fn link_of(dir: str) -> Link needs { std.sys.Fs } { try { std.json.decode<Link>(std.sys.Fs.read_text("$dir/file.json")?)? } catch { _ => Link {} } }
-priv fn tie(dir: str, file: str, head: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.write_durable("$dir/file.json", std.json.encode(Link { file: file.clone(), head: head.clone() }), .Ordered)?; true } catch { std.sys.IoError { .. } => false } }
+@derive(std.Json) struct Link { file: str = "", head: str = "" }
+fn link_of(dir: str) -> Link needs { std.sys.Fs } { try { std.json.decode<Link>(std.sys.Fs.read_text("$dir/file.json")?)? } catch { _ => Link {} } }
+fn tie(dir: str, file: str, head: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.write_durable("$dir/file.json", std.json.encode(Link { file: file.clone(), head: head.clone() }), .Ordered)?; true } catch { std.sys.IoError { .. } => false } }
 /// The project file a folder belongs to, or "".
 pub fn file_of(dir: str) -> str needs { std.sys.Fs } { link_of(dir).file }
 
 pub fn is_file(path: str) -> bool { path.len() > ENDING.len() && std.text.ends_with(std.text.ascii_lower_str(path), ENDING) }
 /// Windows doesn't tell big and small letters apart.
 pub fn same_file(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
-priv fn folder_of(root: str, file: str) -> str { "$root/projects/${core.fingerprint("file|${std.text.ascii_lower_str(file)}")}" }
+/// The folder of a file by its path alone, and the others it may have if that one went with a file that has another name now.
+fn first_folder(root: str, file: str, n: u64) -> str { "$root/projects/${core.fingerprint("file|${std.text.ascii_lower_str(file)}${if n > 1 { "|$n" } else { "" }}")}" }
+fn folder_of(root: str, file: str) -> str needs { std.sys.Fs } {
+    for n in 1..100u64 {
+        let dir = first_folder(root, file, n)
+        // A renamed file keeps the folder it had.
+        let to = (std.sys.Fs.read_text("$dir/to.txt") catch { _ => "" }).trim().clone()
+        if !to.is_empty() && same_file(file_of("$root/projects/$to"), file) { return "$root/projects/$to" }
+        let of = file_of(dir)
+        if of.is_empty() || same_file(of, file) { return dir }
+    }
+    first_folder(root, file, 100)
+}
 fn there(path: str) -> bool needs { std.sys.Fs } { !path.is_empty() && (std.sys.Fs.exists(path) ?? false) }
-priv fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None } }
+fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None } }
 fn long(path: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 } }
-priv fn project_in(dir: str) -> Option<core.Project> needs { std.sys.Fs } { core.Project.read(std.sys.Fs.read_text("$dir/$PROJECT") catch { _ => "" }) }
+fn project_in(dir: str) -> Option<core.Project> needs { std.sys.Fs } { core.Project.read(std.sys.Fs.read_text("$dir/$PROJECT") catch { _ => "" }) }
 
 /// A video where the project says it is, or else beside the project file.
 fn find_video(file: str, video: str) -> Option<str> needs { std.sys.Fs } {
@@ -55,7 +67,7 @@ pub fn look_at(root: str, file: str) -> Look needs { std.sys.Fs } {
     if find_video(file, video) is .Some(v) { .Go { video: v } } else { .Ask { video } }
 }
 
-/// Opens a project file, on `video`: where `look_at` found it, or the owner did. If the file holds something else than this folder last wrote, the file wins, and what was here is kept beside it.
+/// Opens a project file, on `video`: where `look_at` found it, or the owner did. With "" it opens without one, and keeps in mind which it had. If the file holds something else than this folder last wrote, the file wins, and what was here is kept beside it.
 pub fn Store.open_file(root: str, file: str, video: str, now: u64, who: str) -> (Store, core.Project, Option<str>) needs { std.sys.Fs, std.sys.Clock } {
     let dir = folder_of(root, file)
     let name = name_of(file)
@@ -71,7 +83,7 @@ pub fn Store.open_file(root: str, file: str, video: str, now: u64, who: str) -> 
                 }
             }
             // Said once: the file is written again with the new size.
-            if why is .None && head.size > 0 && long(video) != head.size { why = .Some("${name_of(video)} isn't the same size as before. If it is another video, the tracks won't fit.") }
+            if why is .None && head.size > 0 && !video.is_empty() && long(video) != head.size { why = .Some("${name_of(video)} isn't the same size as before. If it is another video, the tracks won't fit.") }
         }
         _ => { held = true; why = .Some("$name ${if there(file) { "can't be read" } else { "isn't there any more" }}. This is your work as it was kept on this computer. Ctrl+S writes the file again.") }
     }
@@ -82,9 +94,10 @@ pub fn Store.open_file(root: str, file: str, video: str, now: u64, who: str) -> 
     find_films(file, mut s.was)
     s.file = file.clone()
     s.held = held
+    if video.is_empty() { p.video = stored.clone(); s.was.video = stored.clone() }
     s.broken = s.broken || broken
     // Found beside the file it is found there again. The owner's answer is worth keeping.
-    if find_video(file, stored) != .Some(video.clone()) { s.was.video = stored }
+    if !video.is_empty() && find_video(file, stored) != .Some(video.clone()) { s.was.video = stored }
     (move s, move p, if trouble is .Some(_) { trouble } else { why })
 }
 
@@ -152,8 +165,8 @@ fn gather(dir: str, from: str, video: str, keys: Option<Vec<str>>, bags: Vec<(st
 }
 
 /// The head of the file as it is now.
-priv enum Now { Gone, Closed, Other, Head { line: str } }
-priv fn now_in(file: str) -> Now needs { std.sys.Fs } {
+enum Now { Gone, Closed, Other, Head { line: str } }
+fn now_in(file: str) -> Now needs { std.sys.Fs } {
     if !there(file) { return .Gone }
     let b = std.bytes.Bytes.new()
     try {
@@ -173,7 +186,10 @@ pub fn send(dir: str, from: str, file: str, video: str, keys: Option<Vec<str>>, 
     let lock: Option<std.sys.Fs.Lock> = try { .Some(std.sys.Fs.lock_path_within("$dir/file.json", std.time.Duration { ns: 5_000_000_000 })?) } catch { std.sys.IoError { .. } => .None }
     defer if move lock is .Some(l) { std.sys.Fs.Lock.release(move l) }
     if lock is .None { return .Failed }
-    let was = link_of(dir).head
+    let link = link_of(dir)
+    let was = link.head.clone()
+    // It may have been given another name since.
+    let file = if link.file.is_empty() { file.clone() } else { link.file.clone() }
     let at = now_in(file)
     if !must { match at { .Gone => return .Gone, .Closed => return .Failed, .Other => return .Changed, .Head { line } => if line != was { return .Changed } } }
     let .Some(q) = gather(dir, from, video, keys, []) else { return .Failed }

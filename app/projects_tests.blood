@@ -1,60 +1,70 @@
 namespace app
 
-test "the menu of projects opens, holds the keys back, and Escape shuts it" {
+test "the menu under the name opens, holds the keys back, and Escape shuts it" {
     let s = Bare { a: opened() }
     s.a.name = "clip.mp4"
-    s.a.binder.n = 2
-    s.a.h_.now.name = "Project 2"
+    s.a.doc.file = "C:/v/Bunny.trackertools"
     s.a.on(.Project { what: .Menu { x: 200.0 } })
-    assert s.a.binder.menu && s.a.asks == [Ask.Projects]
+    assert s.a.binder.menu
     press(mut s, .Char { ch: 115 }, ui.Mods {})
     assert s.a.tool is .Select && s.a.binder.menu
     press(mut s, .Escape, ui.Mods {})
-    assert !s.a.binder.menu
-    s.a.asks = []
-    // The open one only shuts the menu, another is asked for.
-    s.a.on(.Project { what: .Open { n: 2 } })
-    assert s.a.asks.is_empty()
-    s.a.on(.Project { what: .Open { n: 1 } })
+    assert !s.a.binder.menu && s.a.asks.is_empty()
     s.a.on(.Project { what: .New })
-    assert s.a.asks == [Ask.Other { n: 1 }, Ask.Fresh]
+    s.a.on(.Project { what: .Film })
+    s.a.on(.Project { what: .File })
+    assert s.a.asks == [Ask.Fresh, Ask.Film, Ask.KeepAs]
 }
 
-test "typing a project's name is one step of undo, and an empty name falls back to its number" {
+test "the project is called after its file, whatever its video is, and another name is asked for once it is typed" {
     let a = opened()
     a.name = "clip.mp4"
-    a.binder.n = 2
-    a.h_.now.name = "Project 2"
-    assert a.titled() == "Project 2" && a.window_title() == "clip.mp4 - trackertools"
-    for t in ["C", "Cu", "Cut"] { a.on(.Project { what: .Name { text: t.clone() } }) }
-    assert a.titled() == "Cut" && a.window_title() == "clip.mp4 · Cut - trackertools"
-    a.on(.Undo)
-    assert a.titled() == "Project 2"
-    a.binder.many = true
-    a.on(.Project { what: .Name { text: "" } })
-    assert a.titled() == "Project 2" && a.window_title() == "clip.mp4 · Project 2 - trackertools"
-    // A file's name is the file's.
-    a.doc.file = "C:/v/Bunny.trackertools"
-    a.on(.Project { what: .Name { text: "x" } })
-    assert a.titled() == "Bunny" && a.h_.now.name.is_empty() && a.window_title() == "Bunny.trackertools - trackertools"
-}
-
-test "a card opens its own project, and another one of the open video isn't the one that is open" {
-    let a = opened()
-    a.name = "clip.mp4"
+    a.doc.file = "C:/v/SwarmTest.trackertools"
     a.h_.now.video = "C:/clip.mp4"
-    a.binder.n = 2
-    let one: fn(u64) -> Lately = { n => Lately { what: store.Recent { dir: "", video: "C:/clip.mp4", things: 1, at: 0, there: true, n } } }
-    a.lately = [one(1), one(2)]
-    a.home = true
-    a.on(.GoOn { i: 0 })
-    assert a.to == .Some("C:/clip.mp4") && a.binder.to == 1 && a.asks.contains(Ask.Go)
-    a.to = .None
-    a.on(.GoOn { i: 1 })
-    assert a.to is .None && !a.home
-    // A video that is dropped comes back as it was left.
-    a.dropped("C:\\clip.mp4")
-    assert a.binder.to == 0
+    assert a.titled() == "SwarmTest" && a.window_title() == "SwarmTest - trackertools"
+    a.on(.Project { what: .Menu { x: 0.0 } })
+    for t in ["C", "Cu", "Cut"] { a.on(.Project { what: .Name { text: t.clone() } }) }
+    assert a.titled() == "SwarmTest" && a.asks.is_empty()
+    a.on(.Project { what: .Typed })
+    assert a.asks == [Ask.Rename] && a.binder.draft == .Some("Cut") && !a.binder.menu
+    // Nothing, or the same again, is no name.
+    a.asks = []
+    for t in [" ", "SwarmTest"] { a.on(.Project { what: .Menu { x: 0.0 } }); a.on(.Project { what: .Name { text: t.clone() } }); a.on(.Project { what: .Shut }) }
+    assert a.asks.is_empty() && a.binder.draft is .None
+}
+
+test "a project without a video says so, and a click or a drop gives it one" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = temp.path().replace("\\", "/")
+        let assert .Some(file) = store.make(root, "$root/files", "", "Untitled")
+        let s = Bare { a: App { settings: Settings.parse(""), blank: true, name: "Untitled.trackertools" } }
+        s.a.doc.file = file.clone()
+        s.a.vw = 1000.0
+        s.a.vh = 700.0
+        s.a.lay()
+        // It can be drawn.
+        let _ = saw(mut s, in_pane(DETAILS))
+        s.a.on(.Film)
+        assert s.a.asks == [Ask.Film]
+        let assert .Some(way) = s.a.way_to(false, root, "C:/v/clip.mp4", "$root/files", 1)
+        assert way.video == "C:/v/clip.mp4" && way.file == file
+        // From the start screen it is a project of its own.
+        s.a.home = true
+        std.sys.Fs.write_atomic("$root/clip.mp4", "a video")?
+        let assert .Some(other) = s.a.way_to(false, root, "$root/clip.mp4", "$root/files", 1)
+        assert other.file == "$root/files/clip.trackertools" && other.video == "$root/clip.mp4"
+    }
+}
+
+test "the work is saved, being saved, or not" {
+    let a = opened()
+    assert a.kept() == ("Saved", false)
+    a.doc.busy = true
+    assert a.kept() == ("Saving…", false)
+    a.doc.failed = .Some("no")
+    assert a.kept().1
 }
 
 test "the switch makes the pin on this frame a guess and back, and dragging it makes it sure" {
@@ -91,7 +101,7 @@ test "the toolbar fits at every width, with and without agents" {
             let s = Bare { a: opened() }
             s.a.name = "clip.mp4"
             s.a.vw = wide.to_f64()
-            s.a.h_.now.name = "A long name that somebody gave to this project"
+            s.a.doc.file = "C:/A long name that somebody gave to this project.trackertools"
             s.a.tool = .Sketch
             for i in 0..agents { s.a.around.all.push(store.Guest { id: "$i", name: ["Claude", "Codex", "Zoe"][i].clone() }) }
             let w = ui.Scene.open<Msg>(4096, wide.to_f32(), 800.0)
@@ -102,34 +112,5 @@ test "the toolbar fits at every width, with and without agents" {
             w.input(mut s, .Up { x: (wide - 12).to_f32(), y: 22.0 })
             assert dbg((agents, wide, s.a.asks.len())).2 == 1
         }
-    }
-}
-
-test "saved as a file, it is no longer one of the video's own projects" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let temp = std.r#test.TempDir.new()?
-        defer std.r#test.TempDir.close(move temp)?
-        let root = temp.path().replace("\\", "/")
-        let clip = "$root/clip.mp4"
-        std.sys.Fs.write_atomic(clip, "a video")?
-        let (s, p, _) = store.Store.open(root, clip, 1, "")
-        let a = opened()
-        a.name = "clip.mp4"
-        a.h_.now = p
-        a.binder.n = s.n
-        let post = std.sync.Mutex.new(Post {})
-        let board = std.sync.Mutex.new(track.Board { told: true })
-        let now: u64 = 1_000_000_000
-        let was = a.binder.n
-        scope {
-            let t = fork { write_files(post, root) }
-            a.doc.to = "$root/Cut.trackertools"
-            turns(mut a, mut s, post, board, mut now, 500)
-            post.with { mut m => m.stop = true }
-            t.join_ok()
-        }
-        let _ = std.sync.Mutex.into_inner(move post)
-        let _ = std.sync.Mutex.into_inner(move board)
-        assert was == 1 && a.binder.n == 0 && a.titled() == "Cut"
     }
 }

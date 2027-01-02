@@ -151,9 +151,9 @@ test "a tracker is put right on single frames, or goes by hand for a while" {
 }
 
 test "a project is found by its name or its number" {
-    let one: fn(u64, str) -> store.Sister = { n, name => store.Sister { n, dir: "", name: name.clone(), things: 0, at: 0 } }
-    let all = [one(1, "Project 1"), one(2, "Cursor"), one(3, "cursor")]
-    assert pick(all, "project 1")? == 1 && pick(all, "3")? == 3
+    let one: fn(str) -> store.OnVideo = { n => store.OnVideo { name: n.clone(), file: "C:/$n.trackertools", dir: "", at: 0 } }
+    let all = [one("Cars"), one("Cursor"), one("cursor")]
+    assert pick(all, "cars")?.name == "Cars" && pick(all, "3")?.name == "cursor"
     assert (try pick(all, "Cursor")) is .Err(_) && (try pick(all, "9")) is .Err(_) && (try pick([], "1")) is .Err(_)
 }
 

@@ -125,7 +125,7 @@ test "a file that is gone or damaged isn't written over unasked, and its folder 
         let assert .No { why: no } = look_at("$t/a", file)
         assert no.contains("newer")
         // Nowhere to write to.
-        assert send(s.dir, "", "$t/no/such/Cut.trackertools", video, .None, true) is .Failed
+        assert tie(s.dir, "$t/no/such/Cut.trackertools", "") && send(s.dir, "", file, video, .None, true) is .Failed
     }
 }
 

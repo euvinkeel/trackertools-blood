@@ -67,12 +67,14 @@ pub enum Msg {
     Jev { what: Query }
     /// Something on the setup screen.
     Kit { what: Fitting }
-    /// The AI agents, notes for them, the subjects, the video's projects, whether the pin here is a guess, and what of a tracker goes by hand.
+    /// The AI agents, notes for them, the subjects, the project, whether the pin here is a guess, and what of a tracker goes by hand.
     Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Mention { what: Mentioned }, Limit { what: Limited }, Project { what: Titled }, Guess, Mend { what: Mended }
+    /// Chooses the video the project waits for.
+    Film
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Renew, Restart, Join { i: u64 }, Words, Begin, Tell, Projects, Fresh, Twin, Other { n: u64 }, Clipped, Paste }
+@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Renew, Restart, Join { i: u64 }, Words, Begin, Tell, Fresh, Film, Rename, Clipped, Paste }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {
@@ -110,6 +112,8 @@ pub enum Msg {
 pub struct App {
     pub settings: Settings
     pub name: str = ""
+    /// A project is open, but it has no video, or that isn't there.
+    pub blank: bool = false
     /// The program that agents talk to.
     mcp: str = ""
     pub frames: core.Frames = core.Frames { at: [] }
@@ -452,7 +456,7 @@ fn App.act(mut a: App, move msg: Msg) {
     // Under the start screen nothing is changed that can't be seen.
     if a.home && !(a.sees(SETTINGS) && from_settings(msg)) {
         match msg {
-            .Home | .GoOn { .. } | .Open | .Unload | .Kit { .. } => {}
+            .Home | .GoOn { .. } | .Open | .Unload | .Kit { .. } | .Project { what: .New } => {}
             .Pane { what } => match what { .Side { .. } | .Only | .Usual => return, .Toggle { id } => if id != SETTINGS { return }, _ => {} }
             .Into => { a.go_on(0); return }
             .Escape => { if !a.pane_back() { if a.sees(SETTINGS) { a.pane_on(.Close { id: SETTINGS }) } else { a.home = a.name.is_empty() } }; return }
@@ -475,6 +479,7 @@ fn App.act(mut a: App, move msg: Msg) {
         .About { .. } | .Find { .. } => {}
         .Open => a.asks.push(.Open)
         .Keep => if !a.name.is_empty() { a.asks.push(.Keep) }
+        .Film => a.project_on(.Film)
         .KeepAs => if !a.name.is_empty() { a.asks.push(.KeepAs) }
         .Parcel => if ready { if a.moving.on { a.note = "One after the other: ${a.moved()}." } else { a.asks.push(.Parcel) } }
         .Unload => { a.moving.drop = true }

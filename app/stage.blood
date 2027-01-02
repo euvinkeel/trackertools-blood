@@ -2,6 +2,7 @@
 namespace app
 
 priv fn stage(a: App, mut v: ui.View<Msg>) {
+    if a.blank { no_video(a, mut v); return }
     let room = a.room()
     let (l, t, w, h) = a.place()
     let back = v.style(ui.Style { bg: .Some(grey(12u8)), clip_children: true })

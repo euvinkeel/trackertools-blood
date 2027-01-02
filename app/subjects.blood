@@ -200,9 +200,7 @@ priv fn and_so(all: [str]) -> str {
 
 /// The project as an agent is told to open it.
 fn App.opening(a: App) -> str {
-    let file = if a.doc.file.is_empty() { a.h_.now.video.clone() } else { a.doc.file.clone() }
-    let which = if !a.doc.file.is_empty() { "" } else if !a.h_.now.name.is_empty() { " (project \"${a.h_.now.name}\")" } else if a.binder.n > 0 && (a.binder.many || a.binder.n > 1) { " (project ${a.binder.n})" } else { "" }
-    "\"$file\"$which"
+    "\"${if a.doc.file.is_empty() { a.h_.now.video } else { a.doc.file }}\""
 }
 
 /// What an agent that knows nothing needs to be told to do subject `k`. The rest it reads there.

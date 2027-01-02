@@ -3,6 +3,16 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.29, 2027-01-01
+
+- A project is a file of its own now, and the video is only something in it. It is called what you call it, and never after the video again.
+- Drop a video on the start screen, and a project file is made for it at once, in Documents\Trackertools.
+- "New project" (Ctrl+N) starts one without a video. Drop a video in, or click to choose one.
+- If a project's video isn't where it was, the project opens all the same. Click to find the video, or drop it in. "Change the video" in the menu does it at any time.
+- The name at the top opens a menu with everything about the file: type another name to rename it, New, Open, Save as, Pack to send, Show in folder.
+- "Saved" beside the name tells that your work is in the file. It is saved by itself. Ctrl+S still does it at once.
+- Projects from before that had no file get one, with their name, when you open them. The old ones stay as they were.
+
 ## 0.28, 2027-01-01
 
 - "Copy Project Prompt" in the toolbar: paste it into a chat with one agent, and it leads the whole project. It says where trackertools is, what is to be done, what is already done, and how to share the work out among other agents.

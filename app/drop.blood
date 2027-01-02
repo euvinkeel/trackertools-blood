@@ -14,7 +14,7 @@ pub fn App.dropped(mut a: App, file: str) {
     let path = file.replace("\\", "/")
     if win.fits(win.IMAGES, path) { a.extra = path; a.asks.push(.Extra); return }
     a.to = .Some(path)
-    a.binder.to = 0
+    a.binder.from = ""
     a.trouble = .None
     if a.setup {
         // Without FFmpeg it waits for Start.
@@ -28,7 +28,7 @@ pub fn App.dropped(mut a: App, file: str) {
 /// Over everything while a file is held over the window: what letting go will do.
 priv fn held_over(a: App, mut v: ui.View<Msg>, file: str) {
     let name = store.name_of(file.replace("\\", "/"))
-    let what = if win.fits(win.IMAGES, file) { "Drop to put it on the video" } else if a.setup && !(a.kit.film is .Ready) { "Drop it, and it opens when you press Start" } else { "Drop to open" }
+    let what = if win.fits(win.IMAGES, file) { "Drop to put it on the video" } else if a.setup && !(a.kit.film is .Ready) { "Drop it, and it opens when you press Start" } else if store.is_file(name) || store.is_parcel(name) { "Drop to open" } else if a.blank && !a.home { "Drop to put it in this project" } else { "Drop to start a project with it" }
     let dark = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)), pad: at_pad(10.0, 10.0) })
     v.stack("held", ui.Box { style: dark, w: .Fill, h: .Fill }) { mut v =>
         let edge = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2F6FC6, 0.22)), border_w: 2.0, border: .Some(ui.Color.from_rgb(0x4FA3FF, 1.0)), radius: 12.0 })
@@ -39,6 +39,23 @@ priv fn held_over(a: App, mut v: ui.View<Msg>, file: str) {
                 v.text("name", shorter(mut v, name, a.vw - 120.0), v.style(ui.Style { color: .Some(grey(200u8)), font: ui.Font.sized(14.0, 0u8) }))
             }
         }
+    }
+}
+
+/// Instead of the picture, while the project has no video or its video isn't there.
+priv fn no_video(a: App, mut v: ui.View<Msg>) {
+    let all = ui.Box { w: .Fixed { pt: a.wide_at().to_f32() }, h: .Fixed { pt: a.room().to_f32() } }
+    let was = a.h_.now.video.clone()
+    v.stack("blank", ui.Box { style: v.style(ui.Style { bg: .Some(grey(12u8)), pad: ui.Insets.all(16.0) }), ..all }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(grey(17u8)), hover_bg: .Some(grey(23u8)), border_w: 1.5, border: .Some(grey(56u8)), radius: 12.0 })
+        v.col("here", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            let long = a.wide_at() - 60.0
+            v.text("words", shorter(mut v, if was.is_empty() { "Drop a video here" } else { "${store.name_of(was)} isn't there" }, long * 0.6), v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(20.0, 2u8) }))
+            v.text("or", shorter(mut v, if was.is_empty() { "or click to choose one" } else { "Click to find it, or drop it here. Your work is all there." }, long), words(mut v, SOFT))
+            if !was.is_empty() { v.text("place", shorter(mut v, "It was at $was", long), words(mut v, FAINT)) }
+            if a.trouble is .Some(why) { v.text("trouble", shorter(mut v, why, long), v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
+        }
+        v.on_click(.Film)
     }
 }
 

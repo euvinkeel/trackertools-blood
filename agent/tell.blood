@@ -37,11 +37,11 @@ fn Desk.whole(d: Desk) -> str {
 
 /// Which project it is, and the video's other ones.
 priv fn Desk.which(d: Desk) -> str needs { std.sys.Fs } {
-    if d.shop.n == 0 { return "" }
-    let s = "Project: ${store.title(d.now, d.shop.n)}."
+    if d.shop.file.is_empty() { return "" }
+    let s = "Project: ${store.called(d.shop.file)}, in the file ${d.shop.file}."
     let more: Vec<str> = []
-    for t in store.sisters(d.root, d.path) { if t.n != d.shop.n && !t.unused { more.push("${t.n} ${t.name}") } }
-    if !more.is_empty() { s.push(" It is number ${d.shop.n}. This video's other projects: ${joined(more, ", ")}. Open one with project.") }
+    for t in store.on_video(d.root, d.path) { if t.dir != d.shop.dir { more.push(t.name.clone()) } }
+    if !more.is_empty() { s.push(" Other projects with this video: ${joined(more, ", ")}. Open one with project.") }
     "$s\n"
 }
 
@@ -67,10 +67,6 @@ priv fn Desk.spans(d: Desk, some: [core.Clip]) -> str {
 priv fn Desk.around(d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
     let here = d.others()
     let s = if d.me.name.is_empty() { "" } else { "The owner sees you as ${d.me.name}.\n" }
-    if d.shop.n > 0 {
-        let last = store.last_sister(d.root, d.path)
-        if last != d.last && last != d.shop.n { s.push("The owner has opened another project of this video since, number $last. You are still in number ${d.shop.n}.\n") }
-    }
     s.push(company(here, std.sys.Clock.wall().ns))
     s.push(d.subjects(here))
     s

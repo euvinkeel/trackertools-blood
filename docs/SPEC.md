@@ -177,7 +177,7 @@ The thin bright line at the top of the timeline is the cache: grey is not ready,
 | Ctrl+C | Copy the selected object's motion for Blender |
 | Ctrl+S / Ctrl+Shift+S | Save the project file / save as another one |
 | Delete | Delete the selected object or range |
-| A video or project file dropped on the window | Opens it. The window lights up and says so while the file is held over it. On the setup screen it waits for Start |
+| A video or project file dropped on the window | A project opens. A video starts a project, or goes into the open one if that has none. The window lights up and says so while the file is held over it. On the setup screen it waits for Start |
 | A picture dropped on the window | Puts it on the open video, as Media does |
 | Ctrl+K or F1 | Find anything: every command and setting, by any word for it |
 | Ctrl+, | The settings, and all the keys |
@@ -218,9 +218,15 @@ Kind    = Sketch { strokes } | Paint { strokes } | Pattern { looks } | Point | M
 
 One function answers "where is this object on this frame?" The viewport, timeline and export all use it.
 
-**Undo** keeps the earlier project values. What someone else changes is worked into all of them, so undo only moves your own work. **Saving** writes the project as one readable JSON file, automatically, in `%LOCALAPPDATA%\trackertools-blood\projects`, in a folder for each video. Opening the same video brings the work back, also after it was moved. A video can have several projects, each with a name; opening it brings back the one used last, and the menu at its name has the others and New project. The start screen (without a video, or with the Open button) shows the last 12, with a picture. Tracking results are large, so they live in separate files that can be recomputed.
+**Undo** keeps the earlier project values. What someone else changes is worked into all of them, so undo only moves your own work. **Saving** happens by itself: at once in the app's own folder, and a few seconds later in the project's file.
 
-**A project file.** Save as puts everything in one file, `Name.trackertools`: the project, its takes and its tracks, but not the video or added images. It is offered in `Documents/Trackertools`, one folder for all of them. From then on the app works on that file and keeps it up to date by itself. The video's own automatic project stays as it was. The file has a folder of its own in `projects`, where work is saved at once; the file follows a few seconds later, on Ctrl+S and on closing. If the file was changed elsewhere, the file wins and the work here is kept beside it. A file that was changed or removed while open is only written again after Ctrl+S. If the video isn't at its old place, it is looked for beside the file, then asked for once. A file from a newer version is refused and left alone.
+**A project is a file**, `Name.trackertools`, with everything in it: the project, its takes and its tracks, but not the video or added images. The video is only something the project has: a project can have none yet, or be opened while its video is missing, and the video can be changed. Dropping a video on the start screen makes a file for it in `Documents/Trackertools`, called after the video; one that nobody has used yet is taken again, so they don't pile up. New project makes one without a video. The name in the toolbar is the file's name. Typing another one there renames the file. Beside it stands whether the work is in the file: Saved, Saving, Not saved.
+
+The file has a folder of its own in `%LOCALAPPDATA%\trackertools-blood\projects`, where work is saved at once; the file follows a few seconds later, on Ctrl+S and on closing. A renamed file keeps its folder, so agents at work notice nothing. If the file was changed elsewhere, the file wins and the work here is kept beside it. A file that was changed or removed while open is only written again after Ctrl+S. If the video isn't at its old place, it is looked for beside the file. A file from a newer version is refused and left alone. The start screen shows the last 12, with a picture. Tracking results are large, so they live in separate parts that can be recomputed.
+
+Before 0.29 a project could be kept with its video only, without a file. When one of those is opened, it is brought into a file with its name. The old folder stays as it was.
+
+An agent opens a project by its file. Given a video, it gets the project on it that was worked on last, or a new one.
 
 **Everything in one zip.** "Pack to send, with the video" (the project's menu, the right-click menu, Ctrl+K) makes `Name.zip`: the project file, the original video and the added pictures, as they are. Nothing in it says where things were on your computer. Someone drops the zip on trackertools, and it is unpacked to `Documents/Trackertools/Name` and opened as you left it. Unzipped by hand it works too: the project file finds its video and pictures beside it, and the video plays without trackertools. The same zip opened again is the same project, unless it was changed since; then it gets a folder of its own, so nothing is written over. Pictures that can't be found are left out, and it says so. Zips may be larger than 4 GB **[measured: 4.4 GB packed in 4 seconds, and opened again]**.
 

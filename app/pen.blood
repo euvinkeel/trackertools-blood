@@ -186,7 +186,7 @@ fn App.words_at(a: App, w: Paper) -> str {
         .Newest => if a.sub.typing is .Some(t) { t.text.clone() } else { "" }
         .Row { .. } => if a.list.typing is .Some(t) { t.text.clone() } else { "" }
         .Range { .. } => if a.clips.typing is .Some(t) { t.text.clone() } else { "" }
-        .Project => if a.h_.now.name.is_empty() && !a.binder.typed { a.titled() } else { a.h_.now.name.clone() }
+        .Project => if a.binder.draft is .Some(t) { t.clone() } else { a.titled() }
         .Whole => a.h_.now.about.clone()
         .Palette => a.find.text.clone()
         .Settings => a.find.seek.clone()

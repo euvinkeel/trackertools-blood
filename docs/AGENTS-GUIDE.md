@@ -16,7 +16,7 @@ Reload your servers, or start again.
 ## Work
 
 1. `setup`: is everything installed? If not, ask your owner, then call it with `install: true`. Call it again to see how far it is.
-2. `open_video` with the whole path of a video, or of a project file (`.trackertools`). Give a `name` if you have a special job, such as "Bunny tracker": your owner sees it. A video can have many projects; without `project` you get the one your owner had open last.
+2. `open_video` with the whole path of a project file (`.trackertools`), or of a video. Give a `name` if you have a special job, such as "Bunny tracker": your owner sees it. A video opens in the project on it that was worked on last, or in a new one.
 3. It tells what your owner says about the whole project: that goes for everything you do in it. Then it lists the subjects: what your owner wants tracked, such as "End of the binoculars". Call `subject` with a number: you get your owner's notes (a box on a frame, and words), the things that already show where it is, and pictures of both. Take it with `take: true`, so that no other agent does it too. What you add from then on goes into it.
 4. `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger.
 5. Add the thing to follow, as an object of its own:

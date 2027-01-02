@@ -1,0 +1,12 @@
+#!/bin/sh
+# Puts the packed app and its parts into a zip to send to somebody: tools/zip WORKFOLDER. Run tools/pack first. WORKFOLDER must not exist yet.
+cd "$(dirname "$0")/.." || exit 1
+[ -n "$1" ] && [ ! -e "$1" ] || { echo "Give a folder that doesn't exist yet."; exit 1; }
+mkdir -p "$1/trackertools" || exit 1
+TT_DATA_DIR="$1/data" build/share/trackertools.exe --help > /dev/null || exit 1
+cp -r "$1"/data/program/* "$1/trackertools/" || exit 1
+rm -f "$1/trackertools/window.txt"
+cp build/share/trackertools.exe "$1/trackertools/" || exit 1
+for f in trackertools.exe tt-mcp.exe tt-brain.exe AGENTS.md LICENSES.txt track; do [ -e "$1/trackertools/$f" ] || { echo "$f is missing"; exit 1; }; done
+(cd "$1" && /c/Windows/System32/tar.exe -a -cf trackertools.zip trackertools) || exit 1
+ls -la "$1/trackertools.zip"

@@ -34,11 +34,10 @@ fn App.show_faces(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool ne
 pub fn App.go_on(mut a: App, i: u64) {
     if i >= a.lately.len() { return }
     let to = a.lately[i].what.clone()
-    if to.file.is_empty() && !to.there { a.trouble = .Some("${to.video} isn't there any more. Open it from its new place, and your work comes back."); return }
-    if to.video == a.h_.now.video && store.same_file(to.file, a.doc.file) && (to.n == 0 || to.n == a.binder.n) && !a.name.is_empty() { a.home = false; return }
+    if !to.file.is_empty() && store.same_file(to.file, a.doc.file) { a.home = false; return }
     a.trouble = .None
-    // A project file is opened even if it is gone, or its video is: the folder has the work, and the video can be asked for.
-    a.binder.to = to.n
+    // It opens even if its file is gone, or its video is: the folder has the work.
+    a.binder.from = if to.file.is_empty() { to.dir.clone() } else { "" }
     a.to = .Some(if to.file.is_empty() { to.video } else { to.file })
     a.asks.push(.Go)
 }
@@ -57,10 +56,11 @@ priv fn start_screen(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(grey(17u8)), clip_children: true, pad: ui.Insets { left: left.to_f32(), top: 34.0, right: 0.0, bottom: 24.0, specified: true } })
     v.scroll("start", ui.Box { style: back, w: .Fill, h: .Fixed { pt: std.num.max(a.vh - TOP, 10.0).to_f32() }, gap: 14.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0 }) { mut v =>
-            v.text("recent", if a.lately.is_empty() { "Open a video to start" } else { "Recent" }, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(18.0, 2u8) }))
+            v.text("recent", if a.lately.is_empty() { "Drop a video to start a project" } else { "Recent" }, v.style(ui.Style { color: .Some(grey(BRIGHT)), font: ui.Font.sized(18.0, 2u8) }))
             v.space()
-            if !a.name.is_empty() { button(mut v, "back", "  Back to ${shorter(mut v, a.called(), 160.0)}  ", 0.0, false, .Home) }
+            if !a.name.is_empty() { button(mut v, "back", "  Back to ${shorter(mut v, a.titled(), 160.0)}  ", 0.0, false, .Home) }
             button(mut v, "setup", "  Setup  ", 0.0, false, .Kit { what: .Show })
+            button(mut v, "new", "  New project  ", 0.0, false, .Project { what: .New })
             button(mut v, "open", "  Open…  ", 0.0, true, .Open)
         }
         if a.trouble is .Some(why) { v.text_box("trouble", why, .Fixed { pt: wide.to_f32() }, .Hug, v.style(ui.Style { color: .Some(ui.Color.from_rgb(AMBER, 1.0)), font: small() })) }
@@ -76,7 +76,9 @@ priv fn start_screen(a: App, mut v: ui.View<Msg>) {
 
 priv fn card(a: App, mut v: ui.View<Msg>, i: u64) {
     let of = a.lately[i].what.clone()
-    let name = store.name_of(if of.file.is_empty() { of.video } else { of.file })
+    // What the project is called, and then its video, if that says more.
+    let film = store.name_of(of.video)
+    let name = if !of.file.is_empty() { store.called(of.file) } else if of.name.is_empty() || of.name.starts_with("Project ") { store.called(of.video) } else { of.name.clone() }
     let whole = of.there && !of.gone
     let st = v.style(ui.Style { bg: .Some(grey(27u8)), hover_bg: .Some(grey(40u8)), radius: 8.0, clip_children: true })
     v.col_ix(i, ui.Box { style: st, w: .Fixed { pt: CARD.to_f32() }, h: .Fixed { pt: TALL.to_f32() } }) { mut v =>
@@ -85,15 +87,16 @@ priv fn card(a: App, mut v: ui.View<Msg>, i: u64) {
             v.stack("none", ui.Box { style: v.style(ui.Style { bg: .Some(grey(21u8)), pad: at_pad(CARD / 2.0 - 8.0, FACE / 2.0 - 8.0) }), w: .Fixed { pt: CARD.to_f32() }, h: .Fixed { pt: FACE.to_f32() } }) { mut v => icon(mut v, "icon", .Media, grey(74u8)) }
         }
         v.col("words", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(10.0, 6.0) }), w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            // The project's name is never cut for the video's.
-            let more = if of.name.is_empty() { "" } else { shorter(mut v, of.name, CARD * 0.55) }
-            let room = CARD - 20.0 - (if more.is_empty() { 0.0 } else { v.measure_text(more, small()).to_f64() + 7.0 })
+            // The project's name comes first, and the video's has what is left.
+            let room = CARD - 20.0
+            let left = room - v.measure_text(name, small()).to_f64() - 7.0
+            let more = if film.is_empty() || store.called(film) == name || left < 40.0 { "" } else { shorter(mut v, film, left) }
             v.row("names", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
                 v.text("name", shorter(mut v, name, room), words(mut v, if whole { BRIGHT } else { FAINT }))
                 if !more.is_empty() { v.text("project", more, words(mut v, SOFT)) }
             }
             let when = ago(a.wall - of.at)
-            v.text("when", if !of.there { "The video isn't there any more" } else if of.gone { "The file is gone, your work is here" } else { "${held_in(of.things, of.subjects)}, $when" }, words(mut v, FAINT))
+            v.text("when", if of.gone { "The file is gone, your work is here" } else if !of.there { "The video isn't there any more" } else if of.video.is_empty() { "No video yet, $when" } else { "${held_in(of.things, of.subjects)}, $when" }, words(mut v, FAINT))
         }
     }
     v.on_click(.GoOn { i })

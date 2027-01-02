@@ -16,7 +16,7 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     // Small windows lose the least needed first, and the names of the tools last.
     let open = take(mut left, wide(v.measure_text("Open", small())), 0.0)
     let names = take(mut left, names_wide, 0.0)
-    let save = take(mut left, wide(v.measure_text("Save", small())), 0.0)
+    let kept = !a.name.is_empty() && !a.home && (take(mut left, v.measure_text("Not saved", small()).to_f64() + 14.0, 0.0) || a.kept().1)
     let out = a.frames.len() > 0 && !a.home && take(mut left, wide(v.measure_text("Export", small())) + 34.0, 0.0)
     let prompt = asks && take(mut left, wide(v.measure_text("Copy Project Prompt", small())), 0.0)
     // A newer version is worth more room than this one's number.
@@ -24,13 +24,11 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     let age_wide = if new.is_empty() { 48.0 } else { wide(v.measure_text(new, small())) + 14.0 }
     let age = take(mut left, age_wide + 6.0, 0.0)
     let keys = take(mut left, keys_wide, 190.0)
-    let other = take(mut left, 48.0, 330.0)
     v.row("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP.to_f32() }, gap: 6.0, align: .Center }) { mut v =>
         icon_button(mut v, "tree", .Left, 30.0, a.left_() > 0.0, .Pane { what: .Side { left: true } })
         tool(mut v, "open", .Open, if open { "Open" } else { "" }, "", a.home, .Home)
-        tool(mut v, "save", .Save, if save { "Save" } else { "" }, "", false, .Keep)
-        if other { quiet(mut v, "as", "As…", 42.0, false, .KeepAs) }
         project_name(a, mut v, most)
+        if kept { kept_mark(a, mut v) }
         v.spacer("gap", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
         v.row("tools", ui.Box { style: v.style(ui.Style { bg: .Some(grey(15u8)), radius: 8.0, pad: ui.Insets.all(2.0) }), w: .Hug, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
             for t in all { tool(mut v, t.2, t.1, if names { t.2 } else { "" }, if keys { t.3 } else { "" }, a.tool == t.0, .Use { tool: t.0 }) }

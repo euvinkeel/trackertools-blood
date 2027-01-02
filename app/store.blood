@@ -47,6 +47,8 @@ pub struct Doc {
     tries: u64 = 0
     /// The folder before the last Save as. A trace finished since then may only be there.
     from: str = ""
+    /// The file isn't written until the owner says so.
+    stays: bool = false
 }
 /// The project's file, and how often traces, found places and Jev's answers changed.
 @derive(Copy, Eq) priv struct Tide { mark: store.Mark = store.Mark {}, version: u64 = 0, finds: u64 = 0, said: u64 = 0 }
@@ -94,12 +96,14 @@ fn App.send(mut a: App, mut s: store.Store, post: std.sync.Mutex<Post>, board: s
     let (said, busy) = post.with { mut m => (std.mem.replace(mut m.answer, .None), m.busy) }
     if move said is .Some(q) { a.told_of(move q, mut s, board, now) }
     a.doc.busy = busy
+    a.doc.stays = s.held
     if busy || a.doc.file.is_empty() && a.doc.to.is_empty() { return }
     let (at, told) = board.with { mut b => (Tide { mark: s.mark, version: b.version, finds: b.finds, said: a.jev.kept }, b.told) }
     if at != a.doc.seen { a.doc.seen = at; a.doc.since = now }
     let asked = a.doc.asked || !a.doc.to.is_empty()
     if at == a.doc.sent { a.doc.behind = 0 } else if a.doc.behind == 0 { a.doc.behind = now }
-    let due = told && !s.held && a.doc.behind > 0 && (now - a.doc.since > a.doc.wait || now - a.doc.behind > LONG)
+    // Without a video nobody looks for traces.
+    let due = (told || a.blank) && !s.held && a.doc.behind > 0 && (now - a.doc.since > a.doc.wait || now - a.doc.behind > LONG)
     // First the folder, then the file.
     if asked && a.idle() { a.save(mut s, true); at.mark = s.mark; a.doc.seen = at }
     if !(asked || due) || !a.idle() || a.owed.len() > 0 || a.jev.behind || a.h_.now != s.was { return }
@@ -135,7 +139,6 @@ priv fn App.told_of(mut a: App, move said: Answer, mut s: store.Store, board: st
         .Moved { shop, from } => {
             s = move shop
             a.doc = Doc { file: s.file.clone(), from }
-            a.binder.n = s.n
             board.with { mut b => b.dir = "${s.dir}/traces" }
             // Undo can bring back a sketch the file has no takes of.
             for t in a.takes { if !(std.sys.Fs.exists("${s.dir}/take-${t.0}.json") ?? false) && !a.owed.contains(t.0) { a.owed.push(t.0) } }
@@ -157,7 +160,7 @@ fn App.seal(mut a: App, s: store.Store, board: std.sync.Mutex<track.Board>, ask:
     if a.doc.file.is_empty() || s.held && !a.doc.asked || a.h_.now != s.was { return }
     let keys = keys_of(board)
     // Closed before anything could be known or changed.
-    if keys is .None && !a.doc.asked { return }
+    if keys is .None && !a.doc.asked && !a.blank { return }
     while store.send(s.dir, a.doc.from, a.doc.file, a.h_.now.video, keys, a.doc.asked) is .Failed {
         if !ask || !win.retry("Can't write ${a.doc.file}. Your work is kept on this computer, but the file doesn't have your last changes.") { return }
     }
@@ -180,40 +183,45 @@ pub fn App.new_file(a: App, room: str) -> str needs { std.sys.Fs } {
     "$plain${store.ENDING}"
 }
 
-/// The folder for the owner's project files, made if it isn't there, or "" if it can't be.
-fn room_in(user: str) -> str needs { std.sys.Fs } {
-    if user.is_empty() || !(std.sys.Fs.exists("$user/Documents") ?? false) { return "" }
-    try { std.sys.Fs.make_dir_all("$user/Documents/Trackertools")?; "$user/Documents/Trackertools" } catch { std.sys.IoError { .. } => "" }
-}
+/// What to open: a project file, and its video, or "" if it has none or that isn't there.
+pub struct Going { pub video: str = "", pub file: str = "" }
 
-/// A video to open, and the project file it belongs to, or "". `n`: which of the video's projects, or 0 for the last one. `like`: a new one, a copy of what is in this folder by then.
-pub struct Going { pub video: str = "", pub file: str = "", pub n: u64 = 0, pub like: str = "" }
-
-/// How to open `path`, a video or a project file. Asks where its video is if nobody knows. None: it stays as it is.
-fn App.way_to(mut a: App, mut p: Puppet, held: bool, root: str, path: str) -> Option<Going> needs { std.sys.Fs, win.Os } {
-    let n = std.mem.replace(mut a.binder.to, 0)
+/// How to open `path`, a video or a project file. None: it stays as it is. `room`: where new projects go.
+fn App.way_to(mut a: App, held: bool, root: str, path: str, room: str, now: u64) -> Option<Going> needs { std.sys.Fs, std.sys.Clock } {
+    let old = std.mem.replace(mut a.binder.from, "")
+    let file = path.clone()
     // It is unpacked first, and its project opened then.
     if store.is_parcel(path) { if a.moving.on { a.trouble = .Some("One after the other: ${a.moved()}.") } else { a.moving.from = path.clone() }; return .None }
-    if !store.is_file(path) { return .Some(Going { video: path.clone(), n }) }
-    if store.same_file(path, a.doc.file) && !held { a.home = false; return .None }
-    match store.look_at(root, path) {
+    if !old.is_empty() {
+        let .Some(f) = store.bring(root, old, room, now) else { a.trouble = .Some("Can't write a project file to $room."); return .None }
+        file = f
+    } else if !store.is_file(path) {
+        // What an open project waits for.
+        if a.blank && !a.home { return .Some(Going { video: path.clone(), file: a.doc.file.clone() }) }
+        let others = store.on_video(root, path)
+        let .Some(f) = store.make(root, room, path, "") else { a.trouble = .Some("Can't write a project file to $room."); return .None }
+        others.retain { o => !store.same_file(o.file, f) }
+        if !others.is_empty() { a.binder.tell = "A new project. This video is also in ${others[0].name}: see Open." }
+        file = f
+    }
+    if store.same_file(file, a.doc.file) && !held { a.home = false; return .None }
+    match store.look_at(root, file) {
         .No { why } => { a.trouble = .Some(why); .None }
-        .Go { video } => .Some(Going { video, file: path.clone() })
-        .Ask { video } => {
-            let name = store.name_of(video)
-            match p.pick("Video", win.VIDEOS, "Where is $name?") {
-                .Chosen { path: found } => .Some(Going { video: found.replace("\\", "/"), file: path.clone() })
-                .Cancelled => { a.trouble = .Some("$name isn't at its old place, nor beside ${store.name_of(path)}."); .None }
-                .Failed { code } => { a.trouble = .Some("Windows couldn't open the file picker (error $code)."); .None }
-            }
-        }
+        .Go { video } => .Some(Going { video, file })
+        .Ask { .. } => .Some(Going { file })
     }
 }
 
-/// Asks for the name of a new project file. `user`: the owner's own folder.
-fn App.ask_new(mut a: App, mut p: Puppet, user: str) needs { std.sys.Fs, win.Os } {
+/// How safe the work is, in a word, and whether that is bad.
+pub fn App.kept(a: App) -> (str, bool) {
+    if a.unsaved is .Some(_) || a.doc.failed is .Some(_) || a.doc.stays { return ("Not saved", true) }
+    (if a.doc.busy || a.doc.behind > 0 { "Saving…" } else { "Saved" }, false)
+}
+
+/// Asks for the name of a new project file. `home`: where projects go.
+fn App.ask_new(mut a: App, mut p: Puppet, home: str) needs { std.sys.Fs, win.Os } {
     // Without a window nothing of the owner's is touched.
-    let room = if p.on || !a.doc.file.is_empty() { "" } else { room_in(user) }
+    let room = if p.on || !a.doc.file.is_empty() { "" } else { home.clone() }
     match p.pick_new("Project", "*${store.ENDING}", a.new_file(room)) {
         .Chosen { path } => {
             let file = path.replace("\\", "/")

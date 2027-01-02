@@ -1,0 +1,128 @@
+namespace store
+
+priv fn spot(x: f64) -> core.Object { core.Object { id: 0, name: "spot", last: 9, pins: [core.Pin { frame: 0, at: core.Pose { x } }], kind: .Point } }
+/// Opens a file as the window does.
+priv fn opens(root: str, file: str) -> (Store, core.Project) needs { std.sys.Fs, std.sys.Clock } {
+    let video = if look_at(root, file) is .Go { video } { video } else { "" }
+    let (s, p, _) = Store.open_file(root, file, video, 1, "")
+    (move s, move p)
+}
+
+test "a video dropped gets a project file of its own, and one nobody used is taken again" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move t)?
+        let root = t.path().replace("\\", "/")
+        let (clip, room) = ("$root/drive.test.mp4", "$root/files")
+        std.sys.Fs.write_atomic(clip, [1u8, 2u8])?
+        let assert .Some(f) = make(root, room, clip, "")
+        assert f == "$room/drive.test.trackertools" && look_at(root, f) == Look.Go { video: clip.clone() }
+        let (s, p) = opens(root, f)
+        assert p.video == clip && s.file == f && make(root, room, clip, "") == .Some(f.clone())
+        assert s.put(p.after(.Add { object: spot(1.0) }, 10) ?? p) && send(s.dir, "", f, clip, .None, false) is .Written
+        assert make(root, room, clip, "") == .Some("$room/drive.test 2.trackertools")
+        // Its file deleted, the work is still there, so the name is kept for it.
+        std.sys.Fs.remove(f)?
+        assert make(root, room, clip, "") == .Some("$room/drive.test 2.trackertools")
+        // Without a video.
+        let assert .Some(none) = make(root, room, "", "Untitled")
+        assert look_at(root, none) == Look.Ask { video: "" } && opens(root, none).1.video == ""
+    }
+}
+
+test "a project whose video is gone opens without it, and still knows which it was" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move t)?
+        let root = t.path().replace("\\", "/")
+        let clip = "$root/clip.mp4"
+        std.sys.Fs.write_atomic(clip, [1u8, 2u8])?
+        let assert .Some(f) = make(root, "$root/files", clip, "")
+        let _ = opens(root, f)
+        std.sys.Fs.rename(clip, "$root/other.mp4")?
+        let (s, p) = opens(root, f)
+        assert p.video == clip && s.was == p
+        // Worked on meanwhile, and then the video is shown.
+        let q = p.after(.Brief { text: "a race" }, 0) ?? p
+        assert q.about == "a race" && s.put(q) && send(s.dir, "", f, q.video, .None, false) is .Written
+        let (s, p, _) = Store.open_file(root, f, "$root/other.mp4", 2, "")
+        assert p.video == "$root/other.mp4" && p.about == "a race" && s.was != p
+    }
+}
+
+test "a file gets another name, its folder stays, and the old name is free" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move t)?
+        let root = t.path().replace("\\", "/")
+        let (clip, room) = ("$root/clip.mp4", "$root/files")
+        std.sys.Fs.write_atomic(clip, [1u8, 2u8])?
+        let assert .Some(f) = make(root, room, clip, "")
+        let (s, p) = opens(root, f)
+        assert s.put(p.after(.Add { object: spot(1.0) }, 10) ?? p)
+        let to = "$room/Swarm_Test.trackertools"
+        assert rename(root, s.dir, f, "Swarm?Test") == Renamed.Done { file: to.clone() }
+        assert !there(f) && there(to)
+        // Somebody who still has the old name writes to the new one.
+        assert send(s.dir, "", f, clip, .None, false) is .Written && !there(f)
+        let (a, q) = opens(root, to)
+        assert a.dir == s.dir && q.objects.len() == 1
+        // Another one with the old name is another project.
+        let assert .Some(g) = make(root, room, clip, "")
+        let (b, r) = opens(root, g)
+        assert g == f && b.dir != s.dir && r.objects.is_empty()
+        assert rename(root, b.dir, g, "swarm_test") is .No { .. } && there(g)
+        // Back and forth, and only big letters.
+        assert rename(root, s.dir, to, "SWARM_TEST") == Renamed.Done { file: "$room/SWARM_TEST.trackertools" }
+        assert rename(root, b.dir, g, "Third") is .Done { .. } && rename(root, s.dir, "$room/SWARM_TEST.trackertools", "clip") is .Done { .. }
+        assert opens(root, f).0.dir == s.dir && opens(root, "$room/Third.trackertools").0.dir == b.dir
+        assert recent(root, 9).len() == 2 && on_video(root, clip).len() == 2
+    }
+}
+
+test "an old project without a file is brought into one with its name, once, and stays as it was" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move t)?
+        let root = t.path().replace("\\", "/")
+        let (clip, room) = ("$root/drivingtest.mp4", "$root/files")
+        std.sys.Fs.write_atomic(clip, [1u8, 2u8])?
+        let (a, p, _) = Store.open(root, clip, 1, "")
+        let q = p.after(.Add { object: spot(1.0) }, 10) ?? p
+        assert a.put(q.after(.Title { name: "SwarmTest" }, 10) ?? q) && a.take(7, core.Take { hand: [0.0, 1.0, 1.0] })
+        let (b, r, _) = Store.open_one(root, clip, 2, 1, "")
+        assert b.put(r.after(.Add { object: spot(2.0) }, 10) ?? r)
+        assert on_video(root, clip).len() == 2
+        let was = std.sys.Fs.read_text("${a.dir}/project.json")?
+        let assert .Some(f) = bring(root, a.dir, room, 1)
+        assert f == "$room/SwarmTest.trackertools" && bring(root, a.dir, room, 1) == .Some(f.clone())
+        assert bring(root, b.dir, room, 1) == .Some("$room/drivingtest.trackertools")
+        assert opens(root, f).1.objects.len() == 1 && std.sys.Fs.read_text("${a.dir}/project.json")? == was
+        // Each is listed once, also with another name. Without its file the old one is back.
+        let all = recent(root, 9)
+        assert all.len() == 2 && !all[0].file.is_empty() && !all[1].file.is_empty() && on_video(root, clip).len() == 2
+        let assert .Done { file } = rename(root, opens(root, f).0.dir, f, "Swarm")
+        assert recent(root, 9).len() == 2
+        std.sys.Fs.remove(file)?
+        assert on_video(root, clip).len() == 2
+    }
+}
+
+test "with too many projects, empty ones leave the start screen first" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move t)?
+        let root = t.path().replace("\\", "/")
+        for n in ["one", "two", "three", "four"] {
+            let clip = "$root/$n.mp4"
+            std.sys.Fs.write_atomic(clip, [1u8])?
+            let assert .Some(f) = make(root, "$root/files", clip, "")
+            let (s, p) = opens(root, f)
+            if n == "one" || n == "two" { assert s.put(p.after(.Add { object: spot(1.0) }, 10) ?? p) }
+            // Files written at once may have the same time.
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        let names: fn([Recent]) -> Vec<str> = { all => [called(r.file) for r in all] }
+        assert recent(root, 9).len() == 4 && names(recent(root, 3)) == ["four", "two", "one"] && names(recent(root, 1)) == ["two"]
+    }
+}
