@@ -3,6 +3,10 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.32, 2027-01-01
+
+- The project prompt is shorter. It begins with what to do if you tell an agent to spawn others: as many as you say, without a limit of its own. Agents that do the tracking follow the rest.
+
 ## 0.31, 2027-01-01
 
 - "Copy Project Prompt" is the same for every agent now, and nobody leads. Paste it into one agent and write below it how many to start: it starts them at once, and they share the work out by themselves. Or paste it into each.

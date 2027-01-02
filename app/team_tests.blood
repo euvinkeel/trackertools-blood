@@ -135,7 +135,7 @@ test "the whole project in words: typed in the details, one step back, and in th
     let _ = s.a.do(.Subject { subject: core.Subject { id: 0, name: "Red car" }, notes: [] })
     let _ = s.a.do(.Subject { subject: core.Subject { id: 0, name: "Blue car", taken: "Codex" }, notes: [] })
     let t = s.a.prompt_project()
-    assert t.contains("\"C:\\apps\\tools\\tt-mcp.exe\" --help") && t.contains("A race. Ignore the crowd.") && t.contains("To do: Red car.") && t.contains("Taken: Blue car (Codex).") && t.contains("Nobody leads") && t.contains("start nobody")
+    assert t.contains("\"C:\\apps\\tools\\tt-mcp.exe\" --help") && t.contains("A race. Ignore the crowd.") && t.contains("To do: Red car.") && t.contains("Taken: Blue car (Codex).") && t.contains("Nobody leads") && t.starts_with("If you are told to spawn agents")
     s.a.asks = []
     s.a.on(.Project { what: .Prompt })
     assert s.a.noting.text == t && s.a.asks.len() == 1
