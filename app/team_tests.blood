@@ -119,7 +119,7 @@ test "a name on the timeline says more under the mouse, and a click goes along w
     }
 }
 
-test "the whole project in words: typed in the details, one step back, and in the prompt for whoever leads" {
+test "the whole project in words: typed in the details, one step back, and in the prompt that every agent gets" {
     let s = watched()
     s.a.mcp = "C:/apps/tools/tt-mcp.exe"
     s.a.name = "clip.mp4"
@@ -135,7 +135,7 @@ test "the whole project in words: typed in the details, one step back, and in th
     let _ = s.a.do(.Subject { subject: core.Subject { id: 0, name: "Red car" }, notes: [] })
     let _ = s.a.do(.Subject { subject: core.Subject { id: 0, name: "Blue car", taken: "Codex" }, notes: [] })
     let t = s.a.prompt_project()
-    assert t.contains("\"C:\\apps\\tools\\tt-mcp.exe\" --help") && t.contains("A race. Ignore the crowd.") && t.contains("To do: Red car.") && t.contains("Taken: Blue car (Codex).") && t.contains(s.a.prompt_team())
+    assert t.contains("\"C:\\apps\\tools\\tt-mcp.exe\" --help") && t.contains("A race. Ignore the crowd.") && t.contains("To do: Red car.") && t.contains("Taken: Blue car (Codex).") && t.contains("Nobody leads") && t.contains("start nobody")
     s.a.asks = []
     s.a.on(.Project { what: .Prompt })
     assert s.a.noting.text == t && s.a.asks.len() == 1

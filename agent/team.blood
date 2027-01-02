@@ -19,7 +19,7 @@ fn Desk.starts(d: Desk, s: core.Subject) -> u64 {
 
 /// Hands out a free subject, the one closest to where the agent is. Two that ask at once wait for each other, so they never get the same.
 fn Desk.next_one(mut d: Desk, here: [store.Guest]) -> str fails { No } {
-    if d.goal() is .Some(id) { fail No.No { why: "You still have subject ${titled(d.now.subjects[d.topic(id)?])}. Finish it with done, or give it back with take: false, then ask for the next." } }
+    if d.goal() is .Some(id) { fail No.No { why: "You still have subject ${titled(d.now.subjects[d.topic(id)?])}. Finish it with done, or give it back with take: false, then ask for the next. $ORDER${d.part(here)}" } }
     let at = d.me.frame ?? 0
     let (best, far): (Option<u64>, u64) = (.None, std.u64.MAX)
     let (busy, done): (u64, u64) = (0, 0)
@@ -29,9 +29,31 @@ fn Desk.next_one(mut d: Desk, here: [store.Guest]) -> str fails { No } {
         let gap = core.gap(d.starts(s), at)
         if gap < far { far = gap; best = .Some(s.id) }
     }
-    let .Some(id) = best else { return "No subject is free: ${busy} taken by others, $done done. If the owner's words ask you to find the things yourself, look for one that has no subject, and make one for it with subject and a name. Otherwise you are finished." }
+    let .Some(id) = best else { return "No subject is free: ${busy} taken by others, $done done. $ORDER${d.part(here)} Otherwise check what others say is done, and send back what is wrong with subject and back. If all is right, you are finished." }
     let left: u64 = d.now.subjects.len() - busy - done - 1
     "${d.about_subject(About { subject: .Some(id), take: .Some(true) }, here)?} ${if left == 0 { "It was the last free one" } else { "$left more free" }}, $busy taken by others, $done done."
+}
+
+/// So that those who look for things don't all look at the same place: the stretch of the video that is this agent's, as long as the same ones are here. It is cut from what the owner marked, if anything.
+fn Desk.part(d: Desk, here: [store.Guest]) -> str {
+    if here.is_empty() || d.frames.len() == 0 { return "" }
+    let n = here.len + 1
+    let k: u64 = 0
+    for g in here { if g.id < d.me.id { k += 1 } }
+    let end = d.frames.len() - 1
+    let spans: Vec<(u64, u64)> = [(r.first, std.num.min(r.last, end)) for r in d.now.free_ranges() if r.first <= end]
+    if spans.is_empty() { let a = std.num.min(d.now.in_ ?? 0, end); spans.push((a, std.num.clamp(d.now.out ?? end, a, end))) }
+    let all: u64 = 0
+    for s in spans { all += s.1 - s.0 + 1 }
+    let (from, to) = (all * k / n, all * (k + 1) / n)
+    let (at, out): (u64, Vec<str>) = (0, [])
+    for s in spans {
+        let long = s.1 - s.0 + 1
+        let (a, b) = (std.num.max(from, at), std.num.min(to, at + long))
+        if a < b { out.push("${s.0 + a - at} to ${s.0 + b - at - 1}") }
+        at += long
+    }
+    if out.is_empty() { "" } else { " There are $n of you, so look in your part first: frames ${joined(out, " and ")}." }
 }
 
 /// Passes on a short message. The others get it with the answer to their next call, and the owner sees it.
@@ -64,7 +86,9 @@ fn Desk.hear(mut d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
     }
     out
 }
-const TOGETHER: str = "You aren't alone here. next hands you a free subject nobody else has; when it is done, call next again. If one order covers many things, first list them: a subject for each, with a name, take: false and a note where it is, so that everyone can get one with next. Messages (say) are only for what someone else needs to know."
+const TOGETHER: str = "You aren't alone here, and nobody leads: you share the work out by yourselves. next hands you a free subject nobody else has; when it is done, call next again. An order that covers many things, such as every car, belongs to all of you: see what to do with next. Messages (say) are only for what someone else needs to know."
+/// For an order that covers many things. Nobody lists them all first: whoever finds one does it.
+priv const ORDER: str = "If the owner asks for many things, such as every car: find one that has no subject yet (status lists them), make one for it at once with subject, a name and a note where it is, and track it."
 
 /// Is something this agent just changed on top of something that isn't its own, for a while? Said once for each two.
 fn Desk.near_by(mut d: Desk, was: core.Project) -> str {

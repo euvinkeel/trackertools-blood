@@ -68,8 +68,9 @@ Save time: write pins short, many in one call, and put steps you already know in
 Several of you on one video:
 
 - Give `open_video` your name and your model. The owner sees both.
-- `next` hands you a free subject that nobody else has. When it is done, call `next` again, until none is free.
-- One order for many things? List them first: for each a subject with a name, `take: false`, and a note where it is. Then everyone gets one with `next`.
+- `next` hands you a free subject that nobody else has. When it is done, call `next` again, until none is free. Then check what others say is done.
+- Nobody leads. You share the work out by yourselves.
+- One order for many things, such as every car? It is for all of you. Don't list them all first. Find one that has no subject yet, make one for it at once with a name and a note where it is, and track it. Then find the next. When no subject is free, `next` tells you which part of the video is yours to look in first.
 - The first `done: true` shows you your path once more. Look whether the thing stays in the middle of every tile. Then say it again.
 - "Near you" in an answer means that someone else tracks something in the same place. Look. If it is the same thing, whoever was first keeps it.
 - `say` passes on a short message to all, or to one. Only for what someone else needs to know.

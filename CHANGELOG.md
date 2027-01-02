@@ -3,6 +3,12 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.31, 2027-01-01
+
+- "Copy Project Prompt" is the same for every agent now, and nobody leads. Paste it into one agent and write below it how many to start: it starts them at once, and they share the work out by themselves. Or paste it into each.
+- If you ask for many things, such as every car, no agent has to list them all first. Whoever finds one makes a subject for it and tracks it.
+- An agent that finds no free subject is told which part of the video to look in, so that they don't all look at the same place.
+
 ## 0.30, 2027-01-01
 
 - OpenCode is on the setup screen beside Codex, Antigravity and Cursor: press Connect, and its agents can work in trackertools. `--connect OpenCode` does the same.
