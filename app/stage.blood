@@ -17,6 +17,7 @@ priv fn stage(a: App, mut v: ui.View<Msg>) {
             hand(a, mut v, room)
             dots(a, mut v, room)
             frame_look(a, mut v, room)
+            guest_views(a, mut v, room)
             crumbs(a, mut v)
             annotating(a, mut v)
             reach_note(a, mut v, room)

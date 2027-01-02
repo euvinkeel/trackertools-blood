@@ -10,6 +10,48 @@ namespace store
     pub doing: str = ""
     pub object: Option<u64> = .None
     pub frame: Option<u64> = .None
+    /// The model it says it is, and when it began to work here.
+    pub model: str = ""
+    pub since: i64 = 0
+    /// What it looked at last, a part of a frame each, when, and the size of the small copy of that picture, which lies beside this file.
+    pub views: Vec<View> = []
+    pub looked: i64 = 0
+    pub look_w: u32 = 0
+    pub look_h: u32 = 0
+}
+
+/// A part of a frame, in the video's pixels.
+@derive(Copy, Eq, Show, std.Json) pub struct View { pub frame: u64 = 0, pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+/// A short message from one agent, to another one or, with "", to everyone here.
+@derive(Eq, Show, std.Json) pub struct Word { pub at: i64 = 0, pub by: str = "", pub to: str = "", pub text: str = "" }
+
+/// Messages are kept for this long.
+priv const HEARD: i64 = 1_800_000_000_000
+
+pub fn say(dir: str, w: Word, id: str) -> bool needs { std.sys.Fs } {
+    if dir.is_empty() { return false }
+    try { std.sys.Fs.make_dir_all("$dir/with/said")?; std.sys.Fs.write_atomic("$dir/with/said/${w.at}-$id.json", std.json.encode(w))?; true } catch { std.sys.IoError { .. } => false }
+}
+/// What was said after `after`, the oldest first. What is long past is taken away.
+pub fn said_since(dir: str, after: i64, now: i64) -> Vec<Word> needs { std.sys.Fs } {
+    let out: Vec<Word> = []
+    for e in std.sys.Fs.list("$dir/with/said") catch { std.sys.IoError { .. } => return out } {
+        if !std.text.ends_with(e.name, ".json") { continue }
+        let at = std.num.parse_i64(e.name.split("-")[0]) ?? 0
+        if now - at > HEARD { try { std.sys.Fs.remove("$dir/with/said/${e.name}")? } catch { std.sys.IoError { .. } => {} }; continue }
+        if at <= after { continue }
+        out.push(std.json.decode<Word>(std.sys.Fs.read_text("$dir/with/said/${e.name}") catch { _ => "" }) catch { std.json.Bad { .. } => continue })
+    }
+    out.sort_by { a, b => a.at.cmp(b.at) }
+    out
+}
+
+/// The small copy of what an agent looked at last: RGBA, `look_w` by `look_h`.
+pub fn show_look(dir: str, id: str, px: [u8]) -> bool needs { std.sys.Fs } { if dir.is_empty() || id.is_empty() { false } else { try { std.sys.Fs.make_dir_all("$dir/with")?; std.sys.Fs.write_atomic("$dir/with/$id.look", px)?; true } catch { std.sys.IoError { .. } => false } } }
+pub fn look_of(dir: str, g: Guest) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let px = std.sys.Fs.read("$dir/with/${g.id}.look") catch { std.sys.IoError { .. } => return .None }
+    if px.len() > 0 && px.len() == g.look_w.to_u64() * g.look_h.to_u64() * 4 { .Some(move px) } else { .None }
 }
 
 /// An agent that has done nothing for this long is taken to be gone.
@@ -23,7 +65,7 @@ pub fn sign(dir: str, g: Guest) needs { std.sys.Fs } {
 pub fn sign_out(dir: str, id: str) needs { std.sys.Fs } {
     if dir.is_empty() || id.is_empty() { return }
     // The lock is a file of its own beside the name it is for.
-    for at in ["$id.json", ".$id.alive.lock"] { try { std.sys.Fs.remove("$dir/with/$at")? } catch { std.sys.IoError { .. } => {} } }
+    for at in ["$id.json", "$id.look", ".$id.alive.lock"] { try { std.sys.Fs.remove("$dir/with/$at")? } catch { std.sys.IoError { .. } => {} } }
 }
 
 /// Kept by an agent as long as it is here. If its program is stopped, Windows lets go of it, and the others know that it is gone.

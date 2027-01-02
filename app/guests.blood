@@ -2,7 +2,11 @@
 namespace app
 
 /// What the mouse does with them.
-@derive(Copy, Eq, Show) pub enum Guesting { Card, Shut, TakeBack { i: u64 } }
+@derive(Copy, Eq, Show) pub enum Guesting {
+    Card, Shut, TakeBack { i: u64 }
+    /// Go along with agent `i`, or no more; to where something was changed; the pane with all of them; two settings; and the prompts.
+    Follow { i: u64 }, Unfollow, Go { i: u64 }, Watch, Lines, Views, Team, Checker
+}
 
 pub struct Around {
     /// Everyone who is here, and when we last looked.
@@ -18,10 +22,23 @@ pub struct Around {
     /// What the row under the picture says about them, and since when.
     said: str = ""
     said_at: i64 = 0
+    /// Where each one's line on the timeline is, by its number, in frames. It glides to where the agent is.
+    glide: Vec<(str, f64)> = []
+    /// What they said, up to when that was read, and from which project's folder.
+    pub words: Vec<store.Word> = []
+    heard: i64 = 0
+    dir: str = ""
+    peeks: Vec<Peek> = []
+    /// Who the picture goes along with, whether it is still on its way, and the owner's own view and frame.
+    pub after: Option<str> = .None
+    going: bool = false
+    before: core.Look = core.Look {}
+    before_at: u64 = 0
+    last: i64 = 0
 }
 
 /// Something one of them did: the project before and after it, without what the owner did meanwhile. `from`, `at`: the start and the last of it, in nanoseconds since 1970.
-pub struct Deed { pub who: str, pub words: str, pub from: i64, pub at: i64, pub ids: Vec<u64>, pub before: core.Project, pub after: core.Project }
+pub struct Deed { pub who: str, pub words: str, pub from: i64, pub at: i64, pub ids: Vec<u64>, pub frame: Option<u64> = .None, pub before: core.Project, pub after: core.Project }
 
 /// An object they changed, and the frames where.
 pub struct Glow { pub id: u64, pub who: str, pub at: i64, pub spans: Vec<(u64, u64)> }
@@ -88,8 +105,9 @@ pub fn App.take_both(mut a: App, base: core.Project, theirs: core.Project, now: 
         let words = store.in_words(base, after)
         if words.is_empty() { continue }
         let ids: Vec<u64> = []
-        for i in 0..all.len() { if whose[i] == who { ids.push(all[i].id); if !(all[i].how is .Gone) { a.around.glows.push(Glow { id: all[i].id, who: who.clone(), at: a.wall, spans: all[i].spans.clone() }) } } }
-        a.keep_deed(Deed { who: who.clone(), words, from: a.wall, at: a.wall, ids: move ids, before: base.clone(), after: move after })
+        let frame: Option<u64> = .None
+        for i in 0..all.len() { if whose[i] == who { ids.push(all[i].id); if !all[i].frames.is_empty() { frame = .Some(all[i].frames[0]) } else if !all[i].spans.is_empty() { frame = .Some(all[i].spans[0].0) }; if !(all[i].how is .Gone) { a.around.glows.push(Glow { id: all[i].id, who: who.clone(), at: a.wall, spans: all[i].spans.clone() }) } } }
+        a.keep_deed(Deed { who: who.clone(), words, from: a.wall, at: a.wall, ids: move ids, frame, before: base.clone(), after: move after })
         // The owner's own messages come first.
         if a.note.is_empty() || a.note == a.around.said {
             let w = a.around.deeds[a.around.deeds.len() - 1].words.clone()
@@ -122,7 +140,7 @@ priv fn App.keep_deed(mut a: App, move d: Deed) {
             // Only what they did, not what the owner did in between.
             let after = store.merge(d.before, e.after, d.after)
             let words = store.in_words(e.before, after)
-            if !words.is_empty() { a.around.deeds.push(Deed { who: e.who.clone(), words, from: e.from, at: d.at, ids: if new.is_empty() { e.ids.clone() } else { d.ids.clone() }, before: e.before.clone(), after }) }
+            if !words.is_empty() { a.around.deeds.push(Deed { who: e.who.clone(), words, from: e.from, at: d.at, ids: if new.is_empty() { e.ids.clone() } else { d.ids.clone() }, frame: if d.frame is .Some(_) { d.frame } else { e.frame }, before: e.before.clone(), after }) }
             return
         }
     }
@@ -155,6 +173,18 @@ pub fn App.guest_on(mut a: App, what: Guesting) {
     match what {
         .Card => { a.around.card = !a.around.card }
         .Shut => { a.around.card = false }
+        .Follow { i } => if i < a.around.all.len() { a.around.card = false; a.follow(a.around.all[i].id.clone()) }
+        .Unfollow => a.unfollow(true)
+        .Go { i } => if i < a.around.deeds.len() {
+            a.unfollow(false)
+            if a.around.deeds[i].frame is .Some(f) && f < a.frames.len() { a.go_to(f) }
+            for id in a.around.deeds[i].ids { if a.h_.now.index(id) is .Some(_) { a.on = .Some(id); break } }
+        }
+        .Watch => { a.around.card = false; a.pane_on(.Toggle { id: AGENTS }) }
+        .Lines => { a.settings.lines = !a.settings.lines; a.asks.push(.Settings) }
+        .Views => { a.settings.views = !a.settings.views; a.asks.push(.Settings) }
+        .Team => { a.noting.text = a.prompt_team(); a.asks.push(.Tell) }
+        .Checker => { a.noting.text = a.prompt_checker(); a.asks.push(.Tell) }
         .TakeBack { i } => {
             if i >= a.around.deeds.len() || !a.idle() { return }
             let d = try { a.around.deeds.remove(i)? } catch { std.NotFound { .. } => return }
@@ -180,8 +210,12 @@ fn App.card_before(mut a: App, msg: Msg) {
 fn App.guests_along(mut a: App, dir: str, now: u64) needs { std.sys.Fs } {
     if !a.around.said.is_empty() && (a.note != a.around.said || a.wall - a.around.said_at > SAYS) { if a.note == a.around.said { a.note = "" }; a.around.said = "" }
     if !a.around.glows.is_empty() { a.around.glows.retain { g => a.wall - g.at < GLOW } }
+    let dt = if a.around.last == 0 { 0 } else { a.wall - a.around.last }
+    a.around.last = a.wall
+    a.team_along(dt)
     if now - a.around.looked < 400_000_000 { return }
     a.look_around(dir)
+    a.team_news(dir)
     a.around.looked = now
 }
 
@@ -196,8 +230,9 @@ fn App.look_around(mut a: App, dir: str) needs { std.sys.Fs } {
 
 /// How long the window may rest, in thousandths of a second: not long while something fades or breathes.
 fn App.guests_rest(a: App) -> u64 {
-    if !a.around.glows.is_empty() { return 25 }
-    for g in a.around.all { if g.busy { return 70 } }
+    if !a.around.glows.is_empty() || a.team_moves() { return 25 }
+    for g in a.around.all { if g.busy { return 60 } }
+    if a.sees(AGENTS) { for g in a.around.all { if a.mood(g) == .Thinking { return 80 } } }
     500
 }
 
@@ -294,6 +329,7 @@ priv fn guest_card(a: App, mut v: ui.View<Msg>) {
                     }
                 }
             }
+            action(mut v, "watch", if a.sees(AGENTS) { "Close the agents' pane" } else { "Watch them work" }, "", long, .Guest { what: .Watch })
             if some > 0 {
                 rule(mut v, "rule", long)
                 let room = std.num.max(a.vh - TOP - 60.0 - left.len().to_f64() * 42.0, 60.0)

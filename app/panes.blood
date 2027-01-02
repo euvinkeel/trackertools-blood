@@ -9,8 +9,9 @@ pub const DETAILS: u32 = 3
 pub const TIMELINE: u32 = 4
 pub const SETTINGS: u32 = 5
 pub const EXPORT: u32 = 6
+pub const AGENTS: u32 = 7
 /// Their names, also in the file that keeps the layout, and what else people call them.
-pub const PANES: [(u32, str, str); 6] = [(OBJECTS, "Objects", "list, tree, outliner, left sidebar"), (SUBJECTS, "Subjects", "things to track, agents"), (DETAILS, "Details", "inspector, properties, right sidebar"), (TIMELINE, "Timeline", "tracks, ruler"), (SETTINGS, "Settings", "preferences"), (EXPORT, "Export", "render, deliver, save video")]
+pub const PANES: [(u32, str, str); 7] = [(OBJECTS, "Objects", "list, tree, outliner, left sidebar"), (SUBJECTS, "Subjects", "things to track, agents"), (DETAILS, "Details", "inspector, properties, right sidebar"), (TIMELINE, "Timeline", "tracks, ruler"), (SETTINGS, "Settings", "preferences"), (EXPORT, "Export", "render, deliver, save video"), (AGENTS, "Agents", "team, watch, multiplayer, who is here, activity, feed, board")]
 
 /// How high a pane's head is, and the line between two parts of the window.
 pub const TAB: f64 = 24.0
@@ -73,8 +74,8 @@ priv const NOWHERE: (f64, f64) = (10.0, 10.0)
 pub fn usual_panes() -> panes.Layout {
     let at: fn(f32, f32, f32, f32) -> panes.Area = { x, y, w, h => panes.Area { x, y, w, h } }
     panes.Layout {
-        stacks: [panes.stack(OBJECTS, .Left, 330.0, at(80.0, 90.0, 240.0, 360.0)), panes.stack(SUBJECTS, .Left, 170.0, at(110.0, 120.0, 240.0, 260.0)), panes.Stack { ids: [DETAILS, EXPORT], ..panes.stack(DETAILS, .Right, 300.0, at(140.0, 90.0, 260.0, 460.0)) }, panes.stack(TIMELINE, .Bottom, 300.0, at(120.0, 200.0, 900.0, 280.0)), panes.stack(SETTINGS, .Loose, 300.0, at(0.0, 0.0, 800.0, 600.0))]
-        closed: [SETTINGS, EXPORT], left: 210.0, right: 250.0, bottom: 0.0
+        stacks: [panes.stack(OBJECTS, .Left, 330.0, at(80.0, 90.0, 240.0, 360.0)), panes.stack(SUBJECTS, .Left, 170.0, at(110.0, 120.0, 240.0, 260.0)), panes.Stack { ids: [DETAILS, EXPORT], ..panes.stack(DETAILS, .Right, 300.0, at(140.0, 90.0, 260.0, 460.0)) }, panes.stack(AGENTS, .Right, 360.0, at(170.0, 120.0, 280.0, 460.0)), panes.stack(TIMELINE, .Bottom, 300.0, at(120.0, 200.0, 900.0, 280.0)), panes.stack(SETTINGS, .Loose, 300.0, at(0.0, 0.0, 800.0, 600.0))]
+        closed: [SETTINGS, EXPORT, AGENTS], left: 210.0, right: 250.0, bottom: 0.0
     }
 }
 priv fn pane_names() -> Vec<(u32, str)> { [(p.0, p.1.clone()) for p in PANES] }
@@ -310,6 +311,7 @@ priv fn inside_pane(a: App, mut v: ui.View<Msg>, id: u32, wide: f64, tall: f64) 
         TIMELINE => time_pane(a, mut v)
         SETTINGS => settings_pane(a, mut v, wide, tall)
         EXPORT => export_pane(a, mut v, wide, tall)
+        AGENTS => agents_pane(a, mut v, wide, tall)
         _ => {}
     }
 }

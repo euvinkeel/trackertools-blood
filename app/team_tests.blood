@@ -1,0 +1,120 @@
+namespace app
+
+priv fn at_work(name: str, at: i64) -> store.Guest { store.Guest { id: name.clone(), name: name.clone(), at, busy: true, doing: "Pinning Car on 3 frames", model: "sonnet 5.6", since: at - 332_000_000_000, frame: .Some(40), views: [store.View { frame: 30, x: 400.0, y: 200.0, w: 200.0, h: 100.0 }, store.View { frame: 40, x: 800.0, y: 400.0, w: 200.0, h: 100.0 }], looked: at } }
+/// Two agents at work in a project of three points.
+priv fn watched() -> Bare {
+    let s = Bare { a: tracks(3) }
+    s.a.wall = 86_400_000_000_000
+    s.a.around.all = [at_work("Claude", s.a.wall), at_work("Codex", s.a.wall)]
+    for n in ["Claude", "Codex"] { s.a.meet(n) }
+    s.a.fit()
+    s.a.team_along(0)
+    s
+}
+priv fn saw(mut s: Bare, key: ui.Id) -> bool {
+    let w = ui.Scene.open<Msg>(16384, s.a.vw.to_f32(), s.a.vh.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    w.rect_of(key) is .Some(_)
+}
+
+test "how long an agent works, short and to the second" {
+    let s = 1_000_000_000
+    assert briefly(20 * s) == "<1m" && briefly(332 * s) == "5m" && briefly(7100 * s) == "1h"
+    assert exactly(332 * s) == "0:05:32" && exactly(36_000 * s) == "10:00:00" && exactly(-5) == "0:00:00"
+}
+
+test "a line glides to where its agent goes, and then the window rests" {
+    let s = watched()
+    s.a.wall += SNAP
+    assert !s.a.team_moves()
+    s.a.around.all[0].frame = .Some(90)
+    s.a.team_along(30_000_000)
+    let at = s.a.around.glide[0].1
+    assert at > 40.5 && at < 90.5 && s.a.team_moves() && s.a.guests_rest() == 25
+    for _ in 0..60u64 { s.a.team_along(30_000_000) }
+    assert s.a.around.glide[0].1 == 90.5 && !s.a.team_moves()
+}
+
+test "going along with an agent shows what it looks at, and Escape brings the owner's view back" {
+    let s = watched()
+    s.a.go_to(7)
+    s.a.on(.Guest { what: .Follow { i: 0 } })
+    for _ in 0..60u64 { s.a.team_along(30_000_000) }
+    let (x, y) = s.a.inside(s.a.wide_at() / 2.0, s.a.room() / 2.0)
+    assert std.f64.abs(x - 500.0) < 30.0 && std.f64.abs(y - 250.0) < 30.0 && s.a.player.aim == 30 && s.a.look.scale > 2.0
+    // Then the next picture of the same look.
+    s.a.wall += 3 * EACH_LOOK
+    for _ in 0..60u64 { s.a.team_along(30_000_000) }
+    let (x, _) = s.a.inside(s.a.wide_at() / 2.0, s.a.room() / 2.0)
+    assert std.f64.abs(x - 900.0) < 30.0 && s.a.player.aim == 40
+    s.a.on(.Escape)
+    assert s.a.around.after is .None && s.a.look == (core.Look {}) && s.a.player.aim == 7
+    // The wheel keeps the view.
+    s.a.on(.Guest { what: .Follow { i: 1 } })
+    for _ in 0..60u64 { s.a.team_along(30_000_000) }
+    s.a.on(.Look { x: 100.0, y: 100.0, by: 1.2, mods: ui.Mods {} })
+    assert s.a.around.after is .None && s.a.look.scale > 2.0
+    // One that leaves.
+    s.a.on(.Guest { what: .Follow { i: 1 } })
+    s.a.around.all = []
+    s.a.team_along(30_000_000)
+    assert s.a.around.after is .None
+}
+
+test "lines and views can be off, and that is kept" {
+    let s = watched()
+    let tag = ui.key("window").child("page").child("picture").child("area").child("stage").child("view").index(0).child("who")
+    assert saw(mut s, tag)
+    s.a.on(.Guest { what: .Views })
+    assert !saw(mut s, tag)
+    s.a.on(.Guest { what: .Lines })
+    let t = Settings.parse(s.a.settings.text())
+    assert !t.lines && !t.views && Settings.parse("").lines
+}
+
+test "a change can be gone to, and the prompts are copied" {
+    let s = watched()
+    s.a.around.all[0].object = .Some(2)
+    s.a.take_in(s.a.h_.now.after(.SetPin { id: 2, pin: core.Pin { frame: 60, at: core.Pose { x: 5.0, y: 5.0 } } }, 100) ?? s.a.h_.now.clone())
+    s.a.on(.Guest { what: .Go { i: 0 } })
+    assert s.a.player.aim == 60 && s.a.on == .Some(2)
+    s.a.on(.Guest { what: .Team })
+    assert s.a.noting.text.contains("next") && s.a.asks.contains(Ask.Tell)
+    s.a.on(.Guest { what: .Checker })
+    assert s.a.noting.text.contains("send it back")
+}
+
+test "the pane shows everyone, the board and what was said" {
+    let s = watched()
+    s.a.vw = 1280.0
+    s.a.vh = 900.0
+    s.a.on(.Guest { what: .Watch })
+    assert s.a.sees(AGENTS)
+    s.a.around.words.push(store.Word { at: s.a.wall, by: "Claude", text: "I take the left lane" })
+    assert s.a.last_word("Claude") == .Some("I take the left lane") && s.a.last_word("Codex") is .None
+    let all = in_pane(AGENTS).child("agents").child("all")
+    assert saw(mut s, all.child("cards").index(1)) && saw(mut s, all.child("feed").index(0))
+    s.a.wall += TALKS
+    assert s.a.last_word("Claude") is .None
+}
+
+test "a name on the timeline says more under the mouse, and a click goes along with that agent" {
+    let s = watched()
+    let w = ui.Scene.open<Msg>(16384, s.a.vw.to_f32(), s.a.vh.to_f32())
+    let sh = ui.FakeShell {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    let line = ui.key("window").child("page").child("Timeline").child("pane").child("in").child("tracks").child("lanes").child("timeline")
+    // Also the first one, which the others' boxes lie over.
+    for i in 0..2u64 {
+        let t = w.rect_of(line.index(i).child("tag")) ?? ui.Rect.zero()
+        assert t.w > 10.0
+        let (x, y) = (t.x + 5.0, t.y + 5.0)
+        w.input(mut s, .Move { x, y })
+        let _ = w.step(s, mut sh, ui.OutlineText {})
+        assert w.rect_of(line.child("tell").child("card")) is .Some(_)
+        w.input(mut s, .Down { x, y })
+        w.input(mut s, .Up { x, y })
+        assert s.a.around.after == .Some(s.a.around.all[i].id.clone())
+    }
+}

@@ -33,6 +33,7 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
         "put_inside" => d.put_in(read<PutIn>(call)?)?
         "add_range" => d.add_range(read<NewRange>(call)?)?
         "delete" => d.delete(read<Which>(call)?.object)?
+        "next" => d.next_one(d.others())?
         "subject" => d.about_subject(read<About>(call)?, d.others())?
         _ => ""
     }

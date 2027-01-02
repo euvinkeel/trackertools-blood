@@ -210,7 +210,7 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
             let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_cursor(a.pointer()) }
             let letters = a.pen_asks()
             if !letters.is_empty() { let _ = r.with_window(ui.app.MAIN) { mut w => for s in letters { a.inks.told(s, w.measure_text(s, 12.0, 0u8, "")) } }; a.pen_follow(); r.wake_now() }
-            if a.show_faces(mut r) { r.wake_now() }
+            if a.show_faces(mut r) || a.show_peeks(mut r) { r.wake_now() }
             a.save(mut shop, false)
             a.send(mut shop, post, board, std.sys.Clock.now())
             if !open || check.part > 4 { break }
@@ -452,7 +452,7 @@ fn Stage.turn(mut s: Stage, mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, 
         let to: Option<core.Order> = match o {
             .Quiet | .Turn { .. } => .Some(o)
             .Play { from, rate } => .Some(.Play { from: from - off, rate })
-            .Slice { from, long } => if a.settings.slices { .Some(.Slice { from: from - off, long }) } else { .Some(.Quiet) }
+            .Slice { from, long } => if a.settings.slices && a.around.after is .None { .Some(.Slice { from: from - off, long }) } else { .Some(.Quiet) }
         }
         if to is .Some(q) { desk.with { mut d => d.ask(q) } }
     }

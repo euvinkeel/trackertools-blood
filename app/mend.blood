@@ -70,7 +70,7 @@ fn App.dot_start(mut a: App, id: u64, frame: u64, x: f64, y: f64, sx: f64, sy: f
     if frame != a.seen() { a.go_to(frame) }
 }
 
-priv fn App.go_to(mut a: App, frame: u64) {
+fn App.go_to(mut a: App, frame: u64) {
     if a.player.aim == frame && !(a.player.motion is .Play { .. }) { return }
     a.player.scrub(a.frames, frame)
     a.player.release()

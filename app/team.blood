@@ -1,0 +1,469 @@
+/// Watching the agents at work: their lines on the timeline, what they look at on the picture, going along with one, and the pane with all of them.
+namespace app
+
+/// A small copy of what an agent looked at last, with its place on the graphics card.
+pub struct Peek { pub id: str, pub looked: i64, pub slot: u32, pub w: u32, pub h: u32, pub px: Option<Vec<u8>> = .None, pub seen: bool = false }
+
+/// Their places on the graphics card: there are only 64, so these are the ones the start screen has for its own pictures.
+priv const PEEKS: (u32, u32) = (48u32, 59u32)
+/// One that hasn't done anything for this long thinks, and after the second it is quiet.
+priv const THINKS: i64 = 180_000_000_000
+/// How long what was looked at stays on the picture, and how long a message does.
+priv const LOOKS: i64 = 180_000_000_000
+const TALKS: i64 = 9_000_000_000
+/// The corners close in on what is looked at, as a camera does when it finds something.
+const SNAP: i64 = 450_000_000
+/// Going along with an agent, each picture it looked at is shown for this long.
+const EACH_LOOK: i64 = 260_000_000
+/// How many messages are kept.
+priv const WORDS: u64 = 40
+
+/// How long it works already: `5m`, `1h`. And to the second: `0:05:32`.
+pub fn briefly(ns: i64) -> str { let m = std.num.max(ns, 0) / 60_000_000_000; if m < 1 { "<1m" } else if m < 60 { "${m}m" } else { "${m / 60}h" } }
+pub fn exactly(ns: i64) -> str { let s = std.num.max(ns, 0) / 1_000_000_000; let two: fn(i64) -> str = { n => if n < 10 { "0$n" } else { "$n" } }; "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" }
+
+/// At it, thinking about what comes next, or quiet.
+@derive(Copy, Eq, Show) pub enum Mood { Busy, Thinking, Quiet }
+pub fn App.mood(a: App, g: store.Guest) -> Mood { if g.busy { .Busy } else if a.wall - g.at < THINKS { .Thinking } else { .Quiet } }
+
+/// The agent with this number.
+pub fn App.guest(a: App, id: str) -> Option<u64> { for i in 0..a.around.all.len() { if a.around.all[i].id == id { return .Some(i) } }; .None }
+/// The subject it is at, and how many it has finished.
+pub fn App.task_of(a: App, who: str) -> (str, u64) {
+    let (now, done): (str, u64) = ("", 0)
+    for s in a.h_.now.subjects { if s.taken == who { if s.done { done += 1 } else { now = if s.name.is_empty() { a.h_.now.handle(s.id) } else { s.name.clone() } } } }
+    (now, done)
+}
+
+// ---- along with every refresh
+
+/// Everything of theirs that moves by itself. `dt`: nanoseconds since the last time.
+fn App.team_along(mut a: App, dt: i64) {
+    let part = 1.0 - std.f64.exp(-(std.num.clamp(dt, 0, 200_000_000).to_f64()) / 90_000_000.0)
+    let was = std.mem.take(mut a.around.glide)
+    for g in a.around.all {
+        let .Some(f) = g.frame else { continue }
+        let to = f.to_f64() + 0.5
+        let at = to
+        for q in was { if q.0 == g.id { at = if std.f64.abs(a.lens.x(to) - a.lens.x(q.1)) < 0.4 { to } else { q.1 + (to - q.1) * part } } }
+        a.around.glide.push((g.id.clone(), at))
+    }
+    a.follow_along(part)
+}
+/// Is one of their lines still on its way, or does something just close in?
+fn App.team_moves(a: App) -> bool {
+    for q in a.around.glide { if a.guest(q.0) is .Some(i) && a.around.all[i].frame is .Some(f) && q.1 != f.to_f64() + 0.5 { return true } }
+    for g in a.around.all { if a.wall - g.looked < SNAP { return true } }
+    a.around.after is .Some(_) && a.around.going
+}
+
+/// Reads what is new: messages and pictures. `dir`: the project's folder.
+fn App.team_news(mut a: App, dir: str) needs { std.sys.Fs } {
+    if a.around.dir != dir { a.around.dir = dir.clone(); a.around.words = []; a.around.heard = a.wall - TALKS; a.around.peeks = []; a.around.after = .None }
+    for w in store.said_since(dir, a.around.heard, a.wall) { a.meet(w.by); a.around.heard = std.num.max(a.around.heard, w.at); a.around.words.push(w.clone()) }
+    while a.around.words.len() > WORDS { let _ = a.around.words.try_remove(0) }
+    let here = [g.id.clone() for g in a.around.all]
+    a.around.peeks.retain { p => here.contains(p.id) }
+    for i in 0..a.around.all.len() {
+        let g = a.around.all[i].clone()
+        if g.looked == 0 || a.home { continue }
+        let at = a.around.peeks.len()
+        for k in 0..a.around.peeks.len() { if a.around.peeks[k].id == g.id { at = k } }
+        if at < a.around.peeks.len() && a.around.peeks[at].looked == g.looked { continue }
+        // One that is just being written comes the next time.
+        let .Some(px) = store.look_of(dir, g) else { continue }
+        if at == a.around.peeks.len() {
+            let slot = PEEKS.0
+            while slot <= PEEKS.1 { let taken = false; for p in a.around.peeks { if p.slot == slot { taken = true } }; if !taken { break }; slot += 1u32 }
+            if slot > PEEKS.1 { continue }
+            a.around.peeks.push(Peek { id: g.id.clone(), looked: 0, slot, w: 0u32, h: 0u32 })
+        }
+        a.around.peeks[at].looked = g.looked
+        a.around.peeks[at].w = g.look_w
+        a.around.peeks[at].h = g.look_h
+        a.around.peeks[at].px = .Some(px)
+    }
+}
+
+/// Puts their new pictures on the graphics card. Returns whether there is one.
+fn App.show_peeks(mut a: App, mut r: ui.app.Runner<ui.app.Main, Msg>) -> bool needs { ui.WindowHost } {
+    // The start screen has them now. Afterwards they are read again.
+    if a.home { a.around.peeks = []; return false }
+    let new = false
+    for i in 0..a.around.peeks.len() {
+        let .Some(px) = a.around.peeks[i].px else { continue }
+        let (slot, w, h) = (a.around.peeks[i].slot, a.around.peeks[i].w, a.around.peeks[i].h)
+        let ok = false
+        let _ = r.with_window(ui.app.MAIN) { mut win => ok = win.upload_external(ui.ExternalSlot { raw: slot }, px, w.to_u64(), h.to_u64(), ui.PixelOrder.Rgba8) }
+        if !ok { break }
+        a.around.peeks[i].px = .None
+        a.around.peeks[i].seen = true
+        new = true
+    }
+    new
+}
+
+// ---- going along with one
+
+/// The picture it looks at right now: it goes through those of its last look, one after the other, and stays on the last.
+fn App.view_of(a: App, g: store.Guest) -> Option<store.View> {
+    if g.views.is_empty() { return .None }
+    .Some(g.views[std.num.min(std.num.max(a.wall - g.looked, 0) / EACH_LOOK, g.views.len().to_i64() - 1).to_u64()])
+}
+
+fn App.follow(mut a: App, id: str) {
+    if a.around.after == .Some(id.clone()) { a.unfollow(true); return }
+    if a.guest(id) is .None || a.frames.len() == 0 { return }
+    if a.around.after is .None { a.enter(.None); a.around.before = a.look; a.around.before_at = a.player.aim }
+    a.player.rest()
+    a.around.after = .Some(id.clone())
+    a.around.going = true
+}
+/// `back`: the owner's own view comes back. Otherwise it goes on from here.
+fn App.unfollow(mut a: App, back: bool) {
+    if a.around.after is .None { return }
+    a.around.after = .None
+    a.around.going = false
+    if back { a.look = a.around.before; a.go_to(a.around.before_at) }
+}
+/// The picture goes where the agent looks.
+fn App.follow_along(mut a: App, part: f64) {
+    let .Some(id) = a.around.after else { return }
+    let .Some(i) = a.guest(id) else { a.unfollow(false); a.note = "The agent has gone."; return }
+    let g = a.around.all[i].clone()
+    let see = a.view_of(g)
+    let frame: Option<u64> = if g.looked >= g.at - 2_000_000_000 && see is .Some(v) { .Some(v.frame) } else if g.frame is .Some(f) { .Some(f) } else if see is .Some(v) { .Some(v.frame) } else { .None }
+    if frame is .Some(f) && f < a.frames.len() { a.go_to(f) }
+    let to = core.Look {}
+    let (l, t, _, _) = a.place()
+    let (wide, room) = (a.wide_at(), a.room())
+    let fit = a.fitted()
+    if see is .Some(v) && v.w > 0.0 && v.h > 0.0 {
+        // With what is round it, and never so close that it is only a few pixels.
+        let scale = std.num.clamp(std.num.min(wide * 0.62 / v.w, room * 0.62 / v.h) / fit, 1.0, 24.0)
+        if scale > 1.02 { to = (core.Look { scale, x: wide / 2.0 - (v.x + v.w / 2.0) * fit * scale - l, y: room / 2.0 - (v.y + v.h / 2.0) * fit * scale - t }).settle(a.place(), wide, room) }
+    }
+    let was = a.look
+    let near = std.f64.abs(to.x - was.x) + std.f64.abs(to.y - was.y) < 1.0 && std.f64.abs(to.scale / was.scale - 1.0) < 0.004
+    a.look = if near { to } else { core.Look { scale: was.scale + (to.scale - was.scale) * part, x: was.x + (to.x - was.x) * part, y: was.y + (to.y - was.y) * part } }
+    a.around.going = !near || (a.wall - g.looked) / EACH_LOOK < g.views.len().to_i64()
+}
+/// Whatever the owner does with the picture or the time ends it, from where it is.
+fn App.follow_before(mut a: App, msg: Msg) {
+    if a.around.after is .None { return }
+    match msg { .Press { .. } | .Look { .. } | .Hold { .. } | .Dive { .. } | .Toggle | .Shuttle { .. } | .Edge { .. } | .Step { .. } | .Within { .. } | .Into | .Home | .Zoom { .. } => a.unfollow(false), _ => {} }
+}
+
+// ---- on the timeline
+
+priv fn edge_of(at: f64, wide: f64) -> bool { at > -12.0 && at < wide + 12.0 }
+
+/// An agent's line over the whole timeline: its rich colour at the top, and nothing left of it at the bottom.
+priv fn guest_lines(a: App, mut v: ui.View<Msg>) {
+    if !a.settings.lines { return }
+    let tall = a.time_tall()
+    let all: Vec<(f64, ui.Color, f64, f64, f64)> = []
+    for g in a.around.all {
+        if a.mood(g) == .Quiet { continue }
+        for q in a.around.glide {
+            if q.0 != g.id { continue }
+            // The frames it looks at, as a band on the ruler.
+            let (l, r) = (0.0f64, 0.0f64)
+            if a.wall - g.looked < 20_000_000_000 && g.views.len() > 1 {
+                let (lo, hi) = (std.u64.MAX, 0u64)
+                for w in g.views { lo = std.num.min(lo, w.frame); hi = std.num.max(hi, w.frame) }
+                l = std.num.clamp(a.lens.x(lo.to_f64()), 0.0, a.lanes())
+                r = std.num.clamp(a.lens.x(hi.to_f64() + 1.0), 0.0, a.lanes())
+            }
+            all.push((a.lens.x(q.1), a.ink_of(g.name), if g.busy { 1.0 } else { 0.8 }, l, r))
+        }
+    }
+    if all.is_empty() { return }
+    v.canvas("guests", ui.Size { w: a.lanes().to_f32(), h: tall.to_f32() }) { mut c, _ =>
+        for q in all {
+            if q.4 > q.3 { bit(mut c, q.3, q.4, CACHE + RULER - 5.0, 4.0, q.1.with_alpha((0.5 * q.2).to_f32())) }
+        }
+    }
+    for i in 0..all.len() {
+        let q = all[i]
+        if q.0 < 0.0 || q.0 > a.lanes() - 2.0 { continue }
+        let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: q.1.with_alpha(q.2.to_f32()), to: q.1.with_alpha(0.0), vertical: true }) })
+        v.stack_at("line", i, ui.Box { pad: at_pad(q.0 - 1.0, CACHE + 3.0), w: .Hug, h: .Hug }) { mut v => v.rect("line", ui.Box { style: st, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: std.num.max(tall - CACHE - 3.0, 1.0).to_f32() } }) }
+    }
+}
+
+/// Dark words on an agent's colour.
+priv fn on_ink(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { color: .Some(ui.Color.srgb(16u8, 17u8, 20u8, 1.0)), font: ui.Font.sized(10.5, 2u8) }) }
+
+/// The name at the top of an agent's line.
+@derive(Copy) struct Tag { i: u64, x: f64, y: f64, w: f64 }
+priv const TAG_TALL: f64 = 16.0
+fn Tag.has(t: Tag, x: f64, y: f64) -> bool { x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + TAG_TALL }
+
+/// Where the names go: under each other where they would touch.
+fn guest_tags(a: App, mut v: ui.View<Msg>) -> Vec<Tag> {
+    let out: Vec<Tag> = []
+    if !a.settings.lines { return out }
+    for i in 0..a.around.all.len() {
+        let g = a.around.all[i].clone()
+        if a.mood(g) == .Quiet { continue }
+        let at = -99.0
+        for q in a.around.glide { if q.0 == g.id { at = a.lens.x(q.1) } }
+        if !edge_of(at, a.lanes()) { continue }
+        let w = v.measure_text(shorter(mut v, g.name, 120.0), ui.Font.sized(10.5, 2u8)).to_f64() + 13.0
+        let x = std.num.clamp(at, 0.0, std.num.max(a.lanes() - w, 0.0))
+        let y = a.film_y() + 2.0
+        while true { let free = true; for p in out { if p.y == y && x < p.x + p.w + 3.0 && x + w + 3.0 > p.x { free = false } }; if free { break }; y += TAG_TALL + 2.0 }
+        if y + TAG_TALL <= a.time_tall() { out.push(Tag { i, x, y, w }) }
+    }
+    out
+}
+/// The one under the mouse says more.
+priv fn guest_names(a: App, mut v: ui.View<Msg>, tags: [Tag]) {
+    for t in tags {
+        let g = a.around.all[t.i].clone()
+        let over = a.grab is .Nothing && a.tracks.mouse is .Some(m) && t.has(m.0, m.1)
+        let st = v.style(ui.Style { bg: .Some(a.ink_of(g.name)), radius: 3.0, opacity: if over || g.busy { 1.0 } else { 0.86 }, pad: ui.Insets.xy(6.0, 0.0) })
+        v.stack_ix(t.i, ui.Box { pad: at_pad(t.x, t.y), w: .Hug, h: .Hug }) { mut v =>
+            v.row("tag", ui.Box { style: st, w: .Fixed { pt: t.w.to_f32() }, h: .Fixed { pt: TAG_TALL.to_f32() }, align: .Center }) { mut v => v.text("name", shorter(mut v, g.name, 120.0), on_ink(mut v)) }
+        }
+        if over {
+            let tell = shorter(mut v, "${if g.model.is_empty() { "" } else { "${g.model} · " }}${if g.since > 0 { exactly(a.wall - g.since) } else { "Here" }}${if g.doing.is_empty() { "" } else { " · ${g.doing}" }}", std.num.max(a.lanes() - 24.0, 40.0))
+            let long = v.measure_text(tell, small()).to_f64() + 18.0
+            let card = v.style(ui.Style { bg: .Some(grey(46u8)), radius: 5.0, border_w: 1.0, border: .Some(grey(72u8)), pad: ui.Insets.xy(8.0, 3.0) })
+            v.stack("tell", ui.Box { pad: at_pad(std.num.clamp(t.x, 0.0, std.num.max(a.lanes() - long, 0.0)), std.num.max(t.y - 25.0, 0.0)), w: .Hug, h: .Hug }) { mut v => v.stack("card", ui.Box { style: card, w: .Hug, h: .Hug }) { mut v => v.text("text", tell, words(mut v, BRIGHT)) } }
+        }
+    }
+}
+
+// ---- on the picture
+
+/// What the agents look at: the corners of a camera's finder, with the name, and what one says.
+priv fn guest_views(a: App, mut v: ui.View<Msg>, room: f64) {
+    let wide = a.wide_at()
+    let f = a.seen()
+    let put: Vec<(f64, f64, f64)> = []
+    if a.settings.views {
+        for i in 0..a.around.all.len() {
+            let g = a.around.all[i].clone()
+            let age = a.wall - g.looked
+            if g.looked == 0 || age > LOOKS || g.views.is_empty() { continue }
+            // Going along with one, only that one counts.
+            if a.around.after is .Some(id) && id != g.id { continue }
+            let w = g.views[0]
+            let (lo, hi) = (std.u64.MAX, 0u64)
+            for q in g.views { lo = std.num.min(lo, q.frame); hi = std.num.max(hi, q.frame); if core.gap(q.frame, f) < core.gap(w.frame, f) { w = q } }
+            // Taking it in, or only what it looked at last; and fainter where the playhead is on other frames.
+            let fresh = std.num.clamp(1.0 - (age - 6_000_000_000).to_f64() / 2_000_000_000.0, 0.0, 1.0)
+            let there = f >= lo && f <= hi
+            let light = (0.38 + 0.62 * fresh) * (if there { 1.0 } else { 0.45 }) * std.num.clamp((LOOKS - age).to_f64() / 20_000_000_000.0, 0.0, 1.0)
+            let snap = std.num.clamp(1.0 - age.to_f64() / SNAP.to_f64(), 0.0, 1.0)
+            // Those that see the whole picture don't cover each other.
+            let in_ = 3.0 + i.to_f64() * 5.0 - 22.0 * snap * snap
+            let (x0, y0) = a.outside(w.x, w.y)
+            let (x1, y1) = a.outside(w.x + w.w, w.y + w.h)
+            let (l, t, r, b) = (std.num.max(x0 + in_, 2.0), std.num.max(y0 + in_, 2.0), std.num.min(x1 - in_, wide - 2.0), std.num.min(y1 - in_, room - 2.0))
+            if r - l < 6.0 || b - t < 6.0 { continue }
+            let ink = a.ink_of(g.name)
+            let arm = std.num.clamp(std.num.min(r - l, b - t) * 0.22, 5.0, 26.0)
+            let said = a.last_word(g.name)
+            let name = shorter(mut v, if there { g.name.clone() } else { "${g.name} · frame ${w.frame}" }, 220.0)
+            let long = v.measure_text(name, ui.Font.sized(10.5, 2u8)).to_f64() + 12.0
+            let y = if t >= 19.0 { t - 18.0 } else { t + 5.0 }
+            let x = std.num.clamp(l, 2.0, std.num.max(wide - long - 2.0, 2.0))
+            // Beside each other where they would touch.
+            for _ in 0..put.len() { for p in put { if std.f64.abs(p.2 - y) < 17.0 && x < p.1 + 4.0 && x + long + 4.0 > p.0 { x = p.1 + 4.0 } } }
+            put.push((x, x + long + (if said is .Some(s) { std.num.min(v.measure_text(s, small()).to_f64() + 24.0, 384.0) } else { 0.0 }), y))
+            v.stack_at("view", i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                v.canvas("finder", ui.Size { w: wide.to_f32(), h: room.to_f32() }) { mut c, _ =>
+                    for st in [ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.srgb(0u8, 0u8, 0u8, (0.45 * light).to_f32()), caps: ui.CAP_ROUND }, ui.canvas.StrokeStyle { width: 2.0, ink: ink.with_alpha(light.to_f32()), caps: ui.CAP_ROUND }] {
+                        for q in [(l, t, 1.0f64, 1.0f64), (r, t, -1.0, 1.0), (l, b, 1.0, -1.0), (r, b, -1.0, -1.0)] { c.line(pt(q.0, q.1), pt(q.0 + arm * q.2, q.1), st); c.line(pt(q.0, q.1), pt(q.0, q.1 + arm * q.3), st) }
+                    }
+                }
+                if light > 0.15 {
+                    // While it looks, its name is on its colour, and after that in its colour.
+                    let strong = light > 0.6
+                    v.stack("who", ui.Box { pad: at_pad(x, y), w: .Hug, h: .Hug }) { mut v =>
+                        v.stack("tag", ui.Box { style: v.style(ui.Style { bg: .Some(if strong { ink } else { ui.Color.srgb(14u8, 14u8, 16u8, 0.72) }), radius: 3.0, pad: ui.Insets.xy(6.0, 1.0) }), w: .Hug, h: .Hug }) { mut v => v.text("name", name, if strong { on_ink(mut v) } else { v.style(ui.Style { color: .Some(ink.with_alpha(0.85)), font: ui.Font.sized(10.5, 2u8) }) }) }
+                    }
+                    if said is .Some(s) { bubble(mut v, s, ink, x + long + 6.0, y - 3.0, wide) }
+                }
+            }
+        }
+    }
+    // One that looks at nothing speaks from the corner.
+    let y = room - 34.0
+    for i in 0..a.around.all.len() {
+        let g = a.around.all[i].clone()
+        if a.settings.views && g.looked > 0 && a.wall - g.looked < LOOKS && !g.views.is_empty() { continue }
+        if a.last_word(g.name) is .Some(t) && y > 40.0 { v.stack_at("says", i, ui.Box { w: .Hug, h: .Hug }) { mut v => bubble(mut v, "${g.name}: $t", a.ink_of(g.name), 10.0, y, wide) }; y -= 28.0 }
+    }
+    if a.around.after is .Some(id) && a.guest(id) is .Some(i) {
+        let g = a.around.all[i].clone()
+        let ink = a.ink_of(g.name)
+        let doing = shorter(mut v, if a.mood(g) == .Thinking { "thinking" } else { g.doing }, std.num.clamp(wide - 260.0, 40.0, 300.0))
+        let long = v.measure_text("With ${g.name}", small()).to_f64() + v.measure_text(doing, small()).to_f64() + v.measure_text("Esc", small()).to_f64() + 70.0
+        let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(18u8, 18u8, 21u8, 0.92)), radius: 15.0, border_w: 1.5, border: .Some(ink), pad: ui.Insets.xy(11.0, 0.0) })
+        v.stack("with", ui.Box { pad: at_pad(std.num.max((wide - long) / 2.0, 8.0), std.num.max(room - 42.0, 8.0)), w: .Hug, h: .Hug }) { mut v =>
+            v.row("chip", ui.Box { style: st, w: .Hug, h: .Fixed { pt: 29.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                agent_dot(mut v, "dot", 8.0, ink.with_alpha(a.breath(g).to_f32()))
+                v.text("name", "With ${g.name}", words(mut v, 245u8))
+                v.text("doing", doing, words(mut v, SOFT))
+                v.text("esc", "Esc", words(mut v, FAINT))
+            }
+            v.on_click(.Guest { what: .Unfollow })
+        }
+    }
+}
+
+/// What it said just now.
+fn App.last_word(a: App, who: str) -> Option<str> {
+    for i in 0..a.around.words.len() { let w = a.around.words[a.around.words.len() - 1 - i].clone(); if w.by == who { return if a.wall - w.at < TALKS { .Some(if w.to.is_empty() { w.text } else { "@${w.to}: ${w.text}" }) } else { .None } } }
+    .None
+}
+priv fn bubble(mut v: ui.View<Msg>, said: str, ink: ui.Color, x: f64, y: f64, wide: f64) {
+    let text = shorter(mut v, said, std.num.min(360.0, wide - 30.0))
+    let long = v.measure_text(text, small()).to_f64() + 18.0
+    let st = v.style(ui.Style { bg: .Some(ui.Color.srgb(244u8, 244u8, 247u8, 0.96)), radius: 9.0, border_w: 1.5, border: .Some(ink), pad: ui.Insets.xy(9.0, 3.0) })
+    v.stack("bubble", ui.Box { pad: at_pad(std.num.clamp(x, 4.0, std.num.max(wide - long - 4.0, 4.0)), std.num.max(y, 2.0)), w: .Hug, h: .Hug }) { mut v => v.stack("says", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v => v.text("text", text, v.style(ui.Style { color: .Some(grey(24u8)), font: small() })) } }
+}
+
+// ---- the pane
+
+/// Turning while it works, three dots while it thinks, a dim dot when it is quiet.
+priv fn mood_mark(a: App, mut v: ui.View<Msg>, g: store.Guest) {
+    let ink = a.ink_of(g.name)
+    let (mood, now) = (a.mood(g), a.wall)
+    v.canvas("mood", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+        match mood {
+            .Busy => {
+                let from = (now % 1_000_000_000).to_f64() / 1_000_000_000.0 * 6.2831853
+                c.arc(pt(7.0, 7.0), 5.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 2.0, ink: ink.with_alpha(0.22) })
+                c.arc(pt(7.0, 7.0), 5.0, from.to_f32(), (from + 1.9).to_f32(), ui.canvas.StrokeStyle { width: 2.0, ink })
+            }
+            .Thinking => for k in 0..3u64 { let up = std.num.max(std.f64.sin((now % 1_400_000_000).to_f64() / 1_400_000_000.0 * 6.2831853 - k.to_f64() * 0.9), 0.0); dot(mut c, 2.5 + k.to_f64() * 4.5, 8.0 - 2.5 * up, 3.0, ink.with_alpha((0.4 + 0.6 * up).to_f32())) }
+            .Quiet => dot(mut c, 7.0, 7.0, 6.0, ink.with_alpha(0.35))
+        }
+    }
+}
+
+/// Everything that happened, the newest first: a change by its number, or a message by its number.
+priv enum Event { Did { i: u64 }, Said { i: u64 } }
+priv fn App.events(a: App) -> Vec<(i64, Event)> {
+    let out: Vec<(i64, Event)> = []
+    for i in 0..a.around.deeds.len() { out.push((a.around.deeds[i].at, .Did { i })) }
+    for i in 0..a.around.words.len() { out.push((a.around.words[i].at, .Said { i })) }
+    out.sort_by { x, y => y.0.cmp(x.0) }
+    out
+}
+
+/// What is free, taken and done, as one bar with a piece for each subject.
+priv fn board(a: App, mut v: ui.View<Msg>, long: f64) {
+    let n = a.h_.now.subjects.len()
+    if n == 0 { return }
+    let all: Vec<(u64, ui.Color)> = []
+    let (free, done): (u64, u64) = (0, 0)
+    for s in a.h_.now.subjects { if s.done { done += 1; all.push((0, if s.taken.is_empty() { grey(150u8) } else { a.ink_of(s.taken) })) } else if s.taken.is_empty() { free += 1; all.push((2, grey(58u8))) } else { all.push((1, a.ink_of(s.taken))) } }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    let beat = 0.45 + 0.2 * std.f64.cos((a.wall % 2_400_000_000).to_f64() / 2_400_000_000.0 * 6.2831853)
+    v.col("board", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 5.0 }) { mut v =>
+        v.text("counts", "$done done · ${n - done - free} in work · $free free", words(mut v, SOFT))
+        v.canvas("bar", ui.Size { w: long.to_f32(), h: 8.0 }) { mut c, _ =>
+            let each = long / n.to_f64()
+            let gap = if each > 5.0 { 2.0 } else { 0.0 }
+            // A canvas takes 256 strokes.
+            let most = std.num.min(n, 240)
+            for i in 0..most { let k = i * n / most; bit(mut c, i.to_f64() * long / most.to_f64(), (i + 1).to_f64() * long / most.to_f64() - gap, 1.0, 6.0, if all[k].0 == 1 { all[k].1.with_alpha(beat.to_f32()) } else { all[k].1 }) }
+        }
+    }
+}
+
+priv fn agent_card(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
+    let g = a.around.all[i].clone()
+    let ink = a.ink_of(g.name)
+    let mood = a.mood(g)
+    let with = a.around.after == .Some(g.id.clone())
+    let st = v.style(ui.Style { bg: .Some(grey(30u8)), hover_bg: .Some(grey(37u8)), radius: 7.0, border_w: 1.5, border: .Some(if with { ink } else { grey(40u8) }), clip_children: true, pad: ui.Insets.all(8.0) })
+    let in_ = long - 16.0
+    let look: Option<Peek> = .None
+    for p in a.around.peeks { if p.id == g.id && p.seen { look = .Some(Peek { id: "", looked: p.looked, slot: p.slot, w: p.w, h: p.h }) } }
+    v.col_ix(i, ui.Box { style: st, w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 4.0 }) { mut v =>
+        v.row("who", ui.Box { w: .Fixed { pt: in_.to_f32() }, h: .Fixed { pt: 17.0 }, align: .Center, gap: 7.0 }) { mut v =>
+            mood_mark(a, mut v, g)
+            let time = if g.since > 0 { exactly(a.wall - g.since) } else { "" }
+            let room = in_ - 28.0 - v.measure_text(time, small()).to_f64()
+            let name = shorter(mut v, g.name, room)
+            let left = room - v.measure_text(name, small()).to_f64() - 10.0
+            v.text("name", name, words(mut v, BRIGHT))
+            v.text_box("model", if left > 30.0 { shorter(mut v, g.model, left) } else { "" }, .Fill, .Hug, words(mut v, FAINT))
+            v.text("time", time, words(mut v, FAINT))
+        }
+        let doing = match mood { .Busy => g.doing.clone(), .Thinking => if g.doing.is_empty() { "Thinking" } else { "Thinking · ${g.doing}" }, .Quiet => "Quiet for ${briefly(a.wall - g.at)}" }
+        v.text("doing", shorter(mut v, doing, in_), words(mut v, if mood == .Busy { SOFT } else { FAINT }))
+        let (task, done) = a.task_of(g.name)
+        if !task.is_empty() || done > 0 {
+            let count = if done > 0 { "$done done" } else { "" }
+            v.row("task", ui.Box { w: .Fixed { pt: in_.to_f32() }, h: .Hug, gap: 8.0 }) { mut v =>
+                v.text_box("name", shorter(mut v, task, in_ - v.measure_text(count, small()).to_f64() - 12.0), .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: small() }))
+                if done > 0 { v.text("count", count, words(mut v, SOFT)) }
+            }
+        }
+        if look is .Some(p) && mood != .Quiet {
+            // As wide as the card, but never high.
+            let k = std.num.min(in_ / p.w.to_f64(), 120.0 / p.h.to_f64())
+            v.image_styled("look", ui.Size { w: (p.w.to_f64() * k).to_f32(), h: (p.h.to_f64() * k).to_f32() }, ui.ImageId.external(ui.ExternalSlot { raw: p.slot }), v.style(ui.Style { radius: 4.0, opacity: if a.wall - g.looked < 8_000_000_000 { 1.0 } else { 0.6 } }))
+        }
+    }
+    v.on_click(.Guest { what: .Follow { i } })
+}
+
+/// The agents' pane: what is left to do, everyone at work, and what happened.
+priv fn agents_pane(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
+    let long = std.num.max(wide - 24.0, 40.0)
+    v.scroll("agents", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed { pt: wide.to_f32() }, h: .Fixed { pt: tall.to_f32() } }) { mut v =>
+        v.col("all", ui.Box { w: .Fixed { pt: wide.to_f32() }, h: .Hug, gap: 8.0, pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 12.0, specified: true } }) { mut v =>
+            board(a, mut v, long)
+            if a.around.all.is_empty() { v.text_box("nobody", "No agent is here. Copy a prompt below into a chat with yours, and watch it work.", .Fixed { pt: long.to_f32() }, .Hug, words(mut v, FAINT)) }
+            v.col("cards", ui.Box { w: .Hug, h: .Hug, gap: 7.0 }) { mut v => for i in 0..a.around.all.len() { agent_card(a, mut v, i, long) } }
+            v.col("prompts", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+                action(mut v, "team", "Copy prompt for more agents", "", long, .Guest { what: .Team })
+                action(mut v, "checker", "Copy prompt for a checker", "", long, .Guest { what: .Checker })
+            }
+            let all = a.events()
+            if !all.is_empty() { heading(mut v, "lately", "Lately") }
+            v.col("feed", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                for k in 0..std.num.min(all.len(), 40) {
+                    let when = since(a.wall - all[k].0)
+                    let room = long - v.measure_text(when, small()).to_f64() - 24.0
+                    match all[k].1 {
+                        .Did { i } => {
+                            let st = v.style(ui.Style { radius: 4.0, ..bare() })
+                            v.row_ix(k, ui.Box { style: st, w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                                agent_dot(mut v, "dot", 7.0, a.ink_of(a.around.deeds[i].who))
+                                v.text_box("words", shorter(mut v, a.around.deeds[i].words, room), .Fill, .Hug, words(mut v, SOFT))
+                                v.text("when", when, words(mut v, FAINT))
+                            }
+                            v.on_click(.Guest { what: .Go { i } })
+                        }
+                        .Said { i } => {
+                            let w = a.around.words[i].clone()
+                            v.row_ix(k, ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 8.0 }) { mut v =>
+                                v.stack("place", ui.Box { w: .Hug, h: .Hug, pad: at_pad(0.0, 7.0) }) { mut v => agent_dot(mut v, "dot", 7.0, a.ink_of(w.by)) }
+                                v.stack("words", ui.Box { w: .Fixed { pt: room.to_f32() }, h: .Hug, pad: at_pad(0.0, 3.0) }) { mut v => v.text_box("text", "${w.by}${if w.to.is_empty() { "" } else { " to ${w.to}" }}: ${w.text}", .Fill, .Hug, words(mut v, BRIGHT)) }
+                                v.stack("late", ui.Box { w: .Hug, h: .Hug, pad: at_pad(0.0, 3.0) }) { mut v => v.text("when", when, words(mut v, FAINT)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- prompts
+
+/// For as many agents as the owner likes: each gets its work from the list.
+pub fn App.prompt_team(a: App) -> str { "Help me track things in a video with the trackertools MCP tools. Open ${a.opening()} with open_video, and say in name and model who you are. Others may be at it too, so get your work from the list: next gives you a subject nobody else has, with all I wrote about it. Track it as its own object, look at enlarged frames and trust your eyes over the trackers, and say done: true with a short sentence when it is right. Then call next again, until no subject is free." }
+
+/// For an agent that only checks.
+pub fn App.prompt_checker(a: App) -> str { "You are the checker. Others track subjects in a video, and you look whether their paths are right; don't track anything yourself. Open ${a.opening()} with the trackertools MCP tool open_video, with \"Checker\" as name and your model as model. status lists the subjects. For each one that is done: read it with subject, then look at its object with look and object, a small reach and plain, on frames close together, above all where it is fast, turns, or is hidden. The thing has to stay in the middle of every tile. Also look whether two subjects follow the same thing. If one is right, leave it. If not, send it back with subject: give its number, and as back what is wrong and on which frames, in one or two sentences, so that whoever takes it next can put it right. When you have seen all that are done, look at status again for new ones, and go on until every subject is done and right. At the end tell me in a few lines what you sent back and why." }

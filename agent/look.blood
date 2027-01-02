@@ -24,7 +24,7 @@ fn laid(n: u64, w: f64, h: f64) -> (u64, u64, f64) {
     (best.0, best.1, std.num.min(best.2, 8.0))
 }
 
-fn Desk.look(d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+fn Desk.look(mut d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Process, std.tasks.Tasks } fails { No } {
     let a = read<Looking>(call)?
     if a.frames.is_empty() || a.frames.len() > MANY { fail No.No { why: "Give 1 to $MANY frames." } }
     let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
@@ -74,7 +74,7 @@ fn Desk.look(d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>, too
 struct Drawn { grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [] }
 
 /// Parts of frames beside and below each other in one picture, each at most `wide` x `high`, as a JPEG. Also which of them could be read.
-fn Desk.sheet(d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Drawn, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> (Vec<u8>, Vec<bool>) needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Drawn, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> (Vec<u8>, Vec<bool>) needs { std.sys.Process, std.tasks.Tasks } fails { No } {
     let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
     // Rounded first, so that what is as wide as allowed isn't a pixel short.
     let cw = (wide + 0.001).to_u64() + LEFT.to_u64()
@@ -100,6 +100,7 @@ fn Desk.sheet(d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Dra
         }
         i += few.len()
     }
+    d.sighted(parts, paper.w, paper.h, paper.px)
     let jpeg = image.jpeg_encode(image.Image { w: paper.w.to_u32(), h: paper.h.to_u32(), pixels: move paper.px }, 88u32) catch { _ => fail No.No { why: "The picture couldn't be made." } }
     (move jpeg, move read)
 }

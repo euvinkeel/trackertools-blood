@@ -64,6 +64,16 @@ Save time: write pins short, many in one call, and put steps you already know in
 - Is something done, but your owner added to it or wants more? Take it again.
 - Only your owner renames and deletes subjects. With a `name` and no number, `subject` makes a new one for you.
 
+Several of you on one video:
+
+- Give `open_video` your name and your model. The owner sees both.
+- `next` hands you a free subject that nobody else has. When it is done, call `next` again, until none is free.
+- One order for many things? List them first: for each a subject with a name, `take: false`, and a note where it is. Then everyone gets one with `next`.
+- The first `done: true` shows you your path once more. Look whether the thing stays in the middle of every tile. Then say it again.
+- "Near you" in an answer means that someone else tracks something in the same place. Look. If it is the same thing, whoever was first keeps it.
+- `say` passes on a short message to all, or to one. Only for what someone else needs to know.
+- Are you there to check? `subject` with `back`, and what is wrong on which frames, makes a finished subject free again.
+
 ## Good to know
 
 - Places and sizes are pixels of the original video, from its top left corner. x goes right, y goes down. Frames count from 0. Angles are degrees, clockwise.

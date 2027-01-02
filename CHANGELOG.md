@@ -3,6 +3,20 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.27, 2027-01-01
+
+- Watch your agents work. Each has a line on the timeline in its own colour with its name. Put the mouse on the name to see its model, how long it works already and what it does.
+- On the picture, the corners of a camera's finder show what an agent looks at. Once it has finished looking, they get darker.
+- Click an agent's name to go along with it: the picture and the time go where it looks. Esc brings your own view back.
+- A new pane, Agents: everyone at work with what they see, which subjects are free, taken and done, and everything that happened. Click a change to go there. Open it with the agents' names at the top right, then "Watch them work".
+- Agents get their work from the list: each asks for the next free subject, so two never do the same one. "Copy prompt for more agents" has all they need.
+- Before an agent can finish a subject, it sees its path once more, with the thing in the middle of every picture.
+- If an agent tracks something that is already tracked, it is told at once, and whoever was first keeps it.
+- Agents can send each other short messages. You see them as bubbles.
+- "Copy prompt for a checker" is for an agent that only looks at what the others finished, and sends back what is wrong.
+- The lines and the finders can be turned off in the settings.
+- Jev's fifth example picture is shown now. Before, its place stayed empty.
+
 ## 0.26, 2027-01-01
 
 - trackertools updates itself. When there is a newer version, the top right of the window says so: click it, then Update, then Restart. Nothing is installed before you say so, and your projects stay as they are.

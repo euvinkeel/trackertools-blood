@@ -28,9 +28,15 @@ pub struct Desk {
     pub made: Option<u64> = .None
     /// The last call's arguments, with numbers in place of `@` names.
     args: str = ""
+    /// The subject to show before it is done, and the picture the last call made.
+    prove: Option<u64> = .None
+    seen: Option<Sight> = .None
 }
 
-priv const EDITS: [str; 12] = ["add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
+/// A picture as the owner's window shows it: what of which frames, and a small copy of it.
+struct Sight { views: Vec<store.View>, w: u32, h: u32, px: Vec<u8> }
+
+priv const EDITS: [str; 13] = ["next", "add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
 
 /// Does what a call asks.
 pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
@@ -62,6 +68,7 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
         return try {
             match call.name {
                 "look" => d.look(call, reel, tools)?
+                "say" => mcp.Tool.Result.text(d.speak(read<Saying>(call)?)?)
                 "status" | "open_video" => mcp.Tool.Result.text(d.status(call, board)?)
                 "path" => mcp.Tool.Result.text(d.path_of(call)?)
                 "subject" => if topic.subject is .Some(id) { mcp.Tool.Result { content: d.tell_subject(id, topic.pictures, board, reel, tools)? } } else { mcp.Tool.Result.error("Give the number of a subject, or a name to make a new one. status lists them.") }
@@ -76,7 +83,7 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
     if d.now == before { return mcp.Tool.Result.text(said) }
     if !d.shop.write(d.now) { d.now = before; return mcp.Tool.Result.error("Can't write the project to ${d.shop.dir}. Nothing was changed.") }
     // Who is at a subject isn't for undo; a note or a subject of its own is.
-    if call.name == "subject" && topic.note is .None && topic.name is .None { return mcp.Tool.Result.text(said) }
+    if call.name == "next" || call.name == "subject" && topic.note is .None && topic.name is .None { return mcp.Tool.Result.text(said) }
     if call.name != "undo" { said.push(d.whose(before, call.name, call.arguments_raw)); d.steps.push((move before, d.now.clone())) }
     d.hand(board, mark)
     mcp.Tool.Result.text(said)

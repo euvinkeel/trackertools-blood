@@ -2,10 +2,13 @@
 namespace agent
 
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Remark { frame: u64, box: Vec<f64>, text: str }
-@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, name: Option<str> = .None, about: Option<str> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None }
 
 /// Does a call to the tool `subject` change anything?
-fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.name is .Some(_) || a.about is .Some(_) }
+fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) }
+
+/// How the words begin that say why a finished subject has to be done again.
+pub const SENT: str = "Sent back by "
 
 /// How many notes and frames the pictures show, and on how many frames an object's place is told.
 priv const SHOWN: u64 = 8
@@ -27,7 +30,7 @@ priv fn holder(s: core.Subject, me: Me, here: [store.Guest]) -> Option<str> {
 /// Whose it is at the moment.
 priv fn Desk.state(d: Desk, s: core.Subject, here: [store.Guest]) -> str {
     if s.done { "done${if s.taken.is_empty() { "" } else if d.me.is(s.taken) { " by you" } else { " by ${s.taken}" }}${if s.said.is_empty() { "" } else { ": ${s.said}" }}" }
-    else if s.taken.is_empty() { "nobody is at it" }
+    else if s.taken.is_empty() { "nobody is at it${if s.said.starts_with(SENT) { ". ${s.said}" } else { "" }}" }
     else if d.me.is(s.taken) { "you took it" }
     else if holder(s, d.me, here) is .Some(w) { "$w is at it" }
     else { "${s.taken} took it, but isn't here any more" }
@@ -62,7 +65,7 @@ fn Desk.goal(d: Desk) -> Option<u64> {
     if mine.len() == 1 { .Some(mine[0]) } else { .None }
 }
 
-priv fn Desk.topic(d: Desk, id: u64) -> u64 fails { No } { let .Some(i) = d.now.subject(id) else { fail No.No { why: if d.now.index(id) is .Some(k) { "${called(d.now.objects[k])} is an object, not a subject. status lists both." } else { "There is no subject $id. status lists them." } } }; i }
+fn Desk.topic(d: Desk, id: u64) -> u64 fails { No } { let .Some(i) = d.now.subject(id) else { fail No.No { why: if d.now.index(id) is .Some(k) { "${called(d.now.objects[k])} is an object, not a subject. status lists both." } else { "There is no subject $id. status lists them." } } }; i }
 
 /// A box an agent gave, as a note.
 priv fn Desk.remark(d: Desk, r: Remark, of: u64) -> core.Note fails { No } {
@@ -98,6 +101,18 @@ fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails {
     let s = d.now.subjects[d.topic(id)?].clone()
     if a.name is .Some(_) || a.about is .Some(_) { fail No.No { why: "name and about are for a new subject, without a number. Only the owner changes those of this one. Nothing was changed." } }
     let out: Vec<str> = []
+    if a.back is .Some(why) {
+        let text = short(why, 300)
+        if text.is_empty() { fail No.No { why: "Say in back what is wrong and on which frames. Nothing was changed." } }
+        if !s.done || a.done is .Some(_) || a.take is .Some(_) { fail No.No { why: "Only a subject that is done can be sent back, and without take or done. Nothing was changed." } }
+        let who = s.taken.clone()
+        s.done = false
+        s.taken = ""
+        s.said = "$SENT${d.me.name}: $text"
+        d.do(.Resubject { subject: s.clone() })?
+        out.push("Subject ${titled(s)} is free again, with what you said${if who.is_empty() || d.me.is(who) { "" } else { ". $who did it; whoever takes it next reads it" }}.")
+        return joined(out, " ")
+    }
     if a.note is .Some(r) {
         let n = d.remark(r, id)?
         let f = n.frame
@@ -109,6 +124,11 @@ fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails {
     if a.done == .Some(true) {
         let say = short(a.say ?? "", 300)
         if say.is_empty() { fail No.No { why: "Tell the owner in one short sentence what you did: give it as say. Nothing was changed." } }
+        if d.unproved(s) {
+            d.prove = .Some(id)
+            out.push("Subject ${titled(s)} isn't done yet. Check it once more in the picture below.")
+            return joined(out, " ")
+        }
         s.done = true
         s.said = say
         s.taken = d.me.name.clone()

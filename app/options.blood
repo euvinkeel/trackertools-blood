@@ -28,6 +28,8 @@ pub fn App.options(a: App) -> Vec<Setting> {
     all.push(turn(told_as("play.volume", "Volume", "loudness, sound level", "Play", ""), .Volume, percent(s.loud), s.loud == first.loud))
     all.push(flip(told_as("play.scrubsound", "Sound while scrubbing", "audio scrub", "Play Timeline", ""), s.slices, first.slices, .Slices))
     all.push(flip(told_as("app.updates", "Look for updates", "new version, upgrade, github, internet", "Window", "Asks GitHub for a newer version, and nothing else. It is only installed when you say so."), s.fresh, first.fresh, .Updates))
+    all.push(flip(told_as("agents.lines", "Agents on the timeline", "lines, cursors, names, multiplayer", "Timeline Window", "A line in each agent's colour where it is, with its name, its model and how long it works."), s.lines, first.lines, .Guest { what: .Lines }))
+    all.push(flip(told_as("agents.views", "What agents look at", "camera, frame, view, brackets, multiplayer", "Window Video", "Shows on the picture which part of it an agent looks at."), s.views, first.views, .Guest { what: .Views }))
     all.push(flip(told_as("auto.on", "Auto speed", "slow down, easier to follow", "Play Tools", "While you sketch, it plays slower where the thing moves fast."), s.drive, first.drive, .Drive))
     all.push(turn(told_as("auto.slowest", "Auto speed: slowest", "minimum", "Play Tools", ""), .Slowest, percent(s.pacing.slowest), s.pacing.slowest == first.pacing.slowest))
     all.push(turn(told_as("auto.fastest", "Auto speed: fastest", "maximum", "Play Tools", ""), .Fastest, percent(s.pacing.fastest), s.pacing.fastest == first.pacing.fastest))

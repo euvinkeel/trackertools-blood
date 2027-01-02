@@ -1,0 +1,158 @@
+/// How agents that work at the same time keep out of each other's way. The app keeps the order, so that they needn't talk about it: it hands out the subjects, tells who is near, shows each path once more before it is done, and passes on short messages.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Saying { text: str, to: Option<str> = .None }
+
+/// Longer messages are cut off.
+priv const WORDS: u64 = 200
+/// A picture in the owner's window at most.
+priv const SMALL_W: f64 = 420.0
+priv const SMALL_H: f64 = 300.0
+
+/// The frame a subject is about first: its first note, or where its things begin.
+fn Desk.starts(d: Desk, s: core.Subject) -> u64 {
+    let out = std.u64.MAX
+    for n in d.now.notes_of(s.id) { out = std.num.min(out, n.frame) }
+    if out == std.u64.MAX { for u in s.uses { if d.now.index(u) is .Some(i) { out = std.num.min(out, d.now.objects[i].first) } } }
+    if out == std.u64.MAX { 0 } else { out }
+}
+
+/// Hands out a free subject, the one closest to where the agent is. Two that ask at once wait for each other, so they never get the same.
+fn Desk.next_one(mut d: Desk, here: [store.Guest]) -> str fails { No } {
+    if d.goal() is .Some(id) { fail No.No { why: "You still have subject ${titled(d.now.subjects[d.topic(id)?])}. Finish it with done, or give it back with take: false, then ask for the next." } }
+    let at = d.me.frame ?? 0
+    let (best, far): (Option<u64>, u64) = (.None, std.u64.MAX)
+    let (busy, done): (u64, u64) = (0, 0)
+    for s in d.now.subjects {
+        if s.done { done += 1; continue }
+        if holder(s, d.me, here) is .Some(_) { busy += 1; continue }
+        let gap = core.gap(d.starts(s), at)
+        if gap < far { far = gap; best = .Some(s.id) }
+    }
+    let .Some(id) = best else { return "No subject is free: ${busy} taken by others, $done done. If the owner's words ask you to find the things yourself, look for one that has no subject, and make one for it with subject and a name. Otherwise you are finished." }
+    let left: u64 = d.now.subjects.len() - busy - done - 1
+    "${d.about_subject(About { subject: .Some(id), take: .Some(true) }, here)?} ${if left == 0 { "It was the last free one" } else { "$left more free" }}, $busy taken by others, $done done."
+}
+
+/// Passes on a short message. The others get it with the answer to their next call, and the owner sees it.
+fn Desk.speak(d: Desk, a: Saying) -> str needs { std.sys.Fs, std.sys.Clock } fails { No } {
+    let text = short(a.text, WORDS)
+    if text.is_empty() { fail No.No { why: "Give a few words as text." } }
+    let to = (a.to ?? "").trim().clone()
+    let names: Vec<str> = [g.name.clone() for g in d.others()]
+    if !to.is_empty() {
+        let found = ""
+        for n in names { if std.text.eq_ignore_ascii_case(n, to) { found = n.clone() } }
+        if found.is_empty() { fail No.No { why: "$to isn't here. ${if names.is_empty() { "Nobody else is." } else { "Here are: ${joined(names, ", ")}." }}" } }
+        to = found
+    }
+    if !store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, by: d.me.name.clone(), to, text }, d.me.id) { fail No.No { why: "It couldn't be passed on." } }
+    "Said. ${if a.to is .Some(_) { "They read it" } else { "Everyone here reads it" }} with their next call."
+}
+
+/// What the others said to this agent since its last call, and once, when there are others, how to work beside them.
+fn Desk.hear(mut d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let out = ""
+    if !d.me.together && !d.others().is_empty() {
+        d.me.together = true
+        out.push(TOGETHER)
+    }
+    for w in store.said_since(d.shop.dir, d.me.heard, std.sys.Clock.wall().ns) {
+        d.me.heard = std.num.max(d.me.heard, w.at)
+        if d.me.is(w.by) || !w.to.is_empty() && !d.me.is(w.to) { continue }
+        out.push("${if out.is_empty() { "" } else { "\n" }}${w.by} says${if w.to.is_empty() { "" } else { " to you" }}: ${w.text}")
+    }
+    out
+}
+const TOGETHER: str = "You aren't alone here. next hands you a free subject nobody else has; when it is done, call next again. If one order covers many things, first list them: a subject for each, with a name, take: false and a note where it is, so that everyone can get one with next. Messages (say) are only for what someone else needs to know."
+
+/// Is something this agent just changed on top of something that isn't its own, for a while? Said once for each two.
+fn Desk.near_by(mut d: Desk, was: core.Project) -> str {
+    let reach = std.num.max(d.info.width.to_f64() / 200.0, 6.0)
+    for o in d.now.objects {
+        if !d.me.is(o.by) || o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
+        if was.index(o.id) is .Some(k) && was.objects[k] == o { continue }
+        for q in d.now.objects {
+            if q.id == o.id || d.me.is(q.by) || q.kind is .Media { .. } || q.kind is .Sketch { .. } || d.me.near.contains((o.id, q.id)) { continue }
+            if d.now.above(o.id).contains(q.id) || d.now.above(q.id).contains(o.id) { continue }
+            // Two things of one subject may well be in the same place.
+            let same = false
+            for s in d.now.subjects { if s.uses.contains(o.id) && s.uses.contains(q.id) { same = true } }
+            let (lo, hi) = (std.num.max(o.first, q.first), std.num.min(o.last, q.last))
+            if same || lo > hi { continue }
+            let (all, close, most): (u64, u64, f64) = (0, 0, 0.0)
+            let (from, to): (u64, u64) = (std.u64.MAX, 0)
+            for f in spread(lo, hi, 60) {
+                let .Some(a) = d.now.place(d.paths, o.id, f) else { continue }
+                let .Some(b) = d.now.place(d.paths, q.id, f) else { continue }
+                all += 1
+                let far = std.f64.sqrt((a.at.x - b.at.x) * (a.at.x - b.at.x) + (a.at.y - b.at.y) * (a.at.y - b.at.y))
+                if far <= reach { close += 1; most = std.num.max(most, far); from = std.num.min(from, f); to = std.num.max(to, f) }
+            }
+            // Things only pass each other on a few frames.
+            if close < 4 || close * 2 < all { continue }
+            d.me.near.push((o.id, q.id))
+            let of = ""
+            for s in d.now.subjects { if s.uses.contains(q.id) { of = " in subject ${titled(s)}" } }
+            return "Near you: ${called(q)} by ${if q.by.is_empty() { "the owner" } else { q.by }}$of is within ${tenth(most)} pixels of your ${called(o)} on frames $from to $to. Look whether it is the same thing. If it is, ${if q.id < o.id { "theirs was first: delete yours, and take another one" } else { "yours was first: go on, and tell them with say" }}. If not, go on."
+        }
+    }
+    ""
+}
+
+/// What this agent made for a subject by hand or with a tracker.
+fn Desk.works(d: Desk, s: core.Subject) -> Vec<core.Object> { [o.clone() for o in d.now.objects if s.uses.contains(o.id) && d.me.is(o.by) && !(o.kind is .Sketch { .. }) && !(o.kind is .Media { .. })] }
+
+/// Does it still have to look at the paths of a subject before that is done? Each time they changed, but no more than three times.
+fn Desk.unproved(d: Desk, s: core.Subject) -> bool {
+    let all = d.works(s)
+    if all.is_empty() { return false }
+    let now = std.json.encode(all)
+    let times: u64 = 0
+    for c in d.me.checked { if c.0 == s.id { times += 1; if c.1 == now { return false } } }
+    times < 3
+}
+
+/// The frames that show best whether a path is right: in the middle of the longest ways between two pins, and some all along it.
+fn telling(o: core.Object, most: u64) -> Vec<u64> {
+    let gaps: Vec<(u64, u64)> = []
+    for i in 1..o.pins.len() { let (a, b) = (o.pins[i - 1].frame, o.pins[i].frame); if b > a + 1 { gaps.push((b - a, (a + b) / 2)) } }
+    gaps.sort_by { a, b => b.0.cmp(a.0) }
+    let out: Vec<u64> = [g.1 for g in gaps[0..std.num.min(gaps.len(), most / 2)]]
+    for f in spread(o.first, o.last, most - out.len()) { if !out.contains(f) { out.push(f) } }
+    out.retain { f => f >= o.first && f <= o.last }
+    out.sort()
+    out
+}
+
+/// The thing in the middle of every tile, as if the camera were locked on it.
+fn Desk.proof(mut d: Desk, id: u64, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> Vec<mcp.Content> needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+    let s = d.now.subjects[d.topic(id)?].clone()
+    let all = d.works(s)
+    d.me.checked.push((id, std.json.encode(all)))
+    if all.is_empty() { return [] }
+    // The one with the most work in it.
+    let o = all[0].clone()
+    for q in all { if q.pins.len() > o.pins.len() { o = q.clone() } }
+    let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let span = d.now.span(d.paths, o.id) ?? (0.0, 0.0)
+    let half = std.num.max(std.num.max(span.0, span.1) * 1.5, vh / 30.0)
+    let side = std.num.clamp(half * 2.0, 16.0, std.num.min(vw, vh))
+    let parts: Vec<Part> = []
+    for f in telling(o, 16) { if d.now.place(d.paths, o.id, f) is .Some(p) { parts.push(Part { frame: f, x: std.num.clamp(p.at.x - side / 2.0, 0.0, vw - side), y: std.num.clamp(p.at.y - side / 2.0, 0.0, vh - side), w: side, h: side }) } }
+    if parts.is_empty() { return [.Text("${called(o)} isn't found on any frame. If that is right, call done again.")] }
+    let (cols, _, k) = laid(parts.len(), side, side)
+    let (jpeg, _) = d.sheet(parts, cols, side * k, side * k, Drawn {}, reel, tools)?
+    [
+        .Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }
+        .Text("${called(o)} is in the middle of every tile, as if the camera were locked on it: ${frames_of([p.frame for p in parts])}. Is it the same thing in all of them, and does it stay still in the middle? Then call done again with the same words. Where it slips off, pin those frames first. At the edge of the picture, or while it is hidden, it may be off the middle.")
+    ]
+}
+
+/// Keeps what a picture shows for the owner's window, with a small copy of it.
+fn Desk.sighted(mut d: Desk, parts: [Part], w: u64, h: u64, px: Vec<u8>) {
+    let k = std.num.min(1.0, std.num.min(SMALL_W / w.to_f64(), SMALL_H / h.to_f64()))
+    let (sw, sh) = (std.num.max((w.to_f64() * k).to_u64(), 1).to_u32(), std.num.max((h.to_f64() * k).to_u64(), 1).to_u32())
+    let small = image.resize(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px.clone() }, sw, sh) catch { _ => return }
+    d.seen = .Some(Sight { views: [store.View { frame: p.frame, x: p.x, y: p.y, w: p.w, h: p.h } for p in parts], w: sw, h: sh, px: small.pixels.clone() })
+}

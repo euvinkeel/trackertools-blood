@@ -1,0 +1,88 @@
+namespace agent
+
+priv fn way(name: str, by: str, x: f64) -> core.Command { .Add { object: core.Object { id: 0, name: name.clone(), last: 99, kind: .Point, by: by.clone(), pins: [core.Pin { frame: 0, at: core.Pose { x, y: 50.0 } }, core.Pin { frame: 99, at: core.Pose { x: x + 400.0, y: 50.0 } }] } } }
+priv fn team(cs: [core.Command]) -> Desk {
+    let p = core.Project {}
+    for c in cs { p = p.after(c, 300) ?? p }
+    Desk { path: "C:/clip.mp4", info: video.Info { width: 1920, height: 1080 }, frames: core.Frames { at: [i.to_i64() * 33_333 for i in 0..300u64] }, now: p, me: Me { id: "me", name: "Claude", was: ["Claude"] } }
+}
+priv fn car(name: str, frame: u64) -> core.Command { .Subject { subject: core.Subject { id: 0, name: name.clone() }, notes: [core.Note { id: 0, frame, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "here" }] } }
+priv fn here(name: str) -> store.Guest { store.Guest { id: name.clone(), name: name.clone() } }
+
+test "next hands out the free subject that is closest, and never one that someone here has" {
+    let d = team([car("Near", 10), car("Far", 200), car("Farther", 250)])
+    let id = d.now.subjects[0].id
+    d.now.subjects[0].taken = "Codex"
+    d.me.frame = .Some(260)
+    assert d.next_one([here("Codex")])?.contains("1 more free, 1 taken by others, 0 done")
+    assert d.now.subjects[2].taken == "Claude" && d.goal() == .Some(d.now.subjects[2].id)
+    // One at a time.
+    assert (try d.next_one([here("Codex")])) is .Err(_)
+    d.now.subjects[2].done = true
+    let _ = d.next_one([here("Codex")])?
+    assert d.now.subjects[1].taken == "Claude"
+    d.now.subjects[1].done = true
+    assert d.next_one([here("Codex")])?.starts_with("No subject is free")
+    // Codex left without finishing.
+    let _ = d.next_one([])?
+    assert d.goal() == .Some(id)
+}
+
+test "two things on the same way are noticed once, and things of one subject or far apart never" {
+    let d = team([way("Theirs", "Codex", 100.0), way("Mine", "Claude", 104.0), way("Else", "Codex", 700.0)])
+    let was = d.now.clone()
+    assert d.near_by(was) == ""
+    was.objects[1].pins[0].at.x = 300.0
+    let t = d.near_by(was)
+    assert t.contains("Theirs") && t.contains("by Codex") && t.contains("theirs was first") && !t.contains("Else")
+    assert d.near_by(was) == ""
+    d.me.near = []
+    d.now = d.now.after(.Subject { subject: core.Subject { id: 0, name: "Car", uses: [d.now.objects[0].id, d.now.objects[1].id] }, notes: [] }, 300) ?? d.now.clone()
+    assert d.near_by(was) == ""
+}
+
+test "the last look shows the middle of the longest gaps" {
+    let d = team([way("Mine", "Claude", 100.0)])
+    let o = d.now.objects[0].clone()
+    o.pins = [core.Pin { frame: f, at: core.Pose {} } for f in [0u64, 1, 2, 3, 60, 61, 99]]
+    let fs = telling(o, 16)
+    assert fs.contains(31) && fs.contains(80) && fs.len() <= 16 && fs[0] == 0 && fs[fs.len() - 1] == 99
+    for i in 1..fs.len() { assert fs[i] > fs[i - 1] }
+}
+
+test "a finished subject can be sent back, with words for whoever takes it next" {
+    let d = team([car("Car", 10)])
+    let id = d.now.subjects[0].id
+    let no: fn(str) -> About = { why => About { subject: .Some(1), back: .Some(why.clone()) } }
+    let back = no("Slips off at 40 to 50")
+    back.subject = .Some(id)
+    assert (try d.about_subject(back, [])) is .Err(_)
+    d.now.subjects[0].done = true
+    d.now.subjects[0].taken = "Codex"
+    assert d.about_subject(back, [here("Codex")])?.contains("Codex did it")
+    assert !d.now.subjects[0].done && d.now.subjects[0].taken == "" && d.subjects([]).contains("Sent back by Claude: Slips off at 40 to 50")
+}
+
+test "a message reaches everyone else once, or only the one it is for" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let (a, b, c) = (team([]), team([]), team([]))
+        a.shop.dir = temp.path().replace("\\", "/")
+        b.shop.dir = a.shop.dir.clone()
+        c.shop.dir = a.shop.dir.clone()
+        b.me = Me { id: "b" }
+        c.me = Me { id: "c" }
+        a.me = Me { id: "a" }
+        a.arrive()
+        b.arrive()
+        c.arrive()
+        assert b.hear() == TOGETHER && a.hear() == TOGETHER && c.hear() == TOGETHER
+        let _ = a.speak(Saying { text: "I do the left side" })?
+        assert b.hear() == "Agent says: I do the left side" && b.hear() == "" && a.hear() == ""
+        let _ = c.hear()
+        let _ = b.speak(Saying { text: "ok", to: .Some("agent") })?
+        assert a.hear() == "Agent 2 says to you: ok" && c.hear() == ""
+        assert (try b.speak(Saying { text: "ok", to: .Some("Nobody") })) is .Err(_)
+    }
+}

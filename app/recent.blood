@@ -3,7 +3,7 @@ namespace app
 
 /// How many are shown, each with a slot for its picture on the graphics card.
 priv const LATELY: u64 = 12
-priv const FACES: u32 = 49u32
+priv const FACES: u32 = 48u32
 /// A card's width, its picture's height, and all of its height.
 priv const CARD: f64 = 232.0
 priv const FACE: f64 = 130.0

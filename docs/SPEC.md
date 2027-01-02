@@ -360,11 +360,13 @@ tt pin   clip.ttp --object car --frame 240 --at 812,440
 tt track clip.ttp --object car
 ```
 
-**What was built.** `tt-mcp` offers the same work as 19 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
+**What was built.** `tt-mcp` offers the same work as 21 tools to any AI agent, over MCP. It works on the same project as the window, at the same time.
 
 **Working together.** You and several agents can be in one project. Everything here goes through the project's folder, there is no server.
 
 - **Who is here.** Each agent writes what it is at into `with/` in the project's folder. The window shows it at the top, on the picture and on the timeline. An agent that is ended is gone at once: it holds a lock on a file as long as it lives.
+- **Watching them.** `app/team` draws it. An agent's file says its model, since when it is here, and which parts of which frames it looked at last; a small copy of that picture lies beside it. The timeline has a line for each, the picture shows the part as a finder, a click on a name goes along, and the pane Agents has all of it. Nothing waits for that: pins come in as fast as they are made.
+- **Who does what.** The app keeps the order, so the agents needn't talk about it. `next` hands out the free subject closest to where the agent is, under the project's lock. The first `done` shows the thing in the middle of up to 16 tiles, from the longest ways between two pins; the second finishes it. Something made on top of another one's, on more than half of the frames they share, is told once. `say` passes on a short message: a file in `with/said`, for half an hour. `subject` with `back` sends a finished one back.
 - **Changes meet.** Each one's changes are merged into what the others saved, object by object, pin by pin. If two change the same pin, the later one counts.
 - **Everyone's own undo.** Undo takes back your own last change. What others did in the meantime stays. To take back something an agent did, use Take back on its card.
 - **Subjects and their annotations.** A subject is what is being tracked, whatever it is: "End of the binoculars", "Player". It has a name and no place of its own. Its annotation is all that is known about it: notes (a box on a frame, with words), and references to anything in the project, such as a rough sketch that says about where it is. While a subject is open, what you make joins it. "Copy prompt" gives a text to paste into any chat. It is short, because the agent reads the annotation itself, as it is at that moment, pictures included. An agent takes on a whole subject, puts what it makes into it, and marks it done with one sentence.

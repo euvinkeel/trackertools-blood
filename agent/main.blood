@@ -1,7 +1,7 @@
 namespace agent
 
 /// What an agent is told about the program before anything else. WHICH stands for the above.
-priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. If anything isn't installed yet, setup tells, and installs it. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWHICH\n\nAfter adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong. Never say it worked before you looked.\n\nThe owner says what to track with subjects, such as End of the binoculars. A subject holds notes (a box on a frame, and words) and things that already show where it is, often a sketch. Read one with the tool subject, which also shows pictures; take it, so that nobody else does it too; track it; check it with look; mark it done with a short sentence for the owner. What you add goes into the subject you took. A sketch was made by hand while the video played: it says roughly where and when, not exactly. Leave it as it is, and track the subject as an object of its own.\n\nIn a long video the owner marks the moments that matter as named ranges, such as Clip 1, frames 720 to 1860. Work on those and leave the rest. What you add by hand goes on those frames too: give first and last. A subject or a note can be limited to some of them, as in only frames 120-340 (@intro): then you work on it there and nowhere else.\n\nEverything has an @name, such as @eye or @intro. The owner's words use them, and you can give one wherever a number is asked for.\n\nYou may not be alone. The owner and other agents can work in the same project at the same time, and status tells who is here, what they are at, and who made what. Change only what you made or were asked to change; if something else has to be touched, say so. Two subagents that share one connection also share the open video and undo, so give each a connection of its own."
+priv const ABOUT: str = "trackertools finds out where things are in a video, frame by frame. If anything isn't installed yet, setup tells, and installs it. Open a video with open_video, look at frames with look, then add objects and read where they are with path. The project is the one the owner sees in the trackertools window, also while it is open. If the owner works on a project file (Name.trackertools), open that instead of the video.\n\nEverywhere: places and sizes are pixels of the original video, from its top left corner, x to the right and y down; look has rulers with these numbers. Frames count from 0. Angles are degrees, clockwise. A box is [left, top, right, bottom].\n\nWHICH\n\nAfter adding paint or a pattern, wait with status, then check the result with look on several frames, and correct it where it is wrong. Never say it worked before you looked.\n\nThe owner says what to track with subjects, such as End of the binoculars. A subject holds notes (a box on a frame, and words) and things that already show where it is, often a sketch. Read one with the tool subject, which also shows pictures; take it, so that nobody else does it too; track it; check it with look; mark it done with a short sentence for the owner. What you add goes into the subject you took. A sketch was made by hand while the video played: it says roughly where and when, not exactly. Leave it as it is, and track the subject as an object of its own.\n\nIn a long video the owner marks the moments that matter as named ranges, such as Clip 1, frames 720 to 1860. Work on those and leave the rest. What you add by hand goes on those frames too: give first and last. A subject or a note can be limited to some of them, as in only frames 120-340 (@intro): then you work on it there and nowhere else.\n\nEverything has an @name, such as @eye or @intro. The owner's words use them, and you can give one wherever a number is asked for.\n\nYou may not be alone. The owner and other agents can work in the same project at the same time, and status tells who is here, what they are at, and who made what. Change only what you made or were asked to change; if something else has to be touched, say so. Two subagents that share one connection also share the open video and undo, so give each a connection of its own. next hands out the subjects: each agent asks it for one, tracks it, and asks again."
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
@@ -65,7 +65,8 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
                         if call.meta.client_info is .Some(c) { desk.me.client = c.name.clone() }
                         match move open(call, desk, found(root)) {
                             .Failed { why } => { let _ = session.reply_tool(call.id, mcp.Tool.Result.error(why)) }
-                            .Same { wish } => {
+                            .Same { wish, model } => {
+                                if !model.is_empty() { desk.me.model = model }
                                 if wish != desk.me.wish && !wish.is_empty() { desk.rename(wish, board, mark) }
                                 let _ = session.reply_tool(call.id, desk.call(call, board, mark, reel, tools))
                             }
@@ -100,9 +101,9 @@ priv fn watch(dir: str, mark: std.sync.Mutex<store.Mark>, board: std.sync.Mutex<
     }
 }
 
-enum Opening { Failed { why: str }, Same { wish: str }, Opened { desk: Desk } }
+enum Opening { Failed { why: str }, Same { wish: str, model: str }, Opened { desk: Desk } }
 
-@derive(std.Json) @std.Json(deny_unknown_fields) struct File { path: str, project: Option<std.json.Value> = .None, name: Option<str> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct File { path: str, project: Option<std.json.Value> = .None, name: Option<str> = .None, model: Option<str> = .None }
 
 /// Which of a video's projects `want` is: its name, or its number.
 fn pick(all: [store.Sister], want: str) -> u64 fails { No } {
@@ -120,6 +121,7 @@ priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening need
     let a: File = call.decode<File>() catch { bad => return .Failed { why: bad.format() } }
     let root = old.root.clone()
     let wish = short(a.name ?? "", NAME)
+    let model = short(a.model ?? "", NAME)
     let path = a.path.replace("\\", "/")
     let file = if store.is_file(path) { path.clone() } else { "" }
     if !file.is_empty() {
@@ -136,7 +138,7 @@ priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening need
         let said = match want { .Str { value } => std.text.trim(value), _ => std.json.encode(want) }
         n = try { pick(store.sisters(root, path), said)? } catch { No.No { why } => return .Failed { why } }
     }
-    if path == old.path && store.same_file(file, old.shop.file) && n == old.shop.n { return .Same { wish } }
+    if path == old.path && store.same_file(file, old.shop.file) && n == old.shop.n { return .Same { wish, model } }
     if tools.ffmpeg.is_empty() { return .Failed { why: "FFmpeg isn't installed on this computer. Call setup with install to get it." } }
     if !video.there(path) { return .Failed { why: "There is no file $path. Give the whole path." } }
     let .Some(info) = (video.probe(tools, path) { false }) else { return .Failed { why: "$path isn't a video FFmpeg can read." } }
@@ -145,6 +147,11 @@ priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening need
     let (shop, project, trouble) = if file.is_empty() { store.Store.open_one(root, path, n, wall, "-agent") } else { store.Store.open_file(root, file, path, wall, "-agent") }
     let me = old.me.clone()
     if !wish.is_empty() { me.wish = wish }
+    if !model.is_empty() { me.model = model }
+    me.views = []
+    me.looked = 0
+    me.near = []
+    me.checked = []
     me.did = "Opened the project"
     me.object = .None
     me.frame = .None

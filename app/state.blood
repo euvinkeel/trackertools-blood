@@ -445,7 +445,7 @@ fn App.act(mut a: App, move msg: Msg) {
     // The card about the app holds everything else back.
     match msg {
         .About { to } => { if a.idle() { a.about = to }; return }
-        .Escape => if !(a.about is .Shut) { a.about = .Shut; return } else if a.around.card { a.around.card = false; return }
+        .Escape => if !(a.about is .Shut) { a.about = .Shut; return } else if a.around.card { a.around.card = false; return } else if a.around.after is .Some(_) { a.unfollow(true); return }
         .Kit { what: .Renew } | .Kit { what: .Restart } => {}
         _ => if !(a.about is .Shut) { return }
     }
@@ -464,6 +464,7 @@ fn App.act(mut a: App, move msg: Msg) {
     a.note_before(msg)
     a.mention_before(msg)
     a.card_before(msg)
+    a.follow_before(msg)
     match msg { .Move { .. } | .Let | .Drag { .. } | .Drop | .Look { .. } | .Zoom { .. } | .Pan { .. } | .Roll { .. } | .Pane { .. } | .Slide { .. } | .List { .. } | .Track { .. } | .Subject { what: .Roll { .. } } | .Subject { what: .At { .. } } | .Subject { what: .Gone } | .Reveal => {}, _ => a.note = "" }
     // Until the mouse lets go, nothing takes away what it holds.
     if !a.idle() { match msg { .Into | .Up | .Within { .. } | .Undo | .Redo | .Delete | .Mend { .. } => return, .Use { .. } | .Drive | .Media => if a.turning is .Some(_) { return }, _ => {} } }

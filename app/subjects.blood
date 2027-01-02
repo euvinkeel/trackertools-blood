@@ -198,11 +198,17 @@ priv fn and_so(all: [str]) -> str {
     out
 }
 
+/// The project as an agent is told to open it.
+fn App.opening(a: App) -> str {
+    let file = if a.doc.file.is_empty() { a.h_.now.video.clone() } else { a.doc.file.clone() }
+    let which = if !a.doc.file.is_empty() { "" } else if !a.h_.now.name.is_empty() { " (project \"${a.h_.now.name}\")" } else if a.binder.n > 0 && (a.binder.many || a.binder.n > 1) { " (project ${a.binder.n})" } else { "" }
+    "\"$file\"$which"
+}
+
 /// What an agent that knows nothing needs to be told to do subject `k`. The rest it reads there.
 pub fn App.prompt(a: App, k: u64) -> str {
     let s = a.h_.now.subjects[k].clone()
-    let file = if a.doc.file.is_empty() { a.h_.now.video.clone() } else { a.doc.file.clone() }
-    let which = if !a.doc.file.is_empty() { "" } else if !a.h_.now.name.is_empty() { " (project \"${a.h_.now.name}\")" } else if a.binder.n > 0 && (a.binder.many || a.binder.n > 1) { " (project ${a.binder.n})" } else { "" }
+    let open = a.opening()
     let holds: Vec<str> = []
     let notes = a.h_.now.notes_of(s.id).len()
     if notes > 0 { holds.push(if notes == 1 { "1 note" } else { "$notes notes" }) }
@@ -216,7 +222,7 @@ pub fn App.prompt(a: App, k: u64) -> str {
     let none = a.h_.now.in_ is .None && a.h_.now.out is .None
     let only: Vec<str> = [if r.first == r.last { "${r.first} (${a.h_.now.handle(r.id)})" } else { "${r.first} to ${r.last} (${a.h_.now.handle(r.id)})" } for r in a.h_.now.limits(s.id)]
     let range = if !only.is_empty() { " Only frames ${and_so(only)} matter to me for this: work there and nowhere else." } else if !all.is_empty() && (none || a.h_.now.range_now() is .Some(_)) { " Only ${if all.len() == 1 { "this range matters" } else { "these ranges matter" }} to me: ${and_so(all)}." } else if none || a.h_.now.range_now() is .Some(_) { "" } else { " Only frames $first to $last matter to me." }
-    "Track \"${s.name}\" for me with the trackertools MCP tools. Open \"$file\"$which with open_video, then call subject with subject: ${s.id} to read my annotation$has. Take it and track it as its own object. You are on this for your eyes and your judgement: look closely at enlarged frames, question what the automatic trackers say, and where they are wrong, put it right by hand. Where it is hidden or out of the picture, work out where it must be when that makes sense, and mark those places as guesses. Check it with look, and mark it done with one sentence for me.$range${if a.mcp.is_empty() { "" } else { " If you don't have these tools, run \"${a.mcp.replace("/", "\\")}\" --help first: it says how to get them." }} I am working in the same project, so leave my other things alone."
+    "Track \"${s.name}\" for me with the trackertools MCP tools. Open $open with open_video, then call subject with subject: ${s.id} to read my annotation$has. Take it and track it as its own object. You are on this for your eyes and your judgement: look closely at enlarged frames, question what the automatic trackers say, and where they are wrong, put it right by hand. Where it is hidden or out of the picture, work out where it must be when that makes sense, and mark those places as guesses. Check it with look, and mark it done with one sentence for me.$range${if a.mcp.is_empty() { "" } else { " If you don't have these tools, run \"${a.mcp.replace("/", "\\")}\" --help first: it says how to get them." }} I am working in the same project, so leave my other things alone."
 }
 
 priv fn cross(mut c: ui.canvas.Ctx, x: f64, y: f64, r: f64, ink: ui.Color) { let st = ui.canvas.StrokeStyle { width: 1.4, ink, caps: ui.CAP_ROUND }; c.line(pt(x - r, y - r), pt(x + r, y + r), st); c.line(pt(x - r, y + r), pt(x + r, y - r), st) }

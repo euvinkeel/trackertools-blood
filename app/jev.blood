@@ -6,7 +6,7 @@ namespace app
 /// The most looks Jev gets.
 pub const FEW: u64 = 5
 /// The slots their pictures have on the graphics card.
-priv const FEW_AT: u32 = 61u32
+priv const FEW_AT: u32 = 60u32
 
 /// What a button or a field of Jev's settings does.
 pub enum Query {

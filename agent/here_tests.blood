@@ -27,7 +27,11 @@ test "what the owner reads about a call" {
     assert say("delete", r#"{"object":1}"#, p, p.after(.Remove { id: 1 }, 300) ?? p) == "Deleting Bunny / Deleted Bunny"
     assert say("change", r#"{"object":1,"name":"Hare"}"#, p, p.after(.Rename { id: 1, name: "Hare" }, 300) ?? p) == "Changing Bunny / Renamed Bunny to Hare"
     assert say("status", "{}", p, p) == " / " && say("pin", "nonsense", p, p).len() > 0
-    assert say("subject", r#"{"subject":3}"#, p, p) == "Reading about Cat / Read about Cat" && say("subject", r#"{"subject":3,"take":true}"#, p, p) == "Taking on Cat / Working on Cat" && say("subject", r#"{"subject":3,"done":true,"say":"x"}"#, p, p) == "Finishing Cat / Finished Cat"
+    assert say("subject", r#"{"subject":3}"#, p, p) == "Reading about Cat / Read about Cat" && say("subject", r#"{"subject":3,"take":true}"#, p, p) == "Taking on Cat / Working on Cat" && say("subject", r#"{"subject":3,"done":true,"say":"x"}"#, p, p) == "Finishing Cat / Checked Cat"
+    let over = p.after(.Resubject { subject: core.Subject { done: true, ..p.subjects[0].clone() } }, 300) ?? p
+    assert say("subject", r#"{"subject":3,"done":true,"say":"x"}"#, p, over) == "Finishing Cat / Finished Cat" && say("subject", r#"{"subject":3,"back":"x"}"#, over, p) == "Sending Cat back / Sent Cat back"
+    let mine = p.after(.Resubject { subject: core.Subject { taken: "Claude", ..p.subjects[0].clone() } }, 300) ?? p
+    assert say("next", "{}", p, mine) == "Looking for the next subject / Took on Cat" && say("next", "{}", p, p) == "Looking for the next subject / Found no free subject"
     assert deed("subject", r#"{"subject":3,"note":{"frame":7,"box":[1,2,3,4],"text":"?"}}"#, p, p) == (Deed { at: "Leaving a note about Cat", did: "Left a note about Cat", frame: .Some(7) })
     assert deed("add_manual", r#"{"subject":null,"pins":[{"frame":3,"x":1,"y":1}]}"#, p, bird).object == .Some(5)
 }
@@ -85,7 +89,11 @@ test "what an agent makes goes into the subject it took, or the one it names" {
     // When to use which tool is told once.
     assert d.me.advised && d.advice() == ""
     assert own != 3 && uses(d, own).len() == 1 && d.now.subjects[1].about == "For later"
-    let _ = d.about_subject(About { subject: .Some(own), done: .Some(true), say: .Some("Done.") }, [])?
+    // It looks at its paths once more before it is done, and again only if they changed.
+    let say: fn(u64) -> About = { id => About { subject: .Some(id), done: .Some(true), say: .Some("Done.") } }
+    assert d.about_subject(say(own), [])?.contains("isn't done yet") && d.prove == .Some(own) && !d.now.subjects[1].done
+    d.me.checked.push((own, std.json.encode(d.works(d.now.subjects[1]))))
+    let _ = d.about_subject(say(own), [])?
     assert d.goal() == .Some(3)
     assert (try d.find(3)) is .Err(_)
 }

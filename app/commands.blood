@@ -78,6 +78,8 @@ pub fn commands() -> Vec<Command> {
     com(mut all, "window.find", "Find anything", "command palette, search, commands", "Window", "Ctrl+K F1", .Find { what: .Palette })
     com(mut all, "window.settings", "Settings", "preferences, options, shortcuts, keys", "Window", "Ctrl+,", .Find { what: .Settings })
     for p in PANES { if p.0 != SETTINGS && p.0 != EXPORT { com(mut all, "pane.${p.1.lower()}", "Show or hide ${p.1}", "${p.2}, panel, pane", "Window", "", .Pane { what: .Toggle { id: p.0 } }) } }
+    com(mut all, "agents.team", "Copy prompt for more agents", "team, next, invite, multiplayer, divide work", "Objects Window", "", .Guest { what: .Team })
+    com(mut all, "agents.checker", "Copy prompt for a checker", "supervisor, review, verify, quality", "Objects Window", "", .Guest { what: .Checker })
     com(mut all, "window.only", "Only the picture", "hide panels, full screen, focus, distraction free", "Window", "F", .Pane { what: .Only })
     com(mut all, "window.usual", "Put all panes back", "reset layout, default layout, docks, panels, workspace", "Window", "", .Pane { what: .Usual })
     com(mut all, "window.setup", "Set up FFmpeg, CoTracker and agents", "install, download, mcp, connect, claude", "Window Files", "", .Kit { what: .Show })
@@ -140,7 +142,7 @@ pub fn App.key_of(a: App, id: str) -> str { let all = a.keys.of(id); if all.is_e
 pub fn App.lacks(a: App, msg: Msg) -> str {
     let none = a.on is .None
     match msg {
-        .Open | .Home | .About { .. } | .Kit { .. } | .Pane { .. } | .Mute | .Updates | .Drive | .Speed { .. } | .Find { .. } => ""
+        .Open | .Home | .About { .. } | .Kit { .. } | .Pane { .. } | .Mute | .Updates | .Guest { .. } | .Drive | .Speed { .. } | .Find { .. } => ""
         _ => if a.frames.len() == 0 { "Open a video first" } else { match msg {
             .Copy | .Save | .Premiere | .Into | .Free | .Unpin => if none { "Select something first" } else { "" }
             .Along { .. } => if a.painted() is .None { "Select something painted first" } else { "" }
