@@ -1,0 +1,50 @@
+/// Several agents on one connection. Many programs give their subagents the connection of the agent that started them, so all calls come in on one line. Each says who it is with `me`, and has a name, a subject, an undo and a place in the owner's window of its own, as if it had come by itself.
+namespace agent
+
+/// An agent on this connection that isn't the one calling right now.
+pub struct Mate { pub me: Me, pub steps: Vec<(core.Project, core.Project)> = [] }
+
+/// Who a call says it is from, and its arguments without that.
+fn from_whom(raw: str) -> (str, str) {
+    if !raw.contains("\"me\"") { return ("", raw.clone()) }
+    let .Object { keys, values } = (std.json.decode<std.json.Value>(raw) catch { std.json.Bad { .. } => .Null }) else { return ("", raw.clone()) }
+    let who = ""
+    let rest: Vec<str> = []
+    for i in 0..keys.len() {
+        if keys[i] == "me" { if values[i] is .Str { value } { who = short(value, NAME) } } else { rest.push("${std.json.encode(keys[i])}:${std.json.encode(values[i])}") }
+    }
+    (who, "{${joined(rest, ",")}}")
+}
+
+priv fn same(a: str, b: str) -> bool { !a.is_empty() && std.text.eq_ignore_ascii_case(a, b) }
+
+/// Makes the one called `who` the one that is calling. By the name the owner sees, or else by the one it asked for.
+fn Desk.turn(mut d: Desk, who: str) -> bool {
+    if same(d.me.name, who) { return true }
+    for i in 0..d.crew.len() { if same(d.crew[i].me.name, who) { d.swap(i); return true } }
+    if same(d.me.wish, who) { return true }
+    for i in 0..d.crew.len() { if same(d.crew[i].me.wish, who) { d.swap(i); return true } }
+    false
+}
+priv fn Desk.swap(mut d: Desk, i: u64) {
+    std.mem.swap(mut d.me, mut d.crew[i].me)
+    std.mem.swap(mut d.steps, mut d.crew[i].steps)
+}
+
+/// Another agent comes in on the same connection and is the one calling now.
+fn Desk.join(mut d: Desk, id: str, wish: str) {
+    let old = std.mem.replace(mut d.me, Me { id: id.clone(), client: d.me.client.clone(), wish: wish.clone(), did: "Opened the project" })
+    d.crew.push(Mate { me: move old, steps: std.mem.replace(mut d.steps, []) })
+}
+
+/// Finds out whose call it is. With one agent on the connection that needs no words.
+fn Desk.caller(mut d: Desk, who: str) fails { No } {
+    if who.is_empty() && d.crew.is_empty() || d.path.is_empty() || !who.is_empty() && d.turn(who) { return }
+    let names = [m.me.name.clone() for m in d.crew]
+    names.push(d.me.name.clone())
+    names.sort()
+    fail No.No { why: if who.is_empty() { "${names.len()} agents share this connection: ${joined(names, ", ")}. Say with every call which of them you are, such as \"me\": \"${names[0]}\". Nothing was done." } else { "Nobody called $who is on this connection. Here are: ${joined(names, ", ")}. If you are none of them, call open_video with your name first. Nothing was done." } }
+}
+
+/// Said to an agent that shares its connection when it opens the project.
+fn Desk.shares(d: Desk) -> str { if d.crew.is_empty() { "" } else { "You share this connection with other agents. Give \"me\": \"${d.me.name}\" with every call, so that what you do counts as yours." } }

@@ -3,6 +3,12 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.33, 2027-01-01
+
+- Ordinary subagents work now, also if they share one connection to trackertools. Each gives its name, and has its own subject, its own line in the window, and its own undo. Nobody needs a folder or a session of its own any more.
+- "New project with this video", in the menu under the project's name: a new, empty project on the same video. The one you had open stays as it is.
+- The project prompt says nothing any more about how subagents have to be started. Any kind works.
+
 ## 0.32, 2027-01-01
 
 - The project prompt is shorter. It begins with what to do if you tell an agent to spawn others: as many as you say, without a limit of its own. Agents that do the tracking follow the rest.

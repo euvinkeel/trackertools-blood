@@ -108,3 +108,23 @@ test "what the owner says about the whole project is told, and nothing when ther
     let t = d.whole()
     assert t.contains("whichever subject you do:\n  A race in Roblox.\n  Only cars that drive") && t.contains("@Near") && t.len() > d.now.about.len() + 90
 }
+
+test "several agents on one connection: each call is from the one it names, with its own subject and undo" {
+    assert from_whom("{\"me\":\"Gale\",\"object\":4}") == ("Gale", "{\"object\":4}") && from_whom("{\"object\":4}") == ("", "{\"object\":4}")
+    let d = team([car("One", 10), car("Two", 200)])
+    d.caller("")?
+    d.me.wish = "Claude"
+    let _ = d.next_one([])?
+    d.steps.push((d.now.clone(), d.now.clone()))
+    d.join("two", "Gale")
+    d.me.name = "Gale"
+    assert d.steps.is_empty() && d.goal() == .None && d.shares().contains("\"me\": \"Gale\"")
+    let _ = d.next_one([here("Claude")])?
+    assert d.now.subjects[0].taken == "Claude" && d.now.subjects[1].taken == "Gale"
+    // Whoever doesn't say who it is, or says it wrong, changes nothing.
+    assert (try d.caller("")) is .Err(_) && (try d.caller("Echo")) is .Err(_) && d.me.id == "two"
+    d.caller("claude")?
+    assert d.me.id == "me" && d.steps.len() == 1 && d.goal() == .Some(d.now.subjects[0].id)
+    d.caller("Gale")?
+    assert d.me.id == "two" && d.crew.len() == 1 && d.goal() == .Some(d.now.subjects[1].id)
+}

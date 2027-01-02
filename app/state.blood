@@ -74,7 +74,7 @@ pub enum Msg {
 }
 
 /// Work only the window's loop can do.
-@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Renew, Restart, Join { i: u64 }, Words, Begin, Tell, Fresh, Film, Rename, Clipped, Paste }
+@derive(Copy, Eq) pub enum Ask { Open, Where, Export, Keep, KeepAs, Parcel, Home, Go, Media, Reopen, Settings, Panes, Retry, Copy, Save, Premiere, Reveal, Extra, Key, Keys, Get { film: bool, dots: bool }, Renew, Restart, Join { i: u64 }, Words, Begin, Tell, Fresh, Again, Film, Rename, Clipped, Paste }
 
 /// What the held mouse button is doing.
 @derive(Copy, Eq) pub enum Grab {

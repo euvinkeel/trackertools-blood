@@ -10,7 +10,7 @@ The server is `tt-mcp.exe` in this folder. It talks over stdio and takes no argu
 - Codex, by hand: `codex mcp add trackertools -- "<this folder>\tt-mcp.exe"`
 - Claude Code: `claude mcp add trackertools -s user -- "<this folder>\tt-mcp.exe"`
 - Antigravity, by hand: `%USERPROFILE%\.gemini\config\mcp_config.json`, under `mcpServers`: `"trackertools": { "command": "<this folder>\\tt-mcp.exe", "args": [] }`
-- OpenCode, by hand: `opencode mcp add --global trackertools -- "<this folder>\tt-mcp.exe"`. Its sessions in the same folder share one connection and count as one agent here. Several that work at once each need a folder of their own.
+- OpenCode, by hand: `opencode mcp add --global trackertools -- "<this folder>\tt-mcp.exe"`.
 
 Reload your servers, or start again.
 
@@ -61,7 +61,7 @@ Save time: write pins short, many in one call, and put steps you already know in
 - `status` tells who else is here, what they are at, and who made what.
 - Change only what you made or were asked to change. If something else has to be touched, say so to your owner.
 - `undo` takes back your own last change. What your owner and other agents changed stays.
-- Two subagents that share one connection also share the open video and `undo`. Give each a connection of its own.
+- Subagents may share one connection. Each calls `open_video` with a name of its own first, and then gives that name as `me` with every call. Then each has its own subject and its own `undo`. All on one connection work on the same project.
 - Is something done, but your owner added to it or wants more? Take it again.
 - Only your owner renames and deletes subjects. With a `name` and no number, `subject` makes a new one for you.
 

@@ -22,7 +22,7 @@ pub fn main() -> u8 {
             let session = mcp.Session.new(move config, mcp.Catalog.new(tools: hands()?)?)?
             let runner = mcp.stdio.Runner.new()
             let desk = Desk { root: root.clone() }
-            desk.me.id = try { std.enc.hex_str(std.sys.Random.bytes(8)?) } catch { std.os.Errno { .. } => "${std.sys.Clock.wall().ns}" }
+            desk.me.id = new_id()
             let owed: Option<mcp.CallId> = .None
             scope {
                 let t = fork { kit.run(box, place) }
@@ -38,17 +38,21 @@ pub fn main() -> u8 {
     }
 }
 
+/// For an agent, as long as it is here.
+priv fn new_id() -> str needs { std.sys.Clock, std.sys.Random } { try { std.enc.hex_str(std.sys.Random.bytes(8)?) } catch { std.os.Errno { .. } => "${std.sys.Clock.wall().ns}" } }
+
 priv fn found(root: str) -> video.Tools needs { std.sys.Env, std.sys.Fs } { video.find_tools(root) ?? video.Tools { ffmpeg: "", ffprobe: "" } }
 
 /// One open video, from opening it until another is opened or the agent leaves. `owed`: the call that opened it and waits for its answer.
-priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: Desk, owed: Option<mcp.CallId>, tools: video.Tools, root: str, brain: track.Home, box: std.sync.Mutex<kit.Board>) -> Option<(Desk, mcp.CallId)> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: Desk, owed: Option<mcp.CallId>, tools: video.Tools, root: str, brain: track.Home, box: std.sync.Mutex<kit.Board>) -> Option<(Desk, mcp.CallId)> needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     let none = desk.path.is_empty()
     let reel = std.sync.Mutex.new(video.Reel { path: desk.path.clone(), dir: "", info: desk.info, frames: desk.frames.clone(), stop: none })
     let board = std.sync.Mutex.new(track.Board { dir: "${desk.shop.dir}/traces", stop: none })
     let mark = std.sync.Mutex.new(desk.shop.mark)
     let dir = desk.shop.dir.clone()
     let next: Option<(Desk, mcp.CallId)> = .None
-    let here = store.hold(dir, desk.me.id)
+    let here: Vec<std.sys.Fs.Lock> = []
+    if store.hold(dir, desk.me.id) is .Some(l) { here.push(move l) }
     scope {
         let t1 = fork { track.run(board, reel, tools, brain) }
         let t2 = fork { track.seek(board, reel, tools) }
@@ -60,19 +64,34 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
             match move event {
                 .None => break
                 .Some(.CallTool(call)) => {
+                    let (who, args) = from_whom(call.arguments_raw)
+                    call.arguments_raw = args
                     if call.name == "setup" { let _ = session.reply_tool(call.id, set_up(call, box, root)) }
                     else if call.name == "open_video" {
                         if call.meta.client_info is .Some(c) { desk.me.client = c.name.clone() }
                         match move open(call, desk, found(root)) {
                             .Failed { why } => { let _ = session.reply_tool(call.id, mcp.Tool.Result.error(why)) }
                             .Same { wish, model } => {
+                                // Another name on the same connection is another agent, unless the one here has none yet.
+                                let name = if wish.is_empty() { who.clone() } else { wish }
+                                if !name.is_empty() && !desk.turn(name) {
+                                    if desk.me.wish.is_empty() { desk.rename(name, board, mark) } else {
+                                        desk.join(new_id(), name)
+                                        desk.arrive()
+                                        if store.hold(dir, desk.me.id) is .Some(l) { here.push(move l) }
+                                    }
+                                }
                                 if !model.is_empty() { desk.me.model = model }
-                                if wish != desk.me.wish && !wish.is_empty() { desk.rename(wish, board, mark) }
-                                let _ = session.reply_tool(call.id, desk.call(call, board, mark, reel, tools))
+                                let r = desk.call(call, board, mark, reel, tools)
+                                if !desk.crew.is_empty() { r.content.push(.Text(desk.shares())); if !desk.me.advised { r.content.push(.Text(desk.advice())) } }
+                                let _ = session.reply_tool(call.id, r)
                             }
                             .Opened { desk: d } => { d.arrive(); next = .Some((move d, call.id)); break }
                         }
-                    } else { let _ = session.reply_tool(call.id, desk.call(call, board, mark, reel, tools)) }
+                    } else {
+                        let r = try { desk.caller(who)?; desk.call(call, board, mark, reel, tools) } catch { No.No { why } => mcp.Tool.Result.error(why) }
+                        let _ = session.reply_tool(call.id, r)
+                    }
                 }
                 .Some(.Initialized { client, .. }) => { desk.me.client = client.name.clone() }
                 _ => {}
@@ -82,8 +101,9 @@ priv fn visit(mut session: mcp.Session, mut runner: mcp.stdio.Runner, mut desk: 
         board.with { mut b => b.stop = true }
         t1.join_ok(); t2.join_ok(); t3.join_ok()
     }
-    if move here is .Some(l) { std.sys.Fs.Lock.release(move l) }
+    for l in move here { std.sys.Fs.Lock.release(move l) }
     store.sign_out(desk.shop.dir, desk.me.id)
+    for m in desk.crew { store.sign_out(desk.shop.dir, m.me.id) }
     desk.send()
     let _ = std.sync.Mutex.into_inner(move reel)
     let _ = std.sync.Mutex.into_inner(move board)
@@ -117,7 +137,7 @@ fn pick(all: [store.OnVideo], want: str) -> store.OnVideo fails { No } {
 }
 
 /// Reads what the video is, and its project. `old`: what is open already.
-priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let a: File = call.decode<File>() catch { bad => return .Failed { why: bad.format() } }
     let root = old.root.clone()
     let wish = short(a.name ?? "", NAME)
@@ -157,7 +177,8 @@ priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening need
     let .Some(frames) = video.times(tools, path) else { return .Failed { why: "$path has no frames FFmpeg can read." } }
     let wall = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     let (shop, project, trouble) = store.Store.open_file(root, file, path, wall, "-agent")
-    let me = old.me.clone()
+    // Another agent on this connection, with another project.
+    let me = if wish.is_empty() || old.me.wish.is_empty() || std.text.eq_ignore_ascii_case(wish, old.me.wish) { old.me.clone() } else { Me { id: new_id(), client: old.me.client.clone() } }
     if !wish.is_empty() { me.wish = wish }
     if !model.is_empty() { me.model = model }
     me.views = []

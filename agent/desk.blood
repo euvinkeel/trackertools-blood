@@ -20,6 +20,8 @@ pub struct Desk {
     pub trouble: Option<str> = .None
     /// Who the agent is, where the app keeps its things.
     pub me: Me = Me {}
+    /// The others on the same connection.
+    pub crew: Vec<Mate> = []
     pub root: str = ""
     /// The subject the agent took without having read it: the answer tells it all.
     pub tell: Option<u64> = .None

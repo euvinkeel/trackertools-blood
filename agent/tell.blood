@@ -135,12 +135,14 @@ priv fn Desk.settled(d: Desk, board: std.sync.Mutex<track.Board>, paint: bool) -
 }
 
 /// Waits until everything has been followed, or as long as asked, and tells what there is.
+/// The others on the same connection can do nothing while one waits.
+priv const SHARED: f64 = 2.0
 fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>) -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { No } {
     if call.name == "open_video" { return d.about(board) }
     let a = read<Wait>(call)?
     // Asking again is the agent's way to try again.
     board.with { mut b => if b.state is .Broken { .. } { b.state = .Resting } }
-    let end = std.sys.Clock.now() + (std.num.clamp(a.wait_seconds, 0.0, LONGEST) * 1_000_000_000.0).to_u64()
+    let end = std.sys.Clock.now() + (std.num.clamp(a.wait_seconds, 0.0, if d.crew.is_empty() { LONGEST } else { SHARED }) * 1_000_000_000.0).to_u64()
     let state = board.with { mut b => b.state.clone() }
     // Paint that can't be followed isn't worth waiting for, but patterns are.
     let signed: u64 = 0

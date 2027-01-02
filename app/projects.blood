@@ -2,7 +2,7 @@
 namespace app
 
 /// What the mouse does with it. `Menu`: the name in the toolbar was pressed, which starts at `x`. `Name`: what is typed for its name, and `Typed`: that is done.
-pub enum Titled { Menu { x: f64 }, Shut, New, File, Film, Name { text: str }, Typed, Brief, Prompt }
+pub enum Titled { Menu { x: f64 }, Shut, New, Again, File, Film, Name { text: str }, Typed, Brief, Prompt }
 
 pub struct Binder {
     pub menu: bool = false
@@ -27,6 +27,8 @@ pub fn App.project_on(mut a: App, move what: Titled) {
         .Shut | .Typed | .New => a.name_done()
         .File => { a.name_done(); a.asks.push(.KeepAs) }
         .Film => { a.name_done(); a.asks.push(.Film) }
+        // Without a video to take along it is an ordinary new one.
+        .Again => { a.name_done(); a.asks.push(if a.h_.now.video.is_empty() { .Fresh } else { .Again }) }
         .Prompt => { a.name_done(); a.noting.text = a.prompt_project(); a.asks.push(.Tell) }
         // To the words about the whole project, in the details.
         .Brief => {
@@ -131,6 +133,7 @@ priv fn project_menu(a: App, mut v: ui.View<Msg>) {
                 does(mut v, "film", if a.h_.now.video.is_empty() { "Choose a video…" } else { "Change the video…" }, "", long, .Project { what: .Film })
                 rule(mut v, "r2", long)
                 does(mut v, "new", "New project", a.key_of("file.new"), long, .Project { what: .New })
+                if !a.h_.now.video.is_empty() { does(mut v, "again", "New project with this video", a.key_of("file.again"), long, .Project { what: .Again }) }
                 does(mut v, "open", "Open…", a.key_of("file.open"), long, .Home)
                 does(mut v, "file", "Save as…", a.key_of("file.saveas"), long, .Project { what: .File })
                 does(mut v, "parcel", "Pack to send, with the video…", "", long, .Parcel)

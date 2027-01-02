@@ -272,6 +272,13 @@ fn session(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut check: Check,
                         if store.make(root, room, "", "Untitled") is .Some(file) { if store.same_file(file, a.doc.file) { a.home = false; a.note = "This project is still empty." } else { next = .Some(Going { file }); a.again = false } }
                         else { a.trouble = .Some("Can't write a new project to $room.") }
                     }
+                    .Again => {
+                        // Empty, and called after the video. The open one stays as it is.
+                        a.save(mut shop, true)
+                        let film = a.h_.now.video.clone()
+                        if store.make(root, room, film, "") is .Some(file) { if store.same_file(file, a.doc.file) { a.home = false; a.note = "This project is still empty." } else { next = .Some(Going { video: if store.there(film) { film } else { "" }, file }); a.again = false } }
+                        else { a.trouble = .Some("Can't write a new project to $room.") }
+                    }
                     .Film => {
                         let was = store.name_of(a.h_.now.video)
                         match puppet.pick("Video", win.VIDEOS, if was.is_empty() || !a.blank { "Which video?" } else { "Where is $was?" }) {

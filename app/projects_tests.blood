@@ -14,6 +14,13 @@ test "the menu under the name opens, holds the keys back, and Escape shuts it" {
     s.a.on(.Project { what: .Film })
     s.a.on(.Project { what: .File })
     assert s.a.asks == [Ask.Fresh, Ask.Film, Ask.KeepAs]
+    // The same video again, if there is one.
+    s.a.asks = []
+    s.a.h_.now.video = ""
+    s.a.on(.Project { what: .Again })
+    s.a.h_.now.video = "C:/v/clip.mp4"
+    s.a.on(.Project { what: .Again })
+    assert s.a.asks == [Ask.Fresh, Ask.Again]
 }
 
 test "the project is called after its file, whatever its video is, and another name is asked for once it is typed" {
