@@ -33,6 +33,8 @@ pub struct Me {
     /// The pairs of things it was told may be the same, and the subjects it was shown before they are done, each as its paths were.
     near: Vec<(u64, u64)> = []
     checked: Vec<(u64, str)> = []
+    /// What the owner said about the project when it last read that.
+    brief: Option<str> = .None
 }
 
 /// Longer than this, and a name is cut off.
@@ -152,6 +154,9 @@ fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>
         d.me.looked = std.sys.Clock.wall().ns
     }
     if !r.is_error() && d.now != was { let t = d.near_by(was); if !t.is_empty() { r.content.push(.Text(t)) } }
+    let knew = d.me.brief ?? was.about
+    if d.now.about != knew { let t = d.whole(); r.content.push(.Text(if t.is_empty() { "The owner took back what was said about the whole project." } else { "New from the owner. $t" })) }
+    d.me.brief = .Some(d.now.about.clone())
     let news = d.hear()
     if !news.is_empty() { r.content.push(.Text(news)) }
     let then = deed(call.name, d.args, was, d.now)

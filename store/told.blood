@@ -95,6 +95,7 @@ pub fn in_words(was: core.Project, now: core.Project) -> str {
             if b != r { return "Changed the range ${r.name}" }
         }
         if now.name != was.name { return if now.name.is_empty() { "Took the project's name away" } else { "Named the project ${now.name}" } }
+        if now.about != was.about { return "Changed what is said about the project" }
         if now.in_ != was.in_ || now.out != was.out { return "Changed the in and out points" }
         return if order(now) != order(was) { "Changed the order" } else { "" }
     }

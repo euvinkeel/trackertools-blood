@@ -3,6 +3,11 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.28, 2027-01-01
+
+- "Copy Project Prompt" in the toolbar: paste it into a chat with one agent, and it leads the whole project. It says where trackertools is, what is to be done, what is already done, and how to share the work out among other agents.
+- "About this project": words for every agent, whichever subject it does. They are in Details while nothing is selected. An agent reads them when it opens the project, and is told when you change them.
+
 ## 0.27, 2027-01-01
 
 - Watch your agents work. Each has a line on the timeline in its own colour with its name. Put the mouse on the name to see its model, how long it works already and what it does.

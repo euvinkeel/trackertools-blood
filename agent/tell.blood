@@ -22,9 +22,17 @@ pub fn Desk.about(d: Desk, board: std.sync.Mutex<track.Board>) -> str needs { st
     s.push(d.moments())
     if d.trouble is .Some(t) { s.push("$t\n") }
     s.push(d.which())
+    s.push(d.whole())
     s.push(d.around())
     s.push(d.listed(board))
     s
+}
+
+/// What the owner says about all of it, or "".
+fn Desk.whole(d: Desk) -> str {
+    let all = [joined(std.text.split_whitespace(l), " ") for l in std.text.split(d.now.about, "\n")]
+    all.retain { l => !l.is_empty() }
+    if all.is_empty() { "" } else { "What the owner says about the whole project, whichever subject you do:\n  ${joined(all, "\n  ")}${d.meant(d.now.about, "\n  ")}\n" }
 }
 
 /// Which project it is, and the video's other ones.

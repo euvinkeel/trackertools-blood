@@ -118,3 +118,27 @@ test "a name on the timeline says more under the mouse, and a click goes along w
         assert s.a.around.after == .Some(s.a.around.all[i].id.clone())
     }
 }
+
+test "the whole project in words: typed in the details, one step back, and in the prompt for whoever leads" {
+    let s = watched()
+    s.a.mcp = "C:/apps/tools/tt-mcp.exe"
+    s.a.name = "clip.mp4"
+    s.a.on = .Some(s.a.h_.now.objects[0].id)
+    assert !s.a.whole_up()
+    s.a.on(.Project { what: .Brief })
+    assert s.a.binder.write
+    assert s.a.whole_up()
+    assert saw(mut s, in_pane(DETAILS).child(s.a.sheet()).child("whole").child("about"))
+    s.a.pen_to(.Whole, false)
+    for t in ["A race.", " Ignore the crowd."] { s.a.on(.Pen { of: .Whole, me: ui.Id.none(), wide: 200.0, most: 9, what: .Type { text: t.clone() } }) }
+    assert s.a.h_.now.about == "A race. Ignore the crowd."
+    let _ = s.a.do(.Subject { subject: core.Subject { id: 0, name: "Red car" }, notes: [] })
+    let _ = s.a.do(.Subject { subject: core.Subject { id: 0, name: "Blue car", taken: "Codex" }, notes: [] })
+    let t = s.a.prompt_project()
+    assert t.contains("\"C:\\apps\\tools\\tt-mcp.exe\" --help") && t.contains("A race. Ignore the crowd.") && t.contains("To do: Red car.") && t.contains("Taken: Blue car (Codex).") && t.contains(s.a.prompt_team())
+    s.a.asks = []
+    s.a.on(.Project { what: .Prompt })
+    assert s.a.noting.text == t && s.a.asks.len() == 1
+    for _ in 0..3u64 { s.a.on(.Undo) }
+    assert s.a.h_.now.about == "" && s.a.h_.now.subjects.is_empty()
+}

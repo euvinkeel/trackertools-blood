@@ -10,6 +10,7 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
     q.next = std.num.max(mine.next, t.next)
     if mine.in_ == base.in_ && mine.out == base.out { q.in_ = t.in_; q.out = t.out }
     if mine.name == base.name { q.name = t.name.clone() }
+    if mine.about == core.said_now(base.about, base, mine) { q.about = t.about.clone() }
     q.subjects = subjects(base, mine, t)
     q.notes = notes(base, mine, t)
     q.ranges = ranges(base, mine, t)

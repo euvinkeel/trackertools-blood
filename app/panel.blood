@@ -9,6 +9,7 @@ priv fn panel(a: App, mut v: ui.View<Msg>, wide: f64, tall: f64) {
         if a.on is .Some(id) && a.h_.now.index(id) is .Some(i) { selected(a, mut v, id, i, long) }
         else if a.subject_open() is .Some(k) { if a.clips.on is .Some(_) { ranges_list(a, mut v, long) }; if in_hand(a, mut v, long) { rule(mut v, "r1", long) }; subject_panel(a, mut v, k, long) }
         else {
+            whole_project(a, mut v, long)
             ranges_list(a, mut v, long)
             if in_hand(a, mut v, long) { rule(mut v, "r1", long) }
             // Inside a sketch, its own settings are at hand without selecting it.

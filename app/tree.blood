@@ -203,6 +203,7 @@ pub fn App.list_cmds(mut a: App, mut c: ui.Cmds<Msg>) {
     a.clip_cmds(mut c)
     a.find_cmds(mut c)
     a.subject_cmds(mut c)
+    a.project_cmds(mut c)
     a.pen_cmds(mut c)
 }
 

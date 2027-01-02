@@ -41,6 +41,8 @@ namespace core
     Ask { note: Note }, Renote { note: Note }, Unask { id: u64 }
     /// What the project is called.
     Title { name: str }
+    /// What is said about the whole project.
+    Brief { text: str }
     Out { at: Option<u64> }
     /// Sets In and Out together, or takes both away.
     Between { at: Option<(u64, u64)> }
@@ -185,6 +187,7 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         .Renote { note } => { let .Some(i) = p.note(note.id) else { return .None }; if p.subject(note.of) is .None { return .None }; q.notes[i] = note.clone(); q.notes[i].frame = std.num.min(note.frame, end) }
         .Unask { id } => { if p.note(id) is .None { return .None }; q.notes.retain { n => n.id != id } }
         .Title { name } => { q.name = name.clone() }
+        .Brief { text } => { q.about = text.clone() }
         .In { at } => { q.in_ = at; if at is .Some(a) && q.out is .Some(b) && b < a { q.out = .None } }
         .Out { at } => { q.out = at; if at is .Some(b) && q.in_ is .Some(a) && b < a { q.in_ = .None } }
         .Between { at } => {
@@ -237,7 +240,7 @@ priv fn Project.worded_as(p: Project, s: Subject) -> bool {
 pub fn History.do(mut h: History, c: Command, count: u64) -> bool {
     let .Some(next) = h.now.after(c, count) else { return false }
     // No object has the number 0, so that is the project's own name.
-    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, .Resubject { subject } => if h.now.worded_as(subject) { .Some(subject.id) } else { .None }, .Reclip { clip } => if h.now.renamed(clip) { .Some(clip.id) } else { .None }, .Between { .. } => .Some(std.u64.MAX), _ => .None }
+    let typed: Option<u64> = match c { .Rename { id, .. } => .Some(id), .Title { .. } => .Some(0), .Brief { .. } => .Some(std.u64.MAX - 1), .Renote { note } => if h.now.worded(note) { .Some(note.id) } else { .None }, .Resubject { subject } => if h.now.worded_as(subject) { .Some(subject.id) } else { .None }, .Reclip { clip } => if h.now.renamed(clip) { .Some(clip.id) } else { .None }, .Between { .. } => .Some(std.u64.MAX), _ => .None }
     let same = typed is .Some(_) && h.naming == typed
     h.naming = typed
     if !h.held && !same { h.keep() }

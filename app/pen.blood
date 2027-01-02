@@ -4,7 +4,7 @@
 namespace app
 
 /// Whose words: about a subject, of a note, of the new note on the picture and what that is called, a new subject's name, a subject's, an object's in the details, an object's in the list, a range's, the project's, what is looked for in the palette and in the settings, the size of a video, every how many frames Jev is asked, and its key.
-@derive(Copy, Eq, Show) pub enum Paper { About { id: u64 }, Note { id: u64 }, Draft, DraftName, Newest, Subject { id: u64 }, Object { id: u64 }, Row { id: u64 }, Range { id: u64 }, Project, Palette, Settings, Measure, Often, Key }
+@derive(Copy, Eq, Show) pub enum Paper { About { id: u64 }, Note { id: u64 }, Draft, DraftName, Newest, Subject { id: u64 }, Object { id: u64 }, Row { id: u64 }, Range { id: u64 }, Project, Whole, Palette, Settings, Measure, Often, Key }
 
 pub enum Penned {
     /// The mouse on the words, at this byte. `more`: what is selected goes on up to there.
@@ -187,6 +187,7 @@ fn App.words_at(a: App, w: Paper) -> str {
         .Row { .. } => if a.list.typing is .Some(t) { t.text.clone() } else { "" }
         .Range { .. } => if a.clips.typing is .Some(t) { t.text.clone() } else { "" }
         .Project => if a.h_.now.name.is_empty() && !a.binder.typed { a.titled() } else { a.h_.now.name.clone() }
+        .Whole => a.h_.now.about.clone()
         .Palette => a.find.text.clone()
         .Settings => a.find.seek.clone()
         .Measure => if a.out.typed.is_empty() { "${a.settings.wish.wide} x ${a.settings.wish.high}" } else { a.out.typed.clone() }
@@ -206,6 +207,7 @@ fn App.paper_up(a: App, w: Paper) -> bool {
         .Row { id } => if a.list.typing is .Some(t) { t.id == id } else { false }
         .Range { id } => if a.clips.typing is .Some(t) { t.id == id } else { false }
         .Project => a.binder.menu
+        .Whole => a.whole_up()
         .Palette => a.find.open
         .Settings => a.sees(SETTINGS)
         .Measure => a.sees(EXPORT)
@@ -214,7 +216,7 @@ fn App.paper_up(a: App, w: Paper) -> bool {
 }
 
 /// Words that go on in more lines, and can hold `@` names.
-fn Paper.long(w: Paper) -> bool { w is .About { .. } | .Note { .. } | .Draft }
+fn Paper.long(w: Paper) -> bool { w is .About { .. } | .Note { .. } | .Draft | .Whole }
 
 fn App.write(mut a: App, w: Paper, text: str) {
     let t = text.clone()
@@ -229,6 +231,7 @@ fn App.write(mut a: App, w: Paper, text: str) {
         .Row { .. } => if move std.mem.take(mut a.list.typing) is .Some(d) { let q = move d; q.text = move t; a.list.typing = .Some(move q) }
         .Range { .. } => if move std.mem.take(mut a.clips.typing) is .Some(d) { let q = move d; q.text = move t; a.clips.typing = .Some(move q) }
         .Project => a.act(.Project { what: .Name { text: move t } })
+        .Whole => { let _ = a.do(.Brief { text: move t }) }
         .Palette => a.find_on(.Typed { text: move t })
         .Settings => a.find_on(.Seek { text: move t })
         .Measure => a.act(.Out_ { what: .Own { text: move t } })
@@ -427,6 +430,7 @@ fn App.pen_asks(mut a: App) -> Vec<str> {
     let all: Vec<Paper> = []
     if a.pen.on is .Some(w) { all.push(w) }
     if a.sub.open is .Some(id) { all.push(.About { id }) }
+    if a.whole_up() { all.push(.Whole) }
     if a.noting.on is .Some(id) { all.push(.Note { id }) }
     if a.noting.draft is .Some(_) { all.push(.Draft) }
     let out: Vec<str> = []

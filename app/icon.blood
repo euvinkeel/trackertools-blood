@@ -1,7 +1,7 @@
 /// Small pictures for buttons, drawn with lines, because fonts on Windows lack most symbols.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Note, Range, Media, Open, Save, Export, Left, Right, Play, Pause, First, Back, On, Last, Less, More }
+@derive(Copy, Eq, Show) pub enum Icon { Select, Sketch, Paint, Pattern, Jev, Point, Note, Range, Media, Open, Save, Export, Left, Right, Play, Pause, First, Back, On, Last, Less, More, Copy }
 
 /// The picture of what an object is.
 pub fn Icon.of(k: core.Kind) -> Icon { match k { .Sketch { .. } => .Sketch, .Paint { .. } => .Paint, .Pattern { .. } => .Pattern, .Jev { .. } => .Jev, .Point => .Point, .Media { .. } => .Media } }
@@ -46,6 +46,8 @@ pub fn icon(mut v: ui.View<Msg>, key: str, what: Icon, ink: ui.Color) {
             .On => c.tri_solid(pt(5.4, 4.0), pt(11.4, 8.0), pt(5.4, 12.0), ink, 0u32)
             .First => { c.tri_solid(pt(12.4, 4.0), pt(6.0, 8.0), pt(12.4, 12.0), ink, 0u32); c.line(pt(4.4, 4.0), pt(4.4, 12.0), ui.canvas.StrokeStyle { width: 1.8, ink }) }
             .Last => { c.tri_solid(pt(3.6, 4.0), pt(10.0, 8.0), pt(3.6, 12.0), ink, 0u32); c.line(pt(11.6, 4.0), pt(11.6, 12.0), ui.canvas.StrokeStyle { width: 1.8, ink }) }
+            // Two sheets.
+            .Copy => { way(mut c, [(5.4, 5.0), (13.4, 5.0), (13.4, 14.0), (5.4, 14.0), (5.4, 5.0)], thin); way(mut c, [(3.4, 11.0), (2.6, 11.0), (2.6, 2.0), (10.6, 2.0), (10.6, 2.8)], thin) }
             .Less => c.line(pt(4.5, 8.0), pt(11.5, 8.0), thin)
             .More => { c.line(pt(4.5, 8.0), pt(11.5, 8.0), thin); c.line(pt(8.0, 4.5), pt(8.0, 11.5), thin) }
         }

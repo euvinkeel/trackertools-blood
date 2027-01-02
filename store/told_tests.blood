@@ -20,3 +20,13 @@ test "a change is told in a few words, and where it was" {
     let c = changes(base, made(base, [pin(10), pin(20), pin(40)]))
     assert c.len() == 1 && c[0].spans == [(10, 20), (40, 40)]
 }
+
+test "words about the whole project are kept, whoever wrote something else at once, and are told" {
+    let was = core.Project { video: "a.mp4" }
+    let mine = was.after(.Brief { text: "A race. Ignore the crowd." }, 10) ?? was
+    let theirs = was.after(.Title { name: "Race" }, 10) ?? was
+    let both = merge(was, mine, theirs)
+    assert both.about == "A race. Ignore the crowd." && both.name == "Race"
+    assert merge(mine, mine, was.after(.Brief { text: "Theirs" }, 10) ?? was).about == "Theirs"
+    assert in_words(was, mine) == "Changed what is said about the project"
+}

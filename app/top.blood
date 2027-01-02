@@ -11,12 +11,14 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
     // What is always there: the icons, the spaces between them, and the agents, if any are here.
     let most = std.num.clamp(a.vw * 0.13, 70.0, 180.0)
     let named = if a.name.is_empty() || a.home { 0.0 } else { std.num.min(v.measure_text(a.titled(), small()).to_f64(), most) + 37.0 }
-    let left = a.vw - 16.0 - 2.0 * 36.0 - 2.0 * 38.0 - 14.0 - 12.0 - 8.0 * 33.0 - named - badge_wide(a, mut v)
+    let asks = a.frames.len() > 0 && !a.home
+    let left = a.vw - (if asks { 38.0 } else { 0.0 }) - 16.0 - 2.0 * 36.0 - 2.0 * 38.0 - 14.0 - 12.0 - 8.0 * 33.0 - named - badge_wide(a, mut v)
     // Small windows lose the least needed first, and the names of the tools last.
     let open = take(mut left, wide(v.measure_text("Open", small())), 0.0)
     let names = take(mut left, names_wide, 0.0)
     let save = take(mut left, wide(v.measure_text("Save", small())), 0.0)
     let out = a.frames.len() > 0 && !a.home && take(mut left, wide(v.measure_text("Export", small())) + 34.0, 0.0)
+    let prompt = asks && take(mut left, wide(v.measure_text("Copy Project Prompt", small())), 0.0)
     // A newer version is worth more room than this one's number.
     let new = a.fresh_words()
     let age_wide = if new.is_empty() { 48.0 } else { wide(v.measure_text(new, small())) + 14.0 }
@@ -36,6 +38,7 @@ priv fn top(a: App, mut v: ui.View<Msg>) {
         }
         v.text_box("how", two_lines(mut v, a.how(), left - 20.0), .Fill, .Hug, v.style(ui.Style { color: .Some(grey(140u8)), font: small(), pad: at_pad(8.0, 0.0) }))
         guest_badge(a, mut v)
+        if asks { tool(mut v, "prompt", .Copy, if prompt { "Copy Project Prompt" } else { "" }, "", false, .Project { what: .Prompt }) }
         if out { tool(mut v, "export", .Export, "Export", "", a.sees(EXPORT), if a.sees(EXPORT) { Msg.Pane { what: .Close { id: EXPORT } } } else { Msg.Out_ { what: .Open } }) }
         if age { if new.is_empty() { quiet(mut v, "version", version(), 48.0, false, .About { to: .News }) } else { button(mut v, "version", new, age_wide, true, .About { to: .News }) } }
         icon_button(mut v, "panel", .Right, 30.0, a.left_() + a.wide_at() < a.vw - 1.0, .Pane { what: .Side { left: false } })

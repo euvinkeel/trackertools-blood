@@ -78,6 +78,8 @@ pub fn commands() -> Vec<Command> {
     com(mut all, "window.find", "Find anything", "command palette, search, commands", "Window", "Ctrl+K F1", .Find { what: .Palette })
     com(mut all, "window.settings", "Settings", "preferences, options, shortcuts, keys", "Window", "Ctrl+,", .Find { what: .Settings })
     for p in PANES { if p.0 != SETTINGS && p.0 != EXPORT { com(mut all, "pane.${p.1.lower()}", "Show or hide ${p.1}", "${p.2}, panel, pane", "Window", "", .Pane { what: .Toggle { id: p.0 } }) } }
+    com(mut all, "agents.project", "Copy project prompt", "orchestrator, lead, context, whole project, everything, agents", "Objects Window", "", .Project { what: .Prompt })
+    com(mut all, "agents.about", "Tell agents about this project", "context, brief, description, general notes, background", "Objects Window", "", .Project { what: .Brief })
     com(mut all, "agents.team", "Copy prompt for more agents", "team, next, invite, multiplayer, divide work", "Objects Window", "", .Guest { what: .Team })
     com(mut all, "agents.checker", "Copy prompt for a checker", "supervisor, review, verify, quality", "Objects Window", "", .Guest { what: .Checker })
     com(mut all, "window.only", "Only the picture", "hide panels, full screen, focus, distraction free", "Window", "F", .Pane { what: .Only })

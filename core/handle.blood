@@ -121,6 +121,7 @@ pub fn Project.settle(mut p: Project, was: Project) {
     let moved = false
     for h in had { let n = who_is(now, h.0); if !n.is_empty() && n != h.1 { moved = true } }
     if !moved { return }
+    if p.about.contains("@") { p.about = reworded(p.about, had, now) }
     for i in 0..p.subjects.len() { if p.subjects[i].about.contains("@") { p.subjects[i].about = reworded(p.subjects[i].about, had, now) } }
     for i in 0..p.notes.len() { if p.notes[i].text.contains("@") { p.notes[i].text = reworded(p.notes[i].text, had, now) } }
 }

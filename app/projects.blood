@@ -2,7 +2,7 @@
 namespace app
 
 /// What the mouse does with them. `Menu`: the name in the toolbar was pressed, which starts at `x`. `Twin`: a copy of the open one. `Typed`: the name is done.
-pub enum Titled { Menu { x: f64 }, Shut, New, Twin, File, Open { n: u64 }, Name { text: str }, Typed }
+pub enum Titled { Menu { x: f64 }, Shut, New, Twin, File, Open { n: u64 }, Name { text: str }, Typed, Brief, Prompt }
 
 pub struct Binder {
     /// Which of the video's projects is open, or 0 for a project file's.
@@ -14,6 +14,8 @@ pub struct Binder {
     pub menu: bool = false
     /// The name was changed since, so an empty one is shown as it is.
     typed: bool = false
+    /// The keys are to go to the words about the project.
+    write: bool = false
     /// Where the menu hangs, in points from the left.
     pub x: f64 = 0.0
     /// Which one `App.to` means, or 0 for the last one.
@@ -25,12 +27,38 @@ pub fn App.project_on(mut a: App, move what: Titled) {
     match move what {
         .Menu { x } => { a.binder.menu = !a.binder.menu; a.binder.typed = false; a.binder.x = x; if a.binder.menu { a.around.card = false; a.asks.push(.Projects) } }
         .Shut | .Typed => { a.binder.menu = false }
+        // To the words about the whole project, in the details.
+        .Brief => {
+            a.binder.menu = false
+            a.on = .None
+            a.subject_on(.Shut)
+            if !a.sees(DETAILS) { a.pane_show(DETAILS) }
+            a.binder.write = true
+        }
+        .Prompt => { a.binder.menu = false; a.noting.text = a.prompt_project(); a.asks.push(.Tell) }
         .New => { a.binder.menu = false; a.asks.push(.Fresh) }
         .Twin => { a.binder.menu = false; a.asks.push(.Twin) }
         .File => { a.binder.menu = false; a.asks.push(.KeepAs) }
         .Open { n } => { a.binder.menu = false; if n != a.binder.n { a.asks.push(.Other { n }) } }
         .Name { text } => if a.doc.file.is_empty() { a.binder.typed = true; let _ = a.do(.Title { name: text }) }
     }
+}
+
+/// Do the details show the words about the whole project? They do while nothing is open or selected.
+fn App.whole_up(a: App) -> bool { a.on is .None && a.subject_open() is .None && a.sees(DETAILS) && !a.home && a.frames.len() > 0 }
+
+/// What the window does after a message: the keys go to those words.
+fn App.project_cmds(mut a: App, mut c: ui.Cmds<Msg>) { if a.binder.write { a.binder.write = false; a.pen_to(.Whole, false); c.focus(in_pane(DETAILS).child(a.sheet()).child("whole").child("about")) } }
+
+/// The words every agent reads, whatever it works on.
+priv fn whole_project(a: App, mut v: ui.View<Msg>, long: f64) {
+    if !a.whole_up() { return }
+    v.col("whole", ui.Box { w: .Hug, h: .Hug, gap: 5.0 }) { mut v =>
+        group(mut v, "name", "About this project")
+        sheet(a, mut v, "about", Sheet { of: .Whole, hint: "What every agent should know: what it is for, who is who, what matters most.", wide: long, least: 3, most: a.room_for_words() })
+        if name_keys(a, mut v, .Whole) { name_list(a, mut v, long) }
+    }
+    rule(mut v, "r0", long)
 }
 
 /// What the open project is called: its file's name without the ending, or its own.
@@ -96,6 +124,7 @@ priv fn project_menu(a: App, mut v: ui.View<Msg>) {
                     }
                 }
                 rule(mut v, "r1", long)
+                does(mut v, "brief", "Tell agents about this project…", "", long, .Project { what: .Brief })
                 does(mut v, "new", "New project", "", long, .Project { what: .New })
                 if a.doc.file.is_empty() && !store.unused(a.h_.now, a.binder.n) { does(mut v, "twin", "Duplicate this one", "", long, .Project { what: .Twin }) }
                 does(mut v, "file", if a.doc.file.is_empty() { "Save as a file…" } else { "Save as another file…" }, a.key_of("file.saveas"), long, .Project { what: .File })

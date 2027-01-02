@@ -86,3 +86,11 @@ test "a message reaches everyone else once, or only the one it is for" {
         assert (try b.speak(Saying { text: "ok", to: .Some("Nobody") })) is .Err(_)
     }
 }
+
+test "what the owner says about the whole project is told, and nothing when there is nothing" {
+    let d = team([car("Near", 10)])
+    assert d.whole() == ""
+    d.now.about = "A race in Roblox.\n\n  Only cars that drive, such as @Near."
+    let t = d.whole()
+    assert t.contains("whichever subject you do:\n  A race in Roblox.\n  Only cars that drive") && t.contains("@Near") && t.len() > d.now.about.len() + 90
+}
