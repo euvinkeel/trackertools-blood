@@ -1,0 +1,48 @@
+namespace app
+
+priv fn told(frames: [u64], spells: Vec<core.Spell>, id: u64) -> core.Object { core.Object { id, name: "Car $id", last: 99, pins: [core.Pin { frame: f, at: core.Pose { x: 500.0, y: 350.0 } } for f in frames], kind: .Point, spells: spells.clone() } }
+/// Two subjects, each with an object, and an open question.
+priv fn questioned() -> App {
+    let a = opened()
+    a.stand(true, false)
+    a.h_.now = core.Project { next: 20, objects: [told([0, 40], [core.Spell { first: 10, last: 20, is: .Hidden, why: "behind the pillar" }, core.Spell { first: 25, last: 30, is: .Gone }], 1), told([50, 80], [core.Spell { first: 60, last: 65, is: .Partly }], 2)], subjects: [core.Subject { id: 5, name: "Van", uses: [1] }, core.Subject { id: 6, name: "Dark car", uses: [2] }], links: [core.Link { a: 5, b: 6, is: .Maybe, why: "Ann: same lights | Bob: other roof" }] }
+    a
+}
+
+test "what was said about a thing shows on its bar and in the details, and can be taken back" {
+    let d = desked(questioned())
+    d.s.a.subject_show(5)
+    d.drags(3.0, 3.0, 3.0, 3.0)
+    assert d.s.a.asks_about(5) && d.s.a.asks_about(6) && !d.s.a.asks_about(7)
+    d.s.a.on(.Spell { what: .To { frame: 10 } })
+    assert d.s.a.player.aim == 10
+    d.s.a.on(.Spell { what: .Along { x: 50.0, long: 100.0, first: 0, last: 40 } })
+    assert d.s.a.player.aim == 20
+    d.s.a.on(.Spell { what: .Clear { id: 1, first: 10, last: 20 } })
+    d.drags(3.0, 3.0, 3.0, 3.0)
+    assert d.s.a.h_.now.objects[0].spells.len() == 1
+    d.ctrl(122u32)
+    assert d.s.a.h_.now.objects[0].spells.len() == 2
+}
+
+test "the owner settles whether two are the same, as one undo" {
+    let d = desked(questioned())
+    d.s.a.subject_show(6)
+    d.drags(3.0, 3.0, 3.0, 3.0)
+    d.s.a.on(.Spell { what: .Different { a: 6, b: 5 } })
+    assert !d.s.a.asks_about(5) && d.s.a.h_.now.links[0].is is .Different && d.s.a.h_.now.links[0].why.contains("same lights")
+    d.ctrl(122u32)
+    d.s.a.on(.Spell { what: .Same { a: 6, b: 5 } })
+    d.drags(3.0, 3.0, 3.0, 3.0)
+    assert d.s.a.h_.now.subjects.len() == 1 && d.s.a.h_.now.subjects[0].name == "Van" && d.s.a.h_.now.subjects[0].uses == [1, 2] && d.s.a.sub.open == .Some(5)
+    d.ctrl(122u32)
+    assert d.s.a.h_.now.subjects.len() == 2
+    d.s.a.on(.Spell { what: .Forget { a: 5, b: 6 } })
+    assert d.s.a.h_.now.links.is_empty()
+}
+
+test "dashes lie still when the timeline moves, and stay in their stretch" {
+    let all: Vec<Inked> = []
+    dashes(mut all, 10.0, 30.0, 3.0, 5.0, 2.0, 4.0, 6.0, grey(255u8))
+    assert [(q.l, q.r) for q in all] == [(13.0f64, 17.0f64), (23.0, 27.0)]
+}

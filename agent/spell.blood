@@ -1,0 +1,93 @@
+/// What agents say about when and how a thing is to be seen, and about whether two subjects are one thing. `core/spell` keeps it.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Span { first: u64, last: u64, state: str, why: str = "" }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Tying { subject: u64, with: u64, state: str, why: str = "" }
+
+/// Told at most, of spans and of open questions.
+priv const SPANS: u64 = 12
+priv const ASKED: u64 = 12
+
+fn state_word(is: core.Visible) -> str { match is { .Seen => "seen", .Partly => "partly covered", .Hidden => "hidden", .Outside => "outside the picture", .Gone => "not there" } }
+fn tie_word(is: core.Tie) -> str { match is { .Same => "the same thing as", .Different => "another thing than", .Maybe => "maybe the same thing as" } }
+
+priv fn because(why: str) -> str { if why.is_empty() { "" } else { " ($why)" } }
+
+/// `; hidden on 30 to 35 (behind the pillar), not there on 40 to 50`. "" if nothing was said.
+fn told_spans(o: core.Object) -> str {
+    if o.spells.is_empty() { return "" }
+    let all = ["${state_word(s.is)} on ${if s.first == s.last { "${s.first}" } else { "${s.first} to ${s.last}" }}${because(s.why)}" for s in o.spells[0..std.num.min(o.spells.len(), SPANS)]]
+    "; ${joined(all, ", ")}${if o.spells.len() > SPANS { " and ${o.spells.len() - SPANS} more" } else { "" }}"
+}
+
+/// How it is on frame `f`, for a picture: `, hidden (behind the pillar)`.
+fn told_on(o: core.Object, f: u64, sure: bool) -> str { if o.spell(f) is .Some(s) { ", ${state_word(s.is)}${because(s.why)}" } else if sure { "" } else { ", guessed: it isn't seen here" } }
+
+/// Says how an object is to be seen on some frames.
+fn Desk.say_spans(mut d: Desk, id: u64, spans: [Span]) fails { No } {
+    for s in spans {
+        let is: core.Visible = match s.state { "seen" => .Seen, "partly" => .Partly, "hidden" => .Hidden, "outside" => .Outside, "gone" => .Gone, _ => fail No.No { why: "state is \"seen\", \"partly\", \"hidden\", \"outside\" or \"gone\". Nothing was changed." } }
+        if s.first > s.last || s.last >= d.frames.len() { fail No.No { why: "Frames ${s.first} to ${s.last}: first has to come before last, and the video ends at frame ${d.frames.len() - 1}. Nothing was changed." } }
+        // The same again is no mistake.
+        if d.now.after(.Spell { id, spell: core.Spell { first: s.first, last: s.last, is, why: short(s.why, 120) } }, d.frames.len()) is .Some(p) { d.now = p.clone() }
+    }
+}
+
+/// A subject as a whole, from its first frame to its last.
+fn Desk.over_time(d: Desk, id: u64) -> str {
+    let all = d.now.over_time(id)
+    if all.len() < 2 { return "" }
+    let out: Vec<str> = []
+    for s in all[0..std.num.min(all.len(), SPANS * 2)] {
+        let when = if s.first == s.last { "${s.first}" } else { "${s.first} to ${s.last}" }
+        out.push(if s.is is .Some(is) { "$when ${state_word(is)}${because(s.why)}" } else { "$when nothing (no reason given)" })
+    }
+    "\nOver time: ${joined(out, ", ")}${if all.len() > out.len() { " and ${all.len() - out.len()} more" } else { "" }}."
+}
+
+/// Does somebody say already whether these two are one thing?
+fn Desk.settled_on(d: Desk, a: u64, b: u64) -> bool { d.now.tie(a, b) is .Some(_) }
+
+/// The questions nobody has answered: which subjects may be the same. Also those that are the same and couldn't be made one.
+fn Desk.open_ties(d: Desk) -> str {
+    let all: Vec<str> = []
+    for l in d.now.links { if !(l.is is .Different) && d.now.subject(l.a) is .Some(i) && d.now.subject(l.b) is .Some(k) { all.push("${titled(d.now.subjects[i])} is ${tie_word(l.is)} ${titled(d.now.subjects[k])}${because(l.why)}") } }
+    if all.is_empty() { "" } else { "Not settled yet:\n  ${joined(all[0..std.num.min(all.len(), ASKED)], "\n  ")}${if all.len() > ASKED { "\n  and ${all.len() - ASKED} more" } else { "" }}\n" }
+}
+
+/// What is known about a subject and others.
+fn Desk.ties_told(d: Desk, id: u64) -> str {
+    let out = ""
+    for q in d.now.ties_of(id) { if d.now.subject(q.0) is .Some(k) { out.push("\nIt is ${tie_word(q.1.is)} ${titled(d.now.subjects[k])}${because(q.1.why)}.") } }
+    out
+}
+
+/// Says whether two subjects are one thing. If they are, they become one where that can be done.
+fn Desk.tie_up(mut d: Desk, a: Tying, here: [store.Guest]) -> (Vec<store.Word>, str) fails { No } {
+    let is: core.Tie = match a.state { "same" => .Same, "different" => .Different, "maybe" => .Maybe, _ => fail No.No { why: "state is \"same\", \"different\" or \"maybe\". Nothing was changed." } }
+    let (s, t) = (d.now.subjects[d.topic(a.subject)?].clone(), d.now.subjects[d.topic(a.with)?].clone())
+    if s.id == t.id { fail No.No { why: "Give two different subjects." } }
+    let why = short(a.why, 300)
+    if why.is_empty() { fail No.No { why: "Say why, so that others can judge it: what they look like, how they move, on which frames. Nothing was changed." } }
+    let words: Vec<store.Word> = []
+    for who in [s.taken.clone(), t.taken.clone()] {
+        if who.is_empty() || d.me.is(who) || !(here.any { g => g.name == who }) || (words.any { w => w.to == who }) { continue }
+        words.push(store.Word { by: d.me.name.clone(), to: who.clone(), text: "Subject ${titled(s)} is ${tie_word(is)} ${titled(t)}: $why" })
+    }
+    let held = ""
+    if is is .Same {
+        // The one that was first stays. If that can't be, the other way round.
+        let (old, new) = if s.id < t.id { (s.id, t.id) } else { (t.id, s.id) }
+        for q in [(new, old), (old, new)] {
+            let was = d.now.clone()
+            let done = try { d.unite(q.0, q.1, here)? } catch { No.No { why: no } => { d.now = was; if held.is_empty() { held = no.clone() }; continue } }
+            return (if done.0 is .Some(w) { [w.clone()] } else { [] }, done.1)
+        }
+    }
+    // What was said before isn't lost.
+    let text = "${d.me.name}: $why"
+    if d.now.tie(s.id, t.id) is .Some(i) && !d.now.links[i].why.is_empty() { text = "$text | ${d.now.links[i].why}" }
+    d.do(.Link { link: core.Link { a: s.id, b: t.id, is, why: short(text, 600), by: d.me.name.clone() } })?
+    let more = match is { .Same => " They stay two for now: $held", .Maybe => " It stays an open question that anyone here can look into.", .Different => " Nobody is asked about it again." }
+    (words, "Subject ${titled(s)} is ${tie_word(is)} ${titled(t)}.$more")
+}

@@ -9,7 +9,7 @@ namespace agent
 @derive(std.Json) @std.Json(deny_unknown_fields) struct NewPattern { frame: u64, box: Vec<f64>, object: Option<u64> = .None, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None, inside: Option<u64> = .None, subject: Option<u64> = .None }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Pins { object: u64, pins: Vec<Spot>, by_hand: bool = false }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct OnFrame { object: u64, frame: u64, to_frame: Option<u64> = .None }
-@derive(std.Json) @std.Json(deny_unknown_fields) struct Change { object: u64, name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Change { object: u64, spans: Vec<Span> = [], name: Option<str> = .None, first: Option<u64> = .None, last: Option<u64> = .None }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct PutIn { object: u64, inside: Option<u64> = .None, frame: Option<u64> = .None }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct NewRange { name: str, first: u64, last: u64 }
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Which { object: u64 }
@@ -42,15 +42,14 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
                 let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, by: d.me.name.clone(), to: name, text: "You have subject $id now, with what I made for it.${if a.say is .Some(w) { " ${short(w, 300)}" } else { "" }}" }, d.me.id)
                 return said
             }
-            if a.same_as is .Some(to) {
-                let .Some(id) = a.subject else { fail No.No { why: "Give the number of the subject that is the same as subject $to." } }
-                let (word, said) = d.unite(id, to, d.others())?
-                if word is .Some(w) { let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, ..w.clone() }, d.me.id) }
-                return said
-            }
             let (here, was) = (d.others(), d.now.clone())
             let said = d.about_subject(a, here)?
             d.relieve(was, here)
+            said
+        }
+        "link" => {
+            let (words, said) = d.tie_up(read<Tying>(call)?, d.others())?
+            for w in words { let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, ..w.clone() }, d.me.id) }
             said
         }
         "merge" => {
@@ -308,7 +307,9 @@ fn Desk.change(mut d: Desk, a: Change) -> str fails { No } {
     if first > last { fail No.No { why: "first has to come before last, and the video ends at frame ${d.frames.len() - 1}." } }
     if first != o.first || last != o.last { d.do(.Trim { id: o.id, first, last })? }
     let q = d.now.objects[d.find(a.object)?]
-    "${called(q)} is there on frames ${q.first} to ${q.last}."
+    d.say_spans(q.id, a.spans)?
+    let q = d.now.objects[d.find(a.object)?]
+    "${called(q)} is there on frames ${q.first} to ${q.last}${told_spans(q)}."
 }
 
 fn Desk.put_in(mut d: Desk, a: PutIn) -> str fails { No } {

@@ -1,0 +1,111 @@
+/// How a thing is to be seen, from when to when, and whether two subjects are the same thing. Somebody who looked says so; nothing here is worked out by a tracker.
+namespace core
+
+/// `Partly`: some of it is covered, and its middle is worked out from the rest. `Hidden`: behind something. `Outside`: beyond the edge of the picture. `Gone`: it has no place there at all, as after a cut to another view.
+@derive(Copy, Eq, Show, std.Json) pub enum Visible { Seen, Partly, Hidden, Outside, Gone }
+
+/// Frames `first` up to and including `last`, and why it is like that there, such as `behind the left pillar`.
+@derive(Eq, Show, std.Json) pub struct Spell { pub first: u64, pub last: u64, pub is: Visible, pub why: str = "" }
+
+/// Are these two subjects the same thing?
+@derive(Copy, Eq, Show, std.Json) pub enum Tie { Same, Different, Maybe }
+
+/// What is known about that, and what speaks for it. `by`: the agent that said it last, or "" for the owner.
+@derive(Eq, Show, std.Json) pub struct Link { pub a: u64, pub b: u64, pub is: Tie, pub why: str = "", pub by: str = "" }
+
+/// Puts `s` over what is there. `Seen` only takes away.
+pub fn cast(mut all: Vec<Spell>, s: Spell) {
+    let out: Vec<Spell> = []
+    for q in all {
+        if q.last < s.first || q.first > s.last { out.push(q.clone()); continue }
+        if q.first < s.first { out.push(Spell { last: s.first - 1, ..q.clone() }) }
+        if q.last > s.last { out.push(Spell { first: s.last + 1, ..q.clone() }) }
+    }
+    if !(s.is is .Seen) { out.push(s.clone()) }
+    out.sort_by { a, b => a.first.cmp(b.first) }
+    all = []
+    for q in out { let n = all.len(); if n > 0 && all[n - 1].last + 1 == q.first && all[n - 1].is == q.is && all[n - 1].why == q.why { all[n - 1].last = q.last } else { all.push(q.clone()) } }
+}
+
+/// What was said about frame `f`.
+pub fn Object.spell(o: Object, f: u64) -> Option<Spell> {
+    for s in o.spells { if f >= s.first && f <= s.last { return .Some(s.clone()) } }
+    .None
+}
+pub fn Object.gone(o: Object, f: u64) -> bool { for s in o.spells { if s.is is .Gone && f >= s.first && f <= s.last { return true } }; false }
+/// Was it said that it can't be seen on `f`?
+pub fn Object.covered(o: Object, f: u64) -> bool { for s in o.spells { if (s.is is .Hidden || s.is is .Outside) && f >= s.first && f <= s.last { return true } }; false }
+
+/// The frames something really is on. What is placed by hand stays at its last pin for ever, which says nothing.
+pub fn really(o: Object) -> (u64, u64) {
+    if o.tracked() || o.pins.is_empty() || o.follows is .Some(_) { return (o.first, o.last) }
+    let (a, b) = (std.num.max(o.first, o.pins[0].frame), std.num.min(o.last, o.pins[o.pins.len() - 1].frame))
+    if a > b { (o.first, o.last) } else { (a, b) }
+}
+
+/// From its first to its last frame, without a hole: how it is to be seen. What is only guessed between pins counts as hidden, unless somebody said more.
+pub fn Object.spells_all(o: Object) -> Vec<Spell> {
+    let (a, b) = really(o)
+    let less: Vec<Spell> = []
+    if !o.tracked() {
+        for k in 0..o.pins.len() {
+            let p = o.pins[k]
+            let (from, to) = (if k > 0 && (p.guess || o.pins[k - 1].guess) { o.pins[k - 1].frame + 1 } else { p.frame }, if p.guess { p.frame + 1 } else { p.frame })
+            if from < to { cast(mut less, Spell { first: from, last: to - 1, is: .Hidden }) }
+        }
+    }
+    for s in o.spells { cast(mut less, s) }
+    let out: Vec<Spell> = []
+    let at = a
+    for s in less {
+        if s.last < a || s.first > b { continue }
+        let q = Spell { first: std.num.max(s.first, a), last: std.num.min(s.last, b), ..s.clone() }
+        if q.first > at { out.push(Spell { first: at, last: q.first - 1, is: .Seen }) }
+        at = q.last + 1
+        out.push(move q)
+    }
+    if at <= b { out.push(Spell { first: at, last: b, is: .Seen }) }
+    out
+}
+
+/// Where what is known about these two is in the list.
+pub fn Project.tie(p: Project, a: u64, b: u64) -> Option<u64> {
+    for i in 0..p.links.len() { let l = p.links[i].clone(); if l.a == a && l.b == b || l.a == b && l.b == a { return .Some(i) } }
+    .None
+}
+/// What is known about a subject and any other: the other one, and that.
+pub fn Project.ties_of(p: Project, id: u64) -> Vec<(u64, Link)> {
+    let out: Vec<(u64, Link)> = []
+    for l in p.links { if l.a == id { out.push((l.b, l.clone())) } else if l.b == id { out.push((l.a, l.clone())) } }
+    out
+}
+
+/// Part of the time a subject is there. `is` none: nothing is known, and nobody said why.
+@derive(Eq, Show) pub struct Phase { pub first: u64, pub last: u64, pub is: Option<Visible>, pub why: str = "" }
+
+priv fn clear(is: Visible) -> u64 { match is { .Seen => 4, .Partly => 3, .Hidden => 2, .Outside => 2, .Gone => 1 } }
+
+/// How a subject is to be seen from the first to the last frame anything in it is there, all its objects together: where one sees it, it is seen.
+pub fn Project.over_time(p: Project, id: u64) -> Vec<Phase> {
+    let .Some(k) = p.subject(id) else { return [] }
+    let all: Vec<Spell> = []
+    for o in p.objects {
+        if !p.subjects[k].uses.contains(o.id) || o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
+        for s in o.spells_all() { all.push(s.clone()) }
+        // Also why there is nothing before the next one.
+        for s in o.spells { all.push(s.clone()) }
+    }
+    let cuts: Vec<u64> = []
+    for s in all { cuts.push(s.first); cuts.push(s.last + 1) }
+    cuts.sort_by { a, b => a.cmp(b) }
+    let out: Vec<Phase> = []
+    for i in 1..cuts.len() {
+        if cuts[i] == cuts[i - 1] { continue }
+        let t = Phase { first: cuts[i - 1], last: cuts[i] - 1, is: .None }
+        let best = 0u64
+        for s in all { if s.first <= t.first && s.last >= t.last && (clear(s.is) > best || clear(s.is) == best && t.why.is_empty() && !s.why.is_empty()) { best = clear(s.is); t.is = .Some(s.is); t.why = s.why.clone() } }
+        let n = out.len()
+        if n > 0 && out[n - 1].is == t.is && out[n - 1].why == t.why { out[n - 1].last = t.last } else { out.push(move t) }
+    }
+    out
+}

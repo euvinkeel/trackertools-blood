@@ -37,7 +37,7 @@ pub struct Desk {
 /// A picture as the owner's window shows it: what of which frames, and a small copy of it.
 struct Sight { views: Vec<store.View>, w: u32, h: u32, px: Vec<u8> }
 
-priv const EDITS: [str; 14] = ["next", "merge", "add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
+priv const EDITS: [str; 15] = ["next", "link", "merge", "add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
 
 /// Does what a call asks.
 pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
@@ -70,6 +70,7 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
             match call.name {
                 "look" => d.look(call, reel, tools)?
                 "measure" => d.measure(read<Measure>(call)?, reel, tools)?
+                "compare" => d.compare(read<Both>(call)?, reel, tools)?
                 "covered" => mcp.Tool.Result.text(d.covering(read<Cover>(call)?, d.others())?)
                 "say" => mcp.Tool.Result.text(d.speak(read<Saying>(call)?)?)
                 "status" | "open_video" => mcp.Tool.Result.text(d.status(call, board)?)
@@ -87,7 +88,7 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
     d.me.made = std.sys.Clock.wall().ns
     if !d.shop.write(d.now) { d.now = before; return mcp.Tool.Result.error("Can't write the project to ${d.shop.dir}. Nothing was changed.") }
     // Who is at a subject isn't for undo; a note or a subject of its own is.
-    if call.name == "next" || call.name == "subject" && topic.note is .None && topic.name is .None && topic.same_as is .None { return mcp.Tool.Result.text(said) }
+    if call.name == "next" || call.name == "subject" && topic.note is .None && topic.name is .None { return mcp.Tool.Result.text(said) }
     if call.name != "undo" { said.push(d.whose(before, call.name, call.arguments_raw)); d.steps.push((move before, d.now.clone())) }
     d.hand(board, mark)
     mcp.Tool.Result.text(said)

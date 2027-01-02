@@ -68,7 +68,7 @@ pub enum Msg {
     /// Something on the setup screen.
     Kit { what: Fitting }
     /// The AI agents, notes for them, the subjects, the project, whether the pin here is a guess, and what of a tracker goes by hand.
-    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Mention { what: Mentioned }, Limit { what: Limited }, Project { what: Titled }, Guess, Mend { what: Mended }
+    Guest { what: Guesting }, Note { what: Noted }, Subject { what: Subjected }, Mention { what: Mentioned }, Limit { what: Limited }, Project { what: Titled }, Guess, Mend { what: Mended }, Spell { what: Spelled }
     /// Chooses the video the project waits for.
     Film
 }
@@ -543,6 +543,7 @@ fn App.act(mut a: App, move msg: Msg) {
         .Guest { what } => a.guest_on(what)
         .Note { what } => a.note_on(move what)
         .Subject { what } => a.subject_on(move what)
+        .Spell { what } => a.spell_on(move what)
         .Mention { what } => a.mention_on(move what)
         .Limit { what } => if ready { a.limit_on(what) }
         .Project { what } => a.project_on(move what)

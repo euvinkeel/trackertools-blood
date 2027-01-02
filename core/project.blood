@@ -51,6 +51,8 @@ namespace core
     /// Where a sketch's hand is pulled to another place, in order.
     pub nudges: Vec<Nudge> = []
     pub kind: Kind
+    /// How it is to be seen, where that isn't simply seen. In order, and never two on one frame. See `cast`.
+    pub spells: Vec<Spell> = []
     /// Not drawn on the picture.
     pub hidden: bool = false
     /// Can't be picked or changed with the mouse.
@@ -109,13 +111,15 @@ namespace core
     pub objects: Vec<Object> = []
     pub subjects: Vec<Subject> = []
     pub notes: Vec<Note> = []
+    /// Which subjects are the same thing, aren't, or may be.
+    pub links: Vec<Link> = []
     /// The moments the owner marked, in the order of the video.
     pub ranges: Vec<Clip> = []
     pub in_: Option<u64> = .None
     pub out: Option<u64> = .None
 }
 
-pub fn Object.there(o: Object, f: u64) -> bool { f >= o.first && f <= o.last }
+pub fn Object.there(o: Object, f: u64) -> bool { f >= o.first && f <= o.last && !o.gone(f) }
 
 /// Does its place on `f` come from somebody's own pins, and not from a tracker? Such a place counts, even where it is only worked out.
 pub fn Object.placed(o: Object, f: u64) -> bool { !o.tracked() || taken_over(o.pins, f) is .Some(_) }
@@ -157,6 +161,7 @@ pub fn Project.tidy(mut p: Project) {
     }
     let all: Vec<u64> = [s.id for s in p.subjects]
     p.notes.retain { n => all.contains(n.of) }
+    p.links.retain { l => l.a != l.b && all.contains(l.a) && all.contains(l.b) }
     in_order(mut p.ranges)
     let spans: Vec<u64> = [r.id for r in p.ranges]
     for i in 0..p.subjects.len() { if !p.subjects[i].only.is_empty() { p.subjects[i].only.retain { u => spans.contains(u) } } }

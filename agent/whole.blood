@@ -43,7 +43,7 @@ fn Desk.stretches(d: Desk, s: core.Subject) -> Vec<(u64, u64, u64)> {
     let out: Vec<(u64, u64, u64)> = []
     for o in d.now.objects {
         if !s.uses.contains(o.id) || o.kind is .Sketch { .. } || o.kind is .Media { .. } { continue }
-        let (a, b) = really(o)
+        let (a, b) = core.really(o)
         while a < b && d.now.place(d.paths, o.id, a) is .None { a += 1 }
         while a < b && d.now.place(d.paths, o.id, b) is .None { b -= 1 }
         if d.now.place(d.paths, o.id, a) is .Some(_) { out.push((o.id, a, b)) }
@@ -72,8 +72,8 @@ fn Desk.may_go_on(d: Desk, s: core.Subject, first: (u64, u64, u64), last: (u64, 
     let out: Vec<str> = []
     let (long, reach) = (d.moment() * 2, d.info.width.to_f64() / 12.0)
     for o in d.now.objects {
-        if s.uses.contains(o.id) || o.kind is .Media { .. } || o.kind is .Sketch { .. } || out.len() >= TOLD { continue }
-        let (a, b) = really(o)
+        if s.uses.contains(o.id) || o.kind is .Media { .. } || o.kind is .Sketch { .. } || out.len() >= TOLD || (d.now.subjects.any { t => t.uses.contains(o.id) && d.settled_on(s.id, t.id) }) { continue }
+        let (a, b) = core.really(o)
         // They may overlap by a few frames.
         for before in [true, false] {
             let (mine, theirs, id) = if before { (first.1, b, first.0) } else { (last.2, a, last.0) }
@@ -89,6 +89,12 @@ fn Desk.may_go_on(d: Desk, s: core.Subject, first: (u64, u64, u64), last: (u64, 
         }
     }
     out
+}
+
+/// Why there is nothing of a subject on frame `f`, if somebody said so.
+priv fn Desk.reason(d: Desk, s: core.Subject, f: u64) -> str {
+    for o in d.now.objects { if s.uses.contains(o.id) && o.spell(f) is .Some(q) { return " (${state_word(q.is)}${if q.why.is_empty() { "" } else { ", ${q.why}" }})" } }
+    ""
 }
 
 /// Before a subject is done: what is to be seen just before it begins and just after it ends, with room round where it would be. Empty if there is nothing more to see, or this was shown already.
@@ -117,8 +123,8 @@ fn Desk.ends(mut d: Desk, s: core.Subject, reel: std.sync.Mutex<video.Reel>, too
     for q in wanted { if d.onward(q.0, q.1, q.2, w / 4.0) is .Some(p) { parts.push(Part { frame: q.2, x: std.num.clamp(p.0 - w / 2.0, 0.0, vw - w), y: std.num.clamp(p.1 - h / 2.0, 0.0, vh - h), w, h }) } }
     let gaps: Vec<str> = []
     let at = b
-    for i in 0..all.len() { if i > 0 && all[i].1 > at + 1 { gaps.push("${at + 1} to ${all[i].1 - 1}") }; at = if i == 0 { all[i].2 } else { std.num.max(at, all[i].2) } }
-    let text = "Subject ${titled(s)} goes from frame $a to $b now${if gaps.is_empty() { "" } else { ", with nothing on frames ${joined(gaps, ", ")}" }}."
+    for i in 0..all.len() { if i > 0 && all[i].1 > at + 1 { gaps.push("${at + 1} to ${all[i].1 - 1}${d.reason(s, at + 1)}") }; at = if i == 0 { all[i].2 } else { std.num.max(at, all[i].2) } }
+    let text = "Subject ${titled(s)} goes from frame $a to $b now${if gaps.is_empty() { "" } else { ", with nothing on frames ${joined(gaps, ", ")}. If you know why, say it with change and spans" }}."
     let out: Vec<mcp.Content> = []
     if !parts.is_empty() {
         let (cols, _, k) = laid(parts.len(), w, h)
@@ -126,9 +132,9 @@ fn Desk.ends(mut d: Desk, s: core.Subject, reel: std.sync.Mutex<video.Reel>, too
         out.push(.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" })
         text.push(" This picture shows what is just outside that, round where it would be: ${frames_of([p.frame for p in parts])}. Is it there already, or still, perhaps small, partly hidden, or seen from another side? Then go on from there, as far as you can tell that it is the same one. If you can't tell, leave it there: don't guess which one it is. In say, tell why it begins and ends where it does.")
     }
-    for o in d.now.objects { if all.any({ q => q.0 == o.id }) && d.me.is(o.by) && !o.tracked() && o.follows is .None && really(o) != (o.first, o.last) { let (x, y) = really(o); text.push("\n${called(o)} is there on frames ${o.first} to ${o.last}, but pinned only from $x to $y: outside of that it just stands still. Set first and last with change.") } }
+    for o in d.now.objects { if all.any({ q => q.0 == o.id }) && d.me.is(o.by) && !o.tracked() && o.follows is .None && core.really(o) != (o.first, o.last) { let (x, y) = core.really(o); text.push("\n${called(o)} is there on frames ${o.first} to ${o.last}, but pinned only from $x to $y: outside of that it just stands still. Set first and last with change.") } }
     let same = d.may_go_on(s, first, last)
-    if !same.is_empty() { text.push("\nThis may be the same thing:\n  ${joined(same, "\n  ")}\nLook at both. If it is the same, make one subject of the two: subject with one of them, and the other one as same_as.") }
+    if !same.is_empty() { text.push("\nThis may be the same thing:\n  ${joined(same, "\n  ")}\ncompare shows both. Then say with link what you think: same, different, or maybe if you can't tell.") }
     if out.is_empty() && !text.contains("\n") && gaps.is_empty() { return [] }
     out.push(.Text(text))
     out

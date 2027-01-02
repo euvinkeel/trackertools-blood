@@ -51,6 +51,7 @@ priv fn change(a: core.Object, b: core.Object) -> Change {
         if a.last != b.last { c.spans.push((std.num.min(a.last, b.last), std.num.max(a.last, b.last))) }
         return c
     }
+    if a.spells != b.spells { for s in b.spells { if !a.spells.contains(s) { c.spans.push((s.first, s.last)) } }; return c }
     c.how = if a.name != b.name { .Renamed } else if b.hidden && !a.hidden { .Hidden } else if a.hidden && !b.hidden { .Shown } else { .Changed }
     c
 }
@@ -94,6 +95,8 @@ pub fn in_words(was: core.Project, now: core.Project) -> str {
             let b = was.ranges[i].clone()
             if b != r { return "Changed the range ${r.name}" }
         }
+        for l in now.links { if !was.links.contains(l) { let (x, y) = (now.name_of(l.a), now.name_of(l.b)); return match l.is { .Same => "Said that $x and $y are the same", .Different => "Said that $x and $y are different", .Maybe => "Said that $x and $y may be the same" } } }
+        if now.links.len() < was.links.len() { return "Forgot whether two subjects are the same" }
         if now.name != was.name { return if now.name.is_empty() { "Took the project's name away" } else { "Named the project ${now.name}" } }
         if now.about != was.about { return "Changed what is said about the project" }
         if now.in_ != was.in_ || now.out != was.out { return "Changed the in and out points" }

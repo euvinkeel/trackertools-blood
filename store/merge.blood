@@ -14,6 +14,7 @@ pub fn merge(base: core.Project, mine: core.Project, theirs: core.Project) -> co
     q.subjects = subjects(base, mine, t)
     q.notes = notes(base, mine, t)
     q.ranges = ranges(base, mine, t)
+    q.links = links(base, mine, t)
     // The order comes from whoever changed it. What only the other one has goes behind what it was behind.
     let kept = order(mine) == order(base)
     let ids = if kept { order(t) } else { order(mine) }
@@ -95,6 +96,7 @@ fn renumber(mut p: core.Project, id: u64, to: u64) {
         for k in 0..p.subjects[i].only.len() { if p.subjects[i].only[k] == id { p.subjects[i].only[k] = to } }
     }
     for i in 0..p.ranges.len() { if p.ranges[i].id == id { p.ranges[i].id = to } }
+    for i in 0..p.links.len() { if p.links[i].a == id { p.links[i].a = to }; if p.links[i].b == id { p.links[i].b = to } }
     for i in 0..p.notes.len() { if p.notes[i].id == id { p.notes[i].id = to }; if p.notes[i].of == id { p.notes[i].of = to }; for k in 0..p.notes[i].only.len() { if p.notes[i].only[k] == id { p.notes[i].only[k] = to } } }
 }
 
@@ -165,6 +167,17 @@ priv fn ranges(base: core.Project, mine: core.Project, theirs: core.Project) -> 
     out
 }
 
+/// What is known about two subjects, from both: where both said something new, mine stays.
+priv fn links(base: core.Project, mine: core.Project, theirs: core.Project) -> Vec<core.Link> {
+    let out: Vec<core.Link> = []
+    for m in mine.links {
+        let same = base.tie(m.a, m.b) is .Some(i) && base.links[i] == m
+        if theirs.tie(m.a, m.b) is .Some(k) { out.push(if same { theirs.links[k].clone() } else { m.clone() }) } else if !same { out.push(m.clone()) }
+    }
+    for t in theirs.links { if mine.tie(t.a, t.b) is .None && base.tie(t.a, t.b) is .None { out.push(t.clone()) } }
+    out
+}
+
 /// One object. None where it is gone.
 priv fn one(base: Option<core.Object>, mine: Option<core.Object>, theirs: Option<core.Object>) -> Option<core.Object> {
     let .Some(m) = mine else { return if base is .Some(_) { .None } else { theirs.clone() } }
@@ -209,6 +222,10 @@ fn Edit.into(e: Edit, mut q: core.Object) {
     if e.name && q.name == b.name { q.name = t.name.clone(); q.handle = t.handle.clone() }
     // Nudges count a sketch's takes, so the two go together.
     if e.kind && q.kind == b.kind && q.nudges == b.nudges { q.kind = t.kind.clone(); q.nudges = t.nudges.clone() }
+    // What either of us said about some frames. Where both did, mine holds.
+    if b.spells != t.spells {
+        if q.spells == b.spells { q.spells = t.spells.clone() } else { let all = t.spells.clone(); for s in q.spells { if !b.spells.contains(s) { core.cast(mut all, s) } }; q.spells = move all }
+    }
     if q.hidden == b.hidden { q.hidden = t.hidden }
     if q.locked == b.locked { q.locked = t.locked }
     if q.by == b.by { q.by = t.by.clone() }

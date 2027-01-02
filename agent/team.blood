@@ -30,7 +30,7 @@ fn Desk.next_one(mut d: Desk, here: [store.Guest]) -> str fails { No } {
         let gap = core.gap(d.starts(s), at) + if (here.any { g => g.name == s.taken }) { 1_000_000_000 } else { 0 }
         if gap < far { far = gap; best = .Some(s.id) }
     }
-    let .Some(id) = best else { return "No subject is free: ${busy} taken by others, $done done. $ORDER${d.look_first(here)} Otherwise check what others say is done, and send back what is wrong with subject and back. If all is right, you are finished.${if here.is_empty() { "" } else { "\n${d.roster(d.part(here), here)}" }}" }
+    let .Some(id) = best else { return "No subject is free: ${busy} taken by others, $done done. $ORDER${d.look_first(here)} ${d.open_ties()}Otherwise settle what isn't settled (compare, then link), check what others say is done, and send back what is wrong with subject and back. If all is right, you are finished.${if here.is_empty() { "" } else { "\n${d.roster(d.part(here), here)}" }}" }
     let left: u64 = d.now.subjects.len() - busy - done - 1
     "${d.about_subject(About { subject: .Some(id), take: .Some(true) }, here)?} ${if left == 0 { "It was the last free one" } else { "$left more free" }}, $busy taken by others, $done done."
 }
@@ -83,15 +83,17 @@ fn Desk.on_top(d: Desk, o: core.Object) -> Vec<(u64, str)> {
     let out: Vec<(u64, str)> = []
     if o.kind is .Media { .. } || o.kind is .Sketch { .. } { return out }
     let least = std.num.max(d.info.width.to_f64() / 200.0, 6.0)
-    let mine = really(o)
+    let mine = core.really(o)
     for q in d.now.objects {
         if q.id == o.id || d.me.is(q.by) || q.kind is .Media { .. } || q.kind is .Sketch { .. } { continue }
         if d.now.above(o.id).contains(q.id) || d.now.above(q.id).contains(o.id) { continue }
         // Two things of one subject may well be in the same place.
         let same = false
         for s in d.now.subjects { if s.uses.contains(o.id) && s.uses.contains(q.id) { same = true } }
-        let theirs = really(q)
+        let theirs = core.really(q)
         let (lo, hi) = (std.num.max(mine.0, theirs.0), std.num.min(mine.1, theirs.1))
+        // Somebody looked already, and they are two things.
+        for s in d.now.subjects { if s.uses.contains(o.id) { for l in d.now.ties_of(s.id) { if l.1.is is .Different && d.now.subject(l.0) is .Some(k) && d.now.subjects[k].uses.contains(q.id) { same = true } } } }
         if same || lo > hi { continue }
         let (all, close, most): (u64, u64, f64) = (0, 0, 0.0)
         let (from, to): (u64, u64) = (std.u64.MAX, 0)
@@ -134,7 +136,7 @@ fn telling(o: core.Object, most: u64) -> Vec<u64> {
     for i in 1..o.pins.len() { let (a, b) = (o.pins[i - 1].frame, o.pins[i].frame); if b > a + 1 { gaps.push((b - a, (a + b) / 2)) } }
     gaps.sort_by { a, b => b.0.cmp(a.0) }
     let out: Vec<u64> = [g.1 for g in gaps[0..std.num.min(gaps.len(), most / 2)]]
-    let (a, b) = really(o)
+    let (a, b) = core.really(o)
     for f in spread(a, b, most - out.len()) { if !out.contains(f) { out.push(f) } }
     out.retain { f => f >= a && f <= b }
     out.sort()

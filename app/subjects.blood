@@ -304,6 +304,7 @@ priv fn subject_row(a: App, mut v: ui.View<Msg>, s: core.Subject, wide: f64, eac
         }
         end -= 16.0 + long
     }
+    if a.asks_about(s.id) { end -= 14.0; v.stack("open", ui.Box { pad: at_pad(end, each / 2.0 - 8.0), w: .Hug, h: .Hug }) { mut v => v.text("mark", "?", v.style(ui.Style { color: .Some(paper()), font: ui.Font.sized(12.5, 2u8) })) } }
     title(mut v, "name", called(s), 32.0, each, end - 34.0, if open { grey(250u8) } else { grey(if s.done { FAINT } else { 205u8 }) })
 }
 /// A name may be empty for a moment while it is typed.
@@ -377,6 +378,9 @@ priv fn subject_panel(a: App, mut v: ui.View<Msg>, k: u64, long: f64) {
             cross_button(mut v, "free", .Subject { what: .Free { id } })
         }
     } else if !s.said.is_empty() { v.text_box("said", s.said, .Fixed { pt: long.to_f32() }, .Hug, words(mut v, FAINT)) }
+    over_time(a, mut v, id, long)
+    for i in 0..a.h_.now.objects.len() { if s.uses.contains(a.h_.now.objects[i].id) { spell_lines(a, mut v, i, long) } }
+    tie_lines(a, mut v, id, long)
     rule(mut v, "r1", long)
 
     group(mut v, "things", "Belongs to it")

@@ -28,6 +28,10 @@ namespace core
     Remake { id: u64, kind: Kind, first: u64, last: u64, pins: Vec<Pin> }
     /// Pulls a sketch's hand. These take the place of the nudges it had.
     Nudge { id: u64, nudges: Vec<Nudge> }
+    /// Says how it is to be seen on some frames, over what was said there.
+    Spell { id: u64, spell: Spell }
+    /// Says whether two subjects are the same thing, in place of what was said about them. Forgets that.
+    Link { link: Link }, Unlink { a: u64, b: u64 }
     Hide { id: u64, on: bool }
     Lock { id: u64, on: bool }
     In { at: Option<u64> }
@@ -35,6 +39,8 @@ namespace core
     Into { object: Object, of: u64 }
     /// Adds a subject with its first notes; they get the project's next numbers. Changes one: it takes the place of the one with its number. Takes one away, with its notes; its objects stay.
     Subject { subject: Subject, notes: Vec<Note> }, Resubject { subject: Subject }, Unsubject { id: u64 }
+    /// Two subjects are one thing: all that is in `id`, and is known about it, goes into `to`.
+    Unite { id: u64, to: u64 }
     /// Puts an object or another subject in a subject, or takes it out.
     Use { of: u64, id: u64, on: bool }
     /// Adds a note about a subject. Changes one. Takes one away.
@@ -98,6 +104,9 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             if d < 0 && p.objects[i].pins.len() > 0 && p.objects[i].pins[0].frame.to_i64() + d < 0 && between(p.objects[i].pins, edge) is .Some(at) { pins.push(Pin { frame: 0, at, guess: guessed(p.objects[i].pins, (-d).to_u64()) }) }
             for k in p.objects[i].pins { let f = k.frame.to_i64() + d; if f > 0 || (f == 0 && pins.is_empty()) { pins.push(Pin { frame: f.to_u64(), at: k.at, guess: k.guess }) } }
             q.objects[i].pins = move pins
+            let spells: Vec<Spell> = []
+            for s in p.objects[i].spells { let (x, y) = (s.first.to_i64() + d, s.last.to_i64() + d); if y >= 0 { spells.push(Spell { first: std.num.max(x, 0).to_u64(), last: y.to_u64(), ..s.clone() }) } }
+            q.objects[i].spells = move spells
         }
         .Row { id, to } => {
             let .Some(i) = p.index(id) else { return .None }
@@ -158,6 +167,17 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
             if !(p.objects[i].kind is .Sketch { .. }) { return .None }
             q.objects[i].nudges = nudges.clone()
         }
+        .Spell { id, spell } => {
+            let .Some(i) = p.index(id) else { return .None }
+            let s = Spell { last: std.num.min(spell.last, end), ..spell.clone() }
+            if s.first > s.last { return .None }
+            cast(mut q.objects[i].spells, s)
+        }
+        .Link { link } => {
+            if link.a == link.b || p.subject(link.a) is .None || p.subject(link.b) is .None { return .None }
+            if p.tie(link.a, link.b) is .Some(k) { q.links[k] = link.clone() } else { q.links.push(link.clone()) }
+        }
+        .Unlink { a, b } => { let .Some(k) = p.tie(a, b) else { return .None }; let _ = q.links.try_remove(k) }
         .Hide { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].hidden = on }
         .Lock { id, on } => { let .Some(i) = p.index(id) else { return .None }; q.objects[i].locked = on }
         .Into { object, of } => {
@@ -174,6 +194,20 @@ pub fn Project.after(p: Project, c: Command, count: u64) -> Option<Project> {
         }
         .Resubject { subject } => { let .Some(i) = p.subject(subject.id) else { return .None }; q.subjects[i] = subject.clone() }
         .Unsubject { id } => { if p.subject(id) is .None { return .None }; q.subjects.retain { s => s.id != id } }
+        .Unite { id, to } => {
+            let (.Some(i), .Some(k)) = (p.subject(id), p.subject(to)) else { return .None }
+            if id == to { return .None }
+            let (s, t) = (p.subjects[i].clone(), p.subjects[k].clone())
+            for n in 0..q.notes.len() { if q.notes[n].of == id { q.notes[n].of = to } }
+            for u in s.uses { if u != to && !t.uses.contains(u) { t.uses.push(u) } }
+            t.uses.retain { u => u != id }
+            if !s.about.trim().is_empty() && !t.about.contains(s.about) { t.about = "${t.about}\n${s.about}".trim().clone() }
+            // What isn't finished yet stays to be done.
+            if t.done && !s.done { t.done = false; t.taken = s.taken.clone() }
+            q.subjects[k] = move t
+            for l in p.ties_of(id) { if l.0 != to && p.tie(to, l.0) is .None { q.links.push(Link { a: to, b: l.0, ..l.1.clone() }) } }
+            q.subjects.retain { s => s.id != id }
+        }
         .Use { of, id, on } => {
             let .Some(i) = p.subject(of) else { return .None }
             if !on { q.subjects[i].uses.retain { u => u != id } } else if !p.subjects[i].uses.contains(id) { q.subjects[i].uses.push(id) }

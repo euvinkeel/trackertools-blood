@@ -187,7 +187,7 @@ fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>
 }
 
 /// What a call says about where the agent is at. The rest of it is for the tool itself.
-@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<On1> = .None, subject: Option<u64> = .None, take: Option<bool> = .None, done: Option<bool> = .None, back: Option<str> = .None, give: Option<str> = .None, same_as: Option<u64> = .None }
+@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<On1> = .None, subject: Option<u64> = .None, take: Option<bool> = .None, done: Option<bool> = .None, back: Option<str> = .None, give: Option<str> = .None, with: Option<u64> = .None, state: str = "", spans: Vec<Span> = [] }
 @derive(std.Json) struct On1 { frame: u64 = 0 }
 
 /// A call in a few words for the owner: while it is at it, and when it is done. "" says nothing.
@@ -221,11 +221,13 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
         "add_pattern" => ("Showing $it on $on", "Showed $it on $on")
         "pin" => ("Pinning $it on $on", "Pinned $it on $on")
         "clear_frame" => ("Clearing $it on $on", "Cleared $it on $on")
-        "change" => { let old = short(label(was, g.object ?? 0), 30); ("Changing $old", if old == it { "Changed $it" } else { "Renamed $old to $it" }) }
+        "change" => { let old = short(label(was, g.object ?? 0), 30); if !g.spans.is_empty() { ("Saying when $it can be seen", "Said when $it can be seen") } else { ("Changing $old", if old == it { "Changed $it" } else { "Renamed $old to $it" }) } }
         "put_inside" => if g.inside is .Some(up) { let into = short(label(now, up), 30); ("Putting $it inside $into", "Put $it inside $into") } else { ("Taking $it out", "Took $it out") }
         "delete" => ("Deleting $it", "Deleted $it")
         "next" => { let n = ""; for s in now.subjects { if was.subject(s.id) is .Some(k) && was.subjects[k].taken != s.taken && !s.taken.is_empty() { n = short(s.name, 30) } }; ("Looking for the next subject", if n.is_empty() { "Found no free subject" } else { "Took on $n" }) }
         "say" => ("Saying something", "Said something")
+        "link" => { let (x, y) = (short(was.name_of(g.subject ?? 0), 30), short(was.name_of(g.with ?? 0), 30)); ("Settling whether $x and $y are the same", match g.state { "same" => "Said that $x and $y are the same", "different" => "Said that $x and $y are different", _ => "Said that $x and $y may be the same" }) }
+        "compare" => { let (x, y) = (short(now.name_of(g.subject ?? 0), 30), short(now.name_of(g.with ?? 0), 30)); ("Comparing $x and $y", "Compared $x and $y") }
         "merge" => ("Merging $it into another one", "Merged $it into another one")
         "measure" => ("Measuring on $from", "Measured on $from")
         "covered" => ("Seeing who has what", "Saw who has what")
@@ -233,7 +235,6 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
         "subject" => {
             let n = if g.subject is .Some(id) { short(now.name_of(id), 30) } else { short(g.name ?? "", 30) }
             if g.give is .Some(w) { ("Handing $n over", "Handed $n over to ${short(w, NAME)}") }
-            else if g.same_as is .Some(t) { let to = short(now.name_of(t), 30); ("Putting a subject into $to", "Put a subject into $to, which is the same") }
             else if g.back is .Some(_) { ("Sending $n back", "Sent $n back") }
             else if g.done == .Some(true) { ("Finishing $n", if g.subject is .Some(id) && now.subject(id) is .Some(k) && !now.subjects[k].done && !now.subjects[k].uses.is_empty() && was == now { "Checked $n" } else { "Finished $n" }) }
             else if g.subject is .None && g.name is .Some(_) { ("Adding the subject $n", "Added the subject $n") }

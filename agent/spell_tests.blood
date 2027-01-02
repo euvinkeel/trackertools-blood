@@ -1,0 +1,68 @@
+namespace agent
+
+priv fn span(first: u64, last: u64, state: str, why: str) -> Span { Span { first, last, state: state.clone(), why: why.clone() } }
+priv fn tying(a: u64, b: u64, state: str) -> Tying { Tying { subject: a, with: b, state: state.clone(), why: "Same roof rack" } }
+
+test "an agent says when a thing can't be seen, and why, and everyone reads it" {
+    let d = room([runs("Van", "Claude", 20, 60, 100.0, 5.0)])
+    let said = d.change(Change { object: 1, spans: [span(30, 35, "hidden", "behind the pillar"), span(40, 44, "gone", ""), span(50, 50, "partly", "")] })?
+    assert said.contains("hidden on 30 to 35 (behind the pillar), not there on 40 to 44, partly covered on 50")
+    let o = d.now.objects[0].clone()
+    assert told_on(o, 32, false) == ", hidden (behind the pillar)" && told_on(o, 25, true) == "" && told_on(o, 25, false).contains("guessed")
+    assert d.now.place(d.paths, 1, 42) is .None && d.now.place(d.paths, 1, 33) is .Some(s) && !s.sure
+    // Once more is no mistake, and seen takes it back.
+    let _ = d.change(Change { object: 1, spans: [span(40, 44, "gone", "")] })?
+    let back = d.change(Change { object: 1, spans: [span(0, 299, "seen", "")] })?
+    assert !back.contains("hidden") && d.now.objects[0].spells.is_empty()
+    assert (try d.change(Change { object: 1, spans: [span(5, 3, "hidden", "")] })) is .Err(_) && (try d.change(Change { object: 1, spans: [span(1, 3, "lost", "")] })) is .Err(_) && (try d.change(Change { object: 1, spans: [span(1, 300, "hidden", "")] })) is .Err(_)
+}
+
+test "maybe stays an open question, different ends it, and same makes one of two" {
+    let d = room([runs("A", "Claude", 0, 40, 100.0, 1.0), runs("B", "Codex", 50, 90, 150.0, 1.0), holding("Van", "Claude", [1]), holding("Dark car", "Codex", [2])])
+    let (a, b) = (d.now.subjects[0].id, d.now.subjects[1].id)
+    let first = d.stretches(d.now.subjects[0])[0]
+    assert d.may_go_on(d.now.subjects[0], first, first).len() == 1
+    let (words, said) = d.tie_up(tying(a, b, "maybe"), [here("Codex")])?
+    assert said.contains("open question") && words.len() == 1 && words[0].to == "Codex" && words[0].text.contains("maybe the same thing as")
+    assert d.open_ties().contains("\"Van\" is maybe the same thing as") && d.open_ties().contains("Claude: Same roof rack") && d.ties_told(b).contains("\"Van\"")
+    // Whoever looks again adds to it, and is not asked what was asked already.
+    assert d.may_go_on(d.now.subjects[0], first, first).is_empty()
+    let _ = d.tie_up(Tying { why: "Other lights", ..tying(b, a, "different") }, [])?
+    assert d.open_ties() == "" && d.now.links.len() == 1 && d.now.links[0].why == "Claude: Other lights | Claude: Same roof rack"
+    let (told, done) = d.tie_up(tying(b, a, "same"), [])?
+    assert told.is_empty() && done.contains("is gone") && d.now.subjects.len() == 1 && d.now.subjects[0].name == "Van" && d.now.links.is_empty()
+    assert (try d.tie_up(tying(a, a, "same"), [])) is .Err(_) && (try d.tie_up(tying(a, 99, "same"), [])) is .Err(_)
+}
+
+test "the same, where the two can't be made one, stays told" {
+    let d = room([holding("Van", "Codex", []), holding("Dark car", "Codex", [])])
+    let (a, b) = (d.now.subjects[0].id, d.now.subjects[1].id)
+    let (words, said) = d.tie_up(tying(a, b, "same"), [here("Codex")])?
+    assert said.contains("They stay two for now") && d.now.subjects.len() == 2 && words.len() == 1 && d.open_ties().contains("the same thing as")
+    assert (try d.tie_up(Tying { why: " ", ..tying(a, b, "same") }, [])) is .Err(_) && (try d.tie_up(tying(a, b, "sure"), [])) is .Err(_)
+}
+
+test "what two subjects know about others stays when they become one" {
+    let d = room([holding("Van", "Claude", []), holding("Dark car", "Claude", []), holding("Truck", "Claude", [])])
+    let (a, b, c) = (d.now.subjects[0].id, d.now.subjects[1].id, d.now.subjects[2].id)
+    let _ = d.tie_up(tying(b, c, "different"), [])?
+    let _ = d.tie_up(tying(a, b, "same"), [])?
+    assert d.now.tie(a, c) is .Some(i) && d.now.links[i].is is .Different && d.now.links.len() == 1
+}
+
+test "two paths are measured across the time between them, and the camera's own movement with them" {
+    let d = room([runs("A", "Claude", 0, 40, 100.0, 10.0), runs("B", "Codex", 50, 90, 620.0, 10.0), runs("Post", "Codex", 0, 90, 900.0, -2.0)])
+    let (p, q) = facing([(2, 50, 90)], [(1, 0, 40)])
+    assert p.0 == 1 && q.0 == 2 && d.pace(1, 40, true) == .Some((10.0, 0.0)) && d.pace(2, 50, false) == .Some((10.0, 0.0))
+    let said = d.measured(p, q)
+    assert said.contains("ends on frame 40 at 500, 500") && said.contains("12, 0 pixels a frame") && said.contains("20 pixels from where #2 B begins") && said.contains("#3 Post by -20, 0")
+    assert said.contains("on frame 40: #1, this one; #3.") && said.contains("On frame 50: #2, the other one; #3.")
+}
+
+test "two things on the same frames can't be one, and it is told how far apart they are" {
+    let d = room([runs("A", "Claude", 0, 60, 100.0, 1.0), runs("B", "Codex", 50, 90, 350.0, 1.0)])
+    let (p, q) = facing([(1, 0, 60)], [(2, 50, 90)])
+    assert d.measured(p, q).contains("200 to 200 pixels apart") && !d.measured(p, q).contains("guessed")
+    d.now.objects[1].pins[3].guess = true
+    assert d.measured(p, q).contains("at least one of them is only guessed")
+}

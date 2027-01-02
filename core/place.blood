@@ -54,7 +54,13 @@ pub fn Project.place(p: Project, paths: Paths, id: u64, f: u64) -> Option<Seen> 
 /// The same without asking whether the object's bar covers the frame.
 pub fn Project.path(p: Project, paths: Paths, id: u64, f: u64) -> Option<Seen> { if p.index(id) is .Some(i) { find(p, paths, i, f, 0) } else { .None } }
 
+/// Where it is hidden, nobody saw its place there, whoever worked it out.
 priv fn find(p: Project, paths: Paths, i: u64, f: u64, deep: u64) -> Option<Seen> {
+    let s = raw_find(p, paths, i, f, deep)
+    if s is .Some(q) && q.sure && !p.objects[i].spells.is_empty() && p.objects[i].covered(f) { return .Some(Seen { sure: false, ..q }) }
+    s
+}
+priv fn raw_find(p: Project, paths: Paths, i: u64, f: u64, deep: u64) -> Option<Seen> {
     if deep > 32 { return .None }
     let (w, h): (f64, f64) = match p.objects[i].kind { .Media { w, h, .. } => (w, h), _ => (0.0f64, 0.0f64) }
     if p.objects[i].tracked() {

@@ -2,10 +2,10 @@
 namespace agent
 
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Remark { frame: u64, box: Vec<f64>, text: str = "" }
-@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None, apart: bool = false, give: Option<str> = .None, same_as: Option<u64> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None, apart: bool = false, give: Option<str> = .None }
 
 /// Does a call to the tool `subject` change anything?
-fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) || a.give is .Some(_) || a.same_as is .Some(_) }
+fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) || a.give is .Some(_) }
 
 /// How the words begin that say why a finished subject has to be done again.
 pub const SENT: str = "Sent back by "
@@ -212,6 +212,8 @@ fn Desk.annotation(d: Desk, id: u64, here: [store.Guest], board: std.sync.Mutex<
     let about = [joined(std.text.split_whitespace(l), " ") for l in std.text.split(s.about, "\n")]
     about.retain { l => !l.is_empty() }
     if !about.is_empty() { out.push("\nWhat the owner says about it: ${joined(about, "\n  ")}${d.meant(s.about, "\n  ")}") }
+    out.push(d.over_time(id))
+    out.push(d.ties_told(id))
     let notes = d.now.notes_of(id)
     if !notes.is_empty() { out.push("\nNotes, in the order of the video:"); for n in notes { out.push("\n  ${d.worded(n)}") } }
     let things: Vec<core.Object> = []

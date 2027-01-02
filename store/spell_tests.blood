@@ -1,0 +1,26 @@
+namespace store
+
+priv fn start() -> core.Project {
+    let p = core.Project {}
+    for n in ["A", "B", "C"] { p = p.after(.Subject { subject: core.Subject { id: 0, name: n.clone() }, notes: [] }, 100) ?? p }
+    p.after(.Add { object: core.Object { id: 0, name: "Car", last: 99, kind: .Point, pins: [core.Pin { frame: 0, at: core.Pose {} }] } }, 100) ?? p
+}
+priv fn says(p: core.Project, c: core.Command) -> core.Project { p.after(c, 100) ?? p.clone() }
+priv fn over(a: u64, b: u64, is: core.Visible) -> core.Command { .Spell { id: 4, spell: core.Spell { first: a, last: b, is } } }
+
+test "what two said about different frames, and about different subjects, is all kept" {
+    let base = says(start(), over(0, 5, .Hidden))
+    let mine = says(says(base, over(10, 20, .Hidden)), .Link { link: core.Link { a: 1, b: 2, is: .Maybe } })
+    let theirs = says(says(base, over(40, 50, .Gone)), .Link { link: core.Link { a: 2, b: 3, is: .Different } })
+    let q = merge(base, mine, theirs)
+    assert [(s.first, s.is) for s in q.objects[0].spells] == [(0u64, core.Visible.Hidden), (10, .Hidden), (40, .Gone)] && q.links.len() == 2
+    // Where both answered the same question, mine holds; what one took back is gone.
+    let both = merge(q, says(q, .Link { link: core.Link { a: 1, b: 2, is: .Same } }), says(says(q, .Link { link: core.Link { a: 2, b: 1, is: .Different } }), .Unlink { a: 2, b: 3 }))
+    assert both.links.len() == 1 && both.links[0].is is .Same
+}
+
+test "it is said in words, and the frames it is about light up" {
+    let (was, now) = (start(), says(start(), over(10, 20, .Hidden)))
+    assert changes(was, now)[0].spans == [(10, 20)] && in_words(was, now) == "Changed Car"
+    assert in_words(was, says(was, .Link { link: core.Link { a: 1, b: 2, is: .Maybe } })) == "Said that A and B may be the same"
+}

@@ -73,10 +73,10 @@ fn Desk.look(mut d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>,
         let p = parts[i]
         text.push("${if text.is_empty() { "" } else { "\n" }}Frame ${p.frame} (${fine((d.frames.time(p.frame) - d.frames.time(0)).to_f64() / 1_000_000.0)} s), x ${tenth(p.x)} to ${tenth(p.x + p.w)}, y ${tenth(p.y)} to ${tenth(p.y + p.h)}${if got[i] { "" } else { ": this frame can't be read." }}")
         for o in d.now.objects {
-            let .Some(s) = d.now.place(d.paths, o.id, p.frame) else { if about == .Some(o.id) { text.push("\n  ${called(o)} isn't found here") }; continue }
+            let .Some(s) = d.now.place(d.paths, o.id, p.frame) else { if about == .Some(o.id) { text.push("\n  ${called(o)} ${if o.gone(p.frame) { "isn't there${told_on(o, p.frame, false)}" } else { "isn't found here" }}") }; continue }
             text.push("\n  ${called(o)} at ${tenth(s.at.x)}, ${tenth(s.at.y)}")
             if s.l + s.r > 0.0 { text.push(", box [${tenth(s.at.x - s.l)}, ${tenth(s.at.y - s.t)}, ${tenth(s.at.x + s.r)}, ${tenth(s.at.y + s.b)}]") }
-            if !s.sure { text.push(", guessed: it isn't seen here") }
+            text.push(told_on(o, p.frame, s.sure))
         }
     }
     if !a.plain {
@@ -100,8 +100,8 @@ fn Desk.claimed(d: Desk, n: core.Note, f: u64) -> bool {
     true
 }
 
-/// What is drawn on the frames, changed as `adjust` says: lines every so many pixels, these objects, and these notes on their own frames. `claims` are notes that show a little before and after too. `found`: what was measured, each with the number of its tile.
-struct Drawn { adjust: Adjust = Adjust {}, grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [], claims: Vec<core.Note> = [], found: Vec<(u64, Found)> = [] }
+/// What is drawn on the frames, changed as `adjust` says: lines every so many pixels, these objects, and these notes on their own frames. `claims` are notes that show a little before and after too. `found`: what was measured, each with the number of its tile. `trails`: ways, on every tile.
+struct Drawn { adjust: Adjust = Adjust {}, grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [], claims: Vec<core.Note> = [], found: Vec<(u64, Found)> = [], trails: Vec<Trail> = [] }
 
 /// Parts of frames beside and below each other in one picture, each at most `wide` x `high`, as a JPEG. Also which of them could be read.
 fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Drawn, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> (Vec<u8>, Vec<bool>) needs { std.sys.Process, std.tasks.Tasks } fails { No } {
@@ -127,6 +127,7 @@ fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw:
             for id in draw.objects { if d.now.index(id) is .Some(n) && d.now.place(d.paths, id, p.frame) is .Some(s) { paper.object(d.now.objects[n], s, on) } }
             for n in draw.notes { if n.frame == p.frame { paper.note(n, on, false) } }
             for n in draw.claims { if d.claimed(n, p.frame) { paper.note(n, on, n.frame != p.frame) } }
+            for t in draw.trails { paper.trail(t, on) }
             for m in draw.found { if m.0 == i + j { paper.found(m.1, on) } }
             paper.label(on)
         }

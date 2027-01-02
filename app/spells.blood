@@ -1,0 +1,147 @@
+/// When and how things are to be seen, and which subjects may be one thing: on the timeline's bars, and in the details. Agents say most of it; the owner sees it, puts it right, and settles what is open.
+namespace app
+
+pub enum Spelled {
+    /// To a frame.
+    To { frame: u64 }
+    /// To the place on a strip that is `long` points wide and goes from `first` to `last`.
+    Along { x: f64, long: f64, first: u64, last: u64 }
+    /// What was said about an object there doesn't count any more.
+    Clear { id: u64, first: u64, last: u64 }
+    /// Two subjects are the same thing, and become one; or they aren't; or nothing is known about them any more.
+    Same { a: u64, b: u64 }, Different { a: u64, b: u64 }, Forget { a: u64, b: u64 }
+}
+
+pub fn App.spell_on(mut a: App, move what: Spelled) {
+    match move what {
+        .To { frame } => a.go_to(frame)
+        .Along { x, long, first, last } => a.go_to(first + (std.num.clamp(x / long, 0.0, 1.0) * (last - first).to_f64() + 0.5).to_u64())
+        .Clear { id, first, last } => { let _ = a.do(.Spell { id, spell: core.Spell { first, last, is: .Seen } }) }
+        // The one that was first stays.
+        .Same { a: x, b: y } => { let to = std.num.min(x, y); let id = std.num.max(x, y); if a.do(.Unite { id, to }) { a.subject_show(to) } }
+        .Different { a: x, b: y } => if a.h_.now.tie(x, y) is .Some(i) { let l = a.h_.now.links[i].clone(); let _ = a.do(.Link { link: core.Link { is: .Different, by: "", ..l } }) }
+        .Forget { a: x, b: y } => { let _ = a.do(.Unlink { a: x, b: y }) }
+    }
+}
+
+priv fn in_short(is: core.Visible) -> str { match is { .Seen => "Seen", .Partly => "Partly covered", .Hidden => "Hidden", .Outside => "Outside the picture", .Gone => "Not there" } }
+
+/// A piece of a line: from, to, its middle, how thick, and its ink.
+@derive(Copy) struct Inked { l: f64, r: f64, y: f64, h: f64, ink: ui.Color }
+
+/// Dashes `on` long and `off` apart, only where one sees them. They lie still when the timeline is moved.
+priv fn dashes(mut all: Vec<Inked>, l: f64, r: f64, start: f64, y: f64, h: f64, on: f64, off: f64, ink: ui.Color) {
+    let x = start + std.f64.floor((l - start) / (on + off)) * (on + off)
+    while x < r { let (p, q) = (std.num.max(x, l), std.num.min(x + on, r)); if q > p { all.push(Inked { l: p, r: q, y, h, ink }) }; x += on + off }
+}
+
+/// The window draws only so many lines on one canvas.
+priv fn inked(mut v: ui.View<Msg>, key: str, all: [Inked], wide: f64, tall: f64) {
+    for k in 0..(all.len + 199) / 200 {
+        let few = all[k * 200..std.num.min((k + 1) * 200, all.len)].to_vec()
+        v.stack_at(key, k, ui.Box { w: .Hug, h: .Hug }) { mut v => v.canvas("lines", ui.Size { w: wide.to_f32(), h: tall.to_f32() }) { mut c, _ => for q in few { c.line(pt(q.l, q.y), pt(q.r, q.y), ui.canvas.StrokeStyle { width: q.h.to_f32(), ink: q.ink }) } } }
+    }
+}
+
+/// On the timeline: what isn't there is cut out of the bar, what can't be seen is dotted, what is partly covered is half as high. And why, where there is room.
+priv fn seen_on_bars(a: App, mut v: ui.View<Msg>, rows: core.Rows, from: u64, end: u64) {
+    let all: Vec<Inked> = []
+    let told: Vec<(f64, f64, str)> = []
+    let (high, wide) = (rows.each - 5.0, a.lanes())
+    for row in from..end {
+        let i = rows.all[row]
+        let o = a.h_.now.objects[i].clone()
+        let y = rows.y(row) - rows.top + 2.0
+        let (bl, br) = a.ends(i)
+        for s in o.spells {
+            let l = std.num.max(a.lens.x(s.first.to_f64()), std.num.max(bl, 0.0))
+            let r = std.num.min(a.lens.x(s.last.to_f64() + 1.0), std.num.min(br, wide))
+            if r <= l { continue }
+            let start = a.lens.x(s.first.to_f64())
+            // Why, but not over the name. The dots go on behind the words.
+            let name = std.num.max(bl, 0.0) + 9.0 + v.measure_text(o.name, small()).to_f64() + 10.0
+            let x = std.num.max(l + 6.0, name)
+            let dots = l
+            if rows.each >= 20.0 && r - x > 40.0 && told.len() < 60 {
+                let text = shorter(mut v, if s.why.is_empty() { in_short(s.is) } else { s.why.clone() }, r - x - 8.0)
+                if text.len() >= 4 { dots = x + v.measure_text(text, small()).to_f64() + 6.0; told.push((x, y, text)) }
+            }
+            match s.is {
+                .Gone => { all.push(Inked { l, r, y: y + high / 2.0, h: high + 1.0, ink: grey(19u8) }); dashes(mut all, dots, r, start, y + high / 2.0, 1.0, 2.0, 7.0, tint(o.id).with_alpha(0.45)) }
+                .Hidden | .Outside => { all.push(Inked { l, r, y: y + high / 2.0, h: high, ink: grey(12u8).with_alpha(0.72) }); dashes(mut all, dots, r, start, y + high / 2.0, 2.5, if s.is is .Hidden { 2.5 } else { 7.0 }, 4.5, tint(o.id).with_alpha(0.95)) }
+                _ => all.push(Inked { l, r, y: y + high * 0.25, h: high / 2.0, ink: grey(12u8).with_alpha(0.72) })
+            }
+        }
+    }
+    inked(mut v, "spells", all, wide, a.rows_tall())
+    for k in 0..told.len() {
+        let t = told[k].clone()
+        v.stack_at("why", k, ui.Box { pad: at_pad(t.0, t.1), w: .Hug, h: .Hug }) { mut v => v.row("line", ui.Box { w: .Hug, h: .Fixed { pt: high.to_f32() }, align: .Center }) { mut v => v.text("text", t.2, words(mut v, 190u8)) } }
+    }
+}
+
+/// In a subject's details: all of it over time, as one line.
+priv fn over_time(a: App, mut v: ui.View<Msg>, id: u64, long: f64) {
+    let all = a.h_.now.over_time(id)
+    if all.is_empty() { return }
+    let (first, last) = (all[0].first, all[all.len() - 1].last)
+    let each = long / (last - first + 1).to_f64()
+    let ink = paper(0.85)
+    let lines: Vec<Inked> = []
+    for s in all {
+        let l = (s.first - first).to_f64() * each
+        let r = std.num.max((s.last + 1 - first).to_f64() * each, l + 1.0)
+        match s.is {
+            .Some(.Seen) => lines.push(Inked { l, r, y: 9.0, h: 10.0, ink })
+            .Some(.Partly) => lines.push(Inked { l, r, y: 11.5, h: 5.0, ink })
+            .Some(.Hidden) => dashes(mut lines, l, r, l, 9.0, 2.5, 2.5, 3.5, ink)
+            .Some(.Outside) => dashes(mut lines, l, r, l, 9.0, 2.5, 6.0, 3.5, ink)
+            _ => {}
+        }
+    }
+    let f = a.seen()
+    if f >= first && f <= last { let x = ((f - first).to_f64() + 0.5) * each; lines.push(Inked { l: x - 0.75, r: x + 0.75, y: 9.0, h: 18.0, ink: grey(255u8) }) }
+    v.stack("time", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Fixed { pt: 18.0 } }) { mut v => inked(mut v, "phases", lines, long, 18.0) }
+    v.on_input { move e => match e.kind { .Down { button: .Left, .. } => .Send(.Spell { what: .Along { x: e.x.to_f64(), long, first, last } }), _ => .Pass } }
+    v.row("ends", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug }) { mut v => v.text_box("from", a.time_of(first), .Fill, .Hug, words(mut v, FAINT)); v.text("to", a.time_of(last), words(mut v, FAINT)) }
+}
+
+/// What was said about an object: when, how, and why. A press goes there, the cross takes it back.
+priv fn spell_lines(a: App, mut v: ui.View<Msg>, i: u64, long: f64) {
+    let o = a.h_.now.objects[i].clone()
+    for k in 0..std.num.min(o.spells.len(), 20) {
+        let s = o.spells[k].clone()
+        v.stack_at("spell", o.id * 1000 + k, ui.Box { w: .Hug, h: .Hug }) { mut v => v.row("line", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 3.0 }) { mut v =>
+            v.row("what", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(5.0, 3.0), ..bare() }), w: .Fixed { pt: (long - 24.0).to_f32() }, h: .Hug, gap: 8.0 }) { mut v =>
+                v.text("when", a.time_of(s.first), words(mut v, FAINT))
+                v.text_box("how", if s.why.is_empty() { in_short(s.is) } else { "${in_short(s.is)}: ${s.why}" }, .Fill, .Hug, words(mut v, SOFT))
+            }
+            v.on_click(.Spell { what: .To { frame: s.first } })
+            cross_button(mut v, "out", .Spell { what: .Clear { id: o.id, first: s.first, last: s.last } })
+        } }
+    }
+}
+
+/// In a subject's details: which others may be the same thing, and why. The owner settles it here.
+priv fn tie_lines(a: App, mut v: ui.View<Msg>, id: u64, long: f64) {
+    for q in a.h_.now.ties_of(id) {
+        let l = q.1.clone()
+        let to = q.0
+        v.stack_at("tie", to, ui.Box { w: .Hug, h: .Hug }) { mut v => v.col("all", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 3.0 }) { mut v =>
+            v.row("line", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 3.0 }) { mut v =>
+                v.row("what", ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(5.0, 3.0), ..bare() }), w: .Fixed { pt: (long - 24.0).to_f32() }, h: .Hug }) { mut v => v.text_box("is", "${match l.is { .Maybe => "May be the same as", .Same => "The same as", .Different => "Not the same as" }} ${a.h_.now.name_of(to)}", .Fill, .Hug, v.style(ui.Style { color: .Some(if l.is is .Different { grey(SOFT) } else { paper() }), font: small() })) }
+                v.on_click(.Subject { what: .Open { id: to } })
+                cross_button(mut v, "out", .Spell { what: .Forget { a: id, b: to } })
+            }
+            if !l.why.is_empty() { v.row("why", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, pad: at_pad(5.0, 0.0) }) { mut v => v.text_box("text", std.text.replace(l.why, " | ", "\n"), .Fill, .Hug, words(mut v, FAINT)) } }
+            if !(l.is is .Different) { v.row("settle", ui.Box { w: .Fixed { pt: long.to_f32() }, h: .Hug, gap: 6.0, pad: at_pad(0.0, 3.0) }) { mut v =>
+                let each = (long - 6.0) / 2.0
+                button(mut v, "same", "Same, make one", each, false, .Spell { what: .Same { a: id, b: to } })
+                button(mut v, "different", "Different", each, false, .Spell { what: .Different { a: id, b: to } })
+            } }
+        } }
+    }
+}
+
+/// Is there something open about this subject?
+fn App.asks_about(a: App, id: u64) -> bool { a.h_.now.ties_of(id).any { q => q.1.is is .Maybe } }

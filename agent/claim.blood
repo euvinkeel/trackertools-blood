@@ -7,13 +7,6 @@ priv const SAME: f64 = 0.25
 priv const LINES: u64 = 40
 priv const CLASHES: u64 = 3
 
-/// The frames something really is on. What is placed by hand stays at its last pin for ever, which says nothing.
-fn really(o: core.Object) -> (u64, u64) {
-    if o.tracked() || o.pins.is_empty() || o.follows is .Some(_) { return (o.first, o.last) }
-    let (a, b) = (std.num.max(o.first, o.pins[0].frame), std.num.min(o.last, o.pins[o.pins.len() - 1].frame))
-    if a > b { (o.first, o.last) } else { (a, b) }
-}
-
 /// Half a second in frames: as long as that, something is about where it was.
 fn Desk.moment(d: Desk) -> u64 { std.num.max((d.frames.rate() * 0.5).to_u64(), 1) }
 
@@ -44,7 +37,7 @@ fn Desk.clashes(d: Desk, n: core.Note) -> Vec<str> {
     for o in d.now.objects {
         if out.len() >= CLASHES { return out }
         if o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
-        let (a, b) = really(o)
+        let (a, b) = core.really(o)
         let f = std.num.clamp(n.frame, a, b)
         if core.gap(f, n.frame) > near { continue }
         let .Some(s) = d.now.place(d.paths, o.id, f) else { continue }
@@ -81,7 +74,7 @@ fn Desk.ran_into(mut d: Desk, was: core.Project) -> str {
     for o in d.now.objects {
         if !d.me.is(o.by) || o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
         if was.index(o.id) is .Some(k) && was.objects[k] == o { continue }
-        let (a, b) = really(o)
+        let (a, b) = core.really(o)
         for m in d.now.notes {
             if m.frame < a || m.frame > b || d.me.near.contains((o.id, m.id)) { continue }
             let .Some(k) = d.now.subject(m.of) else { continue }
@@ -132,7 +125,7 @@ fn Desk.roster(d: Desk, spans: [(u64, u64)], here: [store.Guest]) -> str {
     let shown: Vec<u64> = []
     for o in d.now.objects {
         if o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
-        let (a, b) = really(o)
+        let (a, b) = core.really(o)
         let in_ = false
         for s in spans { if a <= s.1 && b >= s.0 { in_ = true } }
         if !in_ { continue }

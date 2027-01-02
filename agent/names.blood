@@ -22,7 +22,7 @@ fn numbered(raw: str, p: core.Project, sure: bool) -> str fails { No } {
     "{${joined(out, ",")}}"
 }
 
-priv fn takes(key: str) -> bool { key == "object" || key == "into" || key == "same_as" || key == "inside" || key == "subject" || key == "range" || key == "note" }
+priv fn takes(key: str) -> bool { key == "object" || key == "into" || key == "with" || key == "inside" || key == "subject" || key == "range" || key == "note" }
 
 /// `only frames 120-340 (@intro) and 500-620 (@goal)`, or "" for the whole video.
 fn Desk.only(d: Desk, id: u64) -> str {
@@ -42,7 +42,7 @@ fn Desk.meant(d: Desk, text: str, before: str) -> str {
     out
 }
 
-priv fn Desk.what_is(d: Desk, id: u64) -> str {
+fn Desk.what_is(d: Desk, id: u64) -> str {
     if d.now.index(id) is .Some(i) {
         let o = d.now.objects[i].clone()
         let kind = match o.kind { .Point => "manual", .Media { .. } => "image", .Sketch { .. } => "sketch", .Paint { .. } => "paint", .Pattern { .. } => "pattern", .Jev { .. } => "followed by Jev" }

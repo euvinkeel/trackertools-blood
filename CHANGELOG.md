@@ -3,6 +3,13 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.37, 2027-01-01
+
+- The timeline shows when a thing can be seen: solid where it is seen, half as high where it is partly covered, dotted where it is hidden or outside the picture, cut out where it isn't there. Agents say why, such as "behind the pillar", and you read it on the bar.
+- A subject's details show all of it over time as one line. Click on it to go there.
+- Agents can say that two subjects may be the same thing, and why, instead of guessing. It stays open, with a "?" in the list, until another agent or you settle it: same, or different. The same makes one subject of the two.
+- To find out, agents can compare two things: side by side and enlarged, or by their paths on one picture. The second helps with things that all look alike, such as lights.
+
 ## 0.36, 2027-01-01
 
 - Agents can change the picture they look at, to see more in it: automatic levels, brightness, contrast, gamma, saturation, a single colour channel, invert, blur, sharpen, and only outlines. Your video stays as it is.

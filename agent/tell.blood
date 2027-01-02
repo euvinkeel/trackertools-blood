@@ -69,6 +69,7 @@ priv fn Desk.around(d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
     let s = if d.me.name.is_empty() { "" } else { "The owner sees you as ${d.me.name}.\n" }
     s.push(company(here, std.sys.Clock.wall().ns))
     s.push(d.subjects(here))
+    s.push(d.open_ties())
     s
 }
 
@@ -102,6 +103,7 @@ fn Desk.line(d: Desk, o: core.Object, board: std.sync.Mutex<track.Board>) -> str
         for p in o.pins { if p.guess { g.push(p.frame) } }
         if !g.is_empty() { s.push(", guessed on ${frames_of(g)}") }
     }
+    s.push(told_spans(o))
     if o.up() is .Some(up) { s.push("; inside #$up") }
     let who = d.maker(o)
     if !who.is_empty() { s.push("; made by $who") }

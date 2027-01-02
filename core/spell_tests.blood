@@ -1,0 +1,78 @@
+namespace core
+
+priv fn on_pins(at: [(u64, bool)]) -> Object { Object { id: 1, name: "Car", last: 99, kind: .Point, pins: [Pin { frame: p.0, at: Pose { x: p.0.to_f64(), y: 5.0 }, guess: p.1 } for p in at] } }
+priv fn say(a: u64, b: u64, is: Visible, why: str = "") -> Command { .Spell { id: 1, spell: Spell { first: a, last: b, is, why: why.clone() } } }
+priv fn holds(o: Object) -> Project { Project { next: 2, objects: [o.clone()] } }
+
+test "what is said about some frames takes the place of what was said there" {
+    let all: Vec<Spell> = []
+    cast(mut all, Spell { first: 10, last: 30, is: .Hidden, why: "pillar" })
+    cast(mut all, Spell { first: 15, last: 20, is: .Gone })
+    assert [(s.first, s.last, s.is) for s in all] == [(10u64, 14u64, Visible.Hidden), (15, 20, .Gone), (21, 30, .Hidden)] && all[2].why == "pillar"
+    cast(mut all, Spell { first: 15, last: 20, is: .Hidden, why: "pillar" })
+    assert all.len() == 1 && all[0].last == 30
+    cast(mut all, Spell { first: 0, last: 25, is: .Seen })
+    assert [(s.first, s.last) for s in all] == [(26u64, 30u64)]
+}
+
+test "where it isn't there it has no place, and where it is hidden its place is only guessed" {
+    let p = holds(on_pins([(0, false), (40, false), (80, false)]))
+    for c in [say(10, 20, .Gone, "other view"), say(30, 35, .Hidden, "pillar"), say(36, 38, .Partly)] { p = p.after(c, 100) ?? p }
+    let none = Paths {}
+    assert p.place(none, 1, 9) is .Some(_) && p.place(none, 1, 10) is .None && p.place(none, 1, 20) is .None
+    assert p.place(none, 1, 32) is .Some(s) && !s.sure && p.place(none, 1, 37) is .Some(t) && t.sure
+    assert [(s.first, s.last, s.is) for s in p.objects[0].spells_all()] == [(0u64, 9u64, Visible.Seen), (10, 20, .Gone), (21, 29, .Seen), (30, 35, .Hidden), (36, 38, .Partly), (39, 80, .Seen)]
+    // The same again changes nothing, and what makes no sense can't be said.
+    assert p.after(say(10, 20, .Gone, "other view"), 100) is .None && p.after(say(20, 10, .Gone), 100) is .None
+    assert Project.read(p.text()) == .Some(p.clone())
+}
+
+test "guessed pins count as hidden" {
+    let o = on_pins([(0, false), (10, true), (20, true), (30, false), (40, false)])
+    assert [(s.first, s.last, s.is) for s in o.spells_all()] == [(0u64, 0u64, Visible.Seen), (1, 29, .Hidden), (30, 40, .Seen)]
+    for f in 0..41u64 { assert (o.spells_all().any { s => f >= s.first && f <= s.last && s.is is .Hidden }) == guessed(o.pins, f) }
+}
+
+test "what was said slides along with the bar" {
+    let o = Object { first: 20, ..on_pins([(20, false), (60, false)]) }
+    let p = holds(o)
+    p = p.after(say(25, 30, .Hidden), 200) ?? p
+    p = p.after(.Slide { id: 1, by: 10 }, 200) ?? p
+    assert p.objects[0].spells[0].first == 35 && p.objects[0].spells[0].last == 40
+    p = p.after(.Slide { id: 1, by: -30 }, 200) ?? p
+    assert p.objects[0].first == 0 && p.objects[0].spells[0].first == 5
+}
+
+test "two subjects have one answer, and it goes with them" {
+    let p = Project {}
+    for n in ["A", "B", "C"] { p = p.after(.Subject { subject: Subject { id: 0, name: n.clone() }, notes: [] }, 100) ?? p }
+    p = p.after(.Link { link: Link { a: 1, b: 2, is: .Maybe, why: "same lights" } }, 100) ?? p
+    p = p.after(.Link { link: Link { a: 2, b: 1, is: .Different, why: "both on frame 9" } }, 100) ?? p
+    p = p.after(.Link { link: Link { a: 3, b: 1, is: .Maybe } }, 100) ?? p
+    assert p.links.len() == 2 && p.tie(1, 2) == .Some(0) && p.links[0].is is .Different && p.ties_of(1).len() == 2 && p.ties_of(3)[0].0 == 1
+    assert p.after(.Link { link: Link { a: 1, b: 1, is: .Same } }, 100) is .None && p.after(.Link { link: Link { a: 1, b: 9, is: .Same } }, 100) is .None
+    p = p.after(.Unlink { a: 1, b: 3 }, 100) ?? p
+    assert p.links.len() == 1
+    p = p.after(.Unsubject { id: 2 }, 100) ?? p
+    assert p.links.is_empty()
+}
+
+test "all of a subject over time: seen where any of it is, and a hole has a reason or none" {
+    let p = Project { next: 10, objects: [Object { spells: [Spell { first: 31, last: 39, is: .Gone, why: "other view" }], ..on_pins([(10, false), (20, true), (30, false)]) }, Object { id: 2, ..on_pins([(40, false), (50, false)]) }, Object { id: 3, ..on_pins([(60, false), (70, false)]) }], subjects: [Subject { id: 5, name: "Car", uses: [1, 2, 3] }] }
+    assert [(s.first, s.last, s.is) for s in p.over_time(5)] == [(10u64, 10u64, .Some(Visible.Seen)), (11, 29, .Some(Visible.Hidden)), (30, 30, .Some(Visible.Seen)), (31, 39, .Some(Visible.Gone)), (40, 50, .Some(Visible.Seen)), (51, 59, .None), (60, 70, .Some(Visible.Seen))]
+    assert p.over_time(5)[3].why == "other view" && p.over_time(9).is_empty()
+    // Another one of it that is seen all the while.
+    p.objects[1] = Object { id: 2, ..on_pins([(0, false), (65, false)]) }
+    assert [(s.first, s.last, s.is) for s in p.over_time(5)] == [(0u64, 70u64, .Some(Visible.Seen))]
+}
+
+test "two subjects become one, with all that is in them" {
+    let p = Project {}
+    for s in [Subject { id: 0, name: "A", done: true, uses: [7] }, Subject { id: 0, name: "B", taken: "Codex", about: "Green", uses: [7, 8] }, Subject { id: 0, name: "C" }] { p = p.after(.Subject { subject: s.clone(), notes: [Note { id: 0, frame: 1, x: 0.0, y: 0.0, w: 5.0, h: 5.0 }] }, 100) ?? p }
+    let (a, b, c) = (p.subjects[0].id, p.subjects[1].id, p.subjects[2].id)
+    p = p.after(.Link { link: Link { a: b, b: c, is: .Maybe } }, 100) ?? p
+    p = p.after(.Link { link: Link { a, b, is: .Maybe } }, 100) ?? p
+    p = p.after(.Unite { id: b, to: a }, 100) ?? p
+    assert p.subjects.len() == 2 && p.notes_of(a).len() == 2 && p.subjects[0].about == "Green" && !p.subjects[0].done && p.subjects[0].taken == "Codex"
+    assert p.links.len() == 1 && p.tie(a, c) is .Some(_) && p.after(.Unite { id: a, to: a }, 100) is .None && p.after(.Unite { id: b, to: a }, 100) is .None
+}

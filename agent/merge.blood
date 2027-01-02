@@ -13,7 +13,7 @@ fn Desk.merge(mut d: Desk, a: Merge) -> str fails { No } {
     if o.by.is_empty() { fail No.No { why: "${called(o)} is the owner's, and would be gone. Merge the other way round." } }
     if o.follows != t.follows { fail No.No { why: "The two aren't inside the same thing. See put_inside." } }
     for q in d.now.objects { if q.up() == .Some(o.id) { fail No.No { why: "${called(q)} is inside ${called(o)}. Put it inside ${called(t)} first." } } }
-    let ((oa, ob), (ta, tb)) = (really(o), really(t))
+    let ((oa, ob), (ta, tb)) = (core.really(o), core.really(t))
     // Each may have pinned another spot of the thing. What comes over is moved by that much, so that the way doesn't jump.
     let (dx, dy): (Vec<f64>, Vec<f64>) = ([], [])
     let (lo, hi) = (std.num.max(oa, ta), std.num.min(ob, tb))
@@ -85,15 +85,10 @@ fn Desk.unite(mut d: Desk, id: u64, to: u64, here: [store.Guest]) -> (Option<sto
     // Who made a subject isn't kept, but an agent's has its box.
     if notes.is_empty() || (notes.any { n => n.by.is_empty() }) { fail No.No { why: "Subject ${titled(s)} has notes of the owner in it, or no note that says an agent made it, and would be gone. Do it the other way round, or tell the owner." } }
     if d.holder(s, here) is .Some(w) { fail No.No { why: "$w is at subject ${titled(s)}. Tell them with say. Nothing was changed." } }
-    for i in 0..d.now.notes.len() { if d.now.notes[i].of == id { d.now.notes[i].of = to } }
-    for u in s.uses { if u != to && !t.uses.contains(u) { t.uses.push(u) } }
-    // Nothing that was said about it gets lost.
-    if !s.about.trim().is_empty() && !t.about.contains(s.about) { t.about = "${t.about}\n${s.about}".trim().clone() }
-    // What isn't finished yet stays to be done.
-    if t.done && !s.done { t.done = false; t.taken = d.me.name.clone(); d.me.on = .Some(to) }
+    d.do(.Unite { id, to })?
+    // Whoever puts them together goes on with what isn't finished yet.
+    if t.done && !s.done { t = core.Subject { taken: d.me.name.clone(), ..d.now.subjects[d.topic(to)?].clone() }; d.me.on = .Some(to); if t != d.now.subjects[d.topic(to)?] { d.do(.Resubject { subject: t.clone() })? } }
     let who = if d.me.is(t.taken) { s.taken.clone() } else { t.taken.clone() }
-    if t != d.now.subjects[d.topic(to)?] { d.do(.Resubject { subject: t.clone() })? }
-    d.do(.Unsubject { id })?
     let word: Option<store.Word> = if (here.any { g => g.name == who }) { .Some(store.Word { by: d.me.name.clone(), to: who, text: "Subject ${titled(s)} is the same thing as ${titled(t)}. I put all of it into that one." }) } else { .None }
     (word, "Subject ${titled(s)} is gone, and all that was in it is in ${titled(t)} now${if t.done { ", which is done" } else if d.me.is(t.taken) { ", which is yours" } else { "" }}. Where two objects of it are on the same frames, merge them.")
 }

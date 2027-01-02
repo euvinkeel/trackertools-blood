@@ -1,0 +1,164 @@
+/// Two things held against each other, for whoever has to decide whether they are one: by what they look like, and by how they move. It only shows and measures; it decides nothing.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Both { subject: u64, with: u64, by: str = "", adjust: Adjust = Adjust {} }
+
+/// Tiles for each, and others told.
+priv const EACH: u64 = 4
+priv const BESIDE: u64 = 8
+/// So many frames say how fast something goes.
+priv const PACE: u64 = 5
+
+/// A way drawn on a frame, in the video's pixels: where it was, or, broken, where it would be.
+struct Trail { id: u64, at: Vec<(f64, f64)>, broken: bool = false }
+
+priv fn far(a: (f64, f64), b: (f64, f64)) -> f64 { std.f64.sqrt((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1)) }
+
+/// The parts of a subject or an object that can be compared.
+priv fn Desk.pieces(d: Desk, id: u64) -> Vec<(u64, u64, u64)> fails { No } {
+    let out = if d.now.subject(id) is .Some(k) { d.stretches(d.now.subjects[k]) } else { let _ = d.find(id)?; d.stretches(core.Subject { id: 0, name: "", uses: [id] }) }
+    if out.is_empty() { fail No.No { why: "Nothing of ${d.what_is(id)} is tracked yet, so there is nothing to compare. Pin it on a few frames first." } }
+    out
+}
+
+/// How far it goes in a frame, just before (`back`) or after frame `f`.
+fn Desk.pace(d: Desk, id: u64, f: u64, back: bool) -> Option<(f64, f64)> {
+    let .Some(p) = d.now.place(d.paths, id, f) else { return .None }
+    for n in 0..PACE {
+        let k = PACE - n
+        if back && k > f { continue }
+        if d.now.place(d.paths, id, if back { f - k } else { f + k }) is .Some(q) {
+            let by = (if back { 1.0 } else { -1.0 }) / k.to_f64()
+            return .Some(((p.at.x - q.at.x) * by, (p.at.y - q.at.y) * by))
+        }
+    }
+    .None
+}
+
+priv fn Desk.spot(d: Desk, id: u64, f: u64) -> (f64, f64) { if d.now.place(d.paths, id, f) is .Some(s) { (s.at.x, s.at.y) } else { (d.info.width.to_f64() / 2.0, d.info.height.to_f64() / 2.0) } }
+priv fn said(p: (f64, f64)) -> str { "${tenth(p.0)}, ${tenth(p.1)}" }
+priv fn Desk.unsure(d: Desk, id: u64, f: u64) -> bool { if d.now.place(d.paths, id, f) is .Some(s) { !s.sure } else { true } }
+
+/// The two parts that lie closest together in time, the one that begins first in front.
+fn facing(a: [(u64, u64, u64)], b: [(u64, u64, u64)]) -> ((u64, u64, u64), (u64, u64, u64)) {
+    let (best, least) = ((a[0], b[0]), std.u64.MAX)
+    for p in a { for q in b {
+        let gap = if p.2 < q.1 { q.1 - p.2 } else if q.2 < p.1 { p.1 - q.2 } else { 0 }
+        if gap < least { least = gap; best = (p, q) }
+    } }
+    if best.0.1 <= best.1.1 { best } else { (best.1, best.0) }
+}
+
+/// What can be measured about the two: where and how fast they go at the ends that face each other, or how far apart they are while both are there.
+fn Desk.measured(d: Desk, p: (u64, u64, u64), q: (u64, u64, u64)) -> str {
+    let (one, two) = (called(d.now.objects[d.now.index(p.0) ?? 0]), called(d.now.objects[d.now.index(q.0) ?? 0]))
+    let (lo, hi) = (q.1, std.num.min(p.2, q.2))
+    if lo <= hi {
+        let (near, wide, guesses, n) = (std.f64.MAX, 0.0f64, 0u64, 0u64)
+        for f in spread(lo, hi, 60) {
+            if d.now.place(d.paths, p.0, f) is .None || d.now.place(d.paths, q.0, f) is .None { continue }
+            let w = far(d.spot(p.0, f), d.spot(q.0, f))
+            near = std.num.min(near, w)
+            wide = std.num.max(wide, w)
+            n += 1
+            if d.unsure(p.0, f) || d.unsure(q.0, f) { guesses += 1 }
+        }
+        if n == 0 { return "$one and $two are on the same frames, $lo to $hi, but never both found." }
+        return "$one and $two are both there on frames $lo to $hi, ${tenth(near)} to ${tenth(wide)} pixels apart. One thing can't be in two places: unless they follow two spots of it, they are two things, or one of them is wrong there.${if guesses > 0 { " On $guesses of $n frames looked at, at least one of them is only guessed." } else { "" }}"
+    }
+    let (fe, fl) = (p.2, q.1)
+    let gap = (fl - fe).to_f64()
+    let (a, b) = (d.spot(p.0, fe), d.spot(q.0, fl))
+    let out = "$one ends on frame $fe at ${said(a)}${if d.unsure(p.0, fe) { ", guessed" } else { "" }}. $two begins on frame $fl at ${said(b)}${if d.unsure(q.0, fl) { ", guessed" } else { "" }}. To be one thing it would go ${said(((b.0 - a.0) / gap, (b.1 - a.1) / gap))} pixels a frame in between."
+    if d.pace(p.0, fe, true) is .Some(v) { out.push("\n$one goes ${said(v)} a frame at its end. Straight on, it would be ${tenth(far((a.0 + v.0 * gap, a.1 + v.1 * gap), b))} pixels from where $two begins.") }
+    if d.pace(q.0, fl, false) is .Some(v) { out.push("\n$two goes ${said(v)} a frame at its beginning. Straight back, it would be ${tenth(far((b.0 - v.0 * gap, b.1 - v.1 * gap), a))} pixels from where $one ends.") }
+    if fl - fe > d.moment() { out.push("\nThat is ${tenth(gap / std.num.max(d.frames.rate(), 1.0))} seconds: straight on says little over so long.") }
+    out.push(d.beside(p.0, fe, q.0, fl))
+    out
+}
+
+/// What others did meanwhile: if the camera turns, all of them move, and things in a row keep their order.
+priv fn Desk.beside(d: Desk, one: u64, fe: u64, two: u64, fl: u64) -> str {
+    let (moved, before, after): (Vec<str>, Vec<(f64, str)>, Vec<(f64, str)>) = ([], [(d.spot(one, fe).0, "#$one, this one")], [(d.spot(two, fl).0, "#$two, the other one")])
+    for o in d.now.objects {
+        if o.id == one || o.id == two || o.kind is .Media { .. } || o.kind is .Sketch { .. } || moved.len() >= BESIDE { continue }
+        let (a, b) = core.really(o)
+        if fe < a || fl > b || d.now.place(d.paths, o.id, fe) is .None || d.now.place(d.paths, o.id, fl) is .None { continue }
+        let (x, y) = (d.spot(o.id, fe), d.spot(o.id, fl))
+        moved.push("${called(o)} by ${said((y.0 - x.0, y.1 - x.1))}")
+        before.push((x.0, "#${o.id}"))
+        after.push((y.0, "#${o.id}"))
+    }
+    if moved.is_empty() { return "\nNothing else is followed on both frames, so the camera's own movement isn't known. Look how what stands still moves." }
+    for k in 0..2u64 { if k == 0 { before.sort_by { a, b => if a.0 < b.0 { .Less } else { .Greater } } } else { after.sort_by { a, b => if a.0 < b.0 { .Less } else { .Greater } } } }
+    "\nMeanwhile others moved: ${joined(moved, "; ")}. If all go the same way, that is the camera.\nFrom left to right on frame $fe: ${joined([q.1.clone() for q in before], "; ")}. On frame $fl: ${joined([q.1.clone() for q in after], "; ")}."
+}
+
+/// Where it was from frame `a` to `b`.
+priv fn Desk.trail(d: Desk, id: u64, a: u64, b: u64) -> Trail {
+    let t = Trail { id, at: [] }
+    for f in spread(a, b, 60) { if d.now.place(d.paths, id, f) is .Some(s) { t.at.push((s.at.x, s.at.y)) } }
+    t
+}
+
+fn Desk.compare(mut d: Desk, a: Both, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+    if a.subject == a.with { fail No.No { why: "Give two different subjects or objects." } }
+    if !a.by.is_empty() && a.by != "look" && a.by != "path" { fail No.No { why: "by is \"look\" or \"path\". Left out: both." } }
+    let adjust = a.adjust.checked()?
+    let (p, q) = facing(d.pieces(a.subject)?, d.pieces(a.with)?)
+    if p.0 == q.0 { fail No.No { why: "${d.what_is(a.subject)} and ${d.what_is(a.with)} hold the same object." } }
+    let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let long = d.moment()
+    let both = q.1 <= p.2
+    let out: Vec<mcp.Content> = []
+    let text = d.measured(p, q)
+    if a.by != "path" {
+        // The same scale for both, or a large one and a small one would look alike.
+        let size = vh / 24.0
+        for r in [p, q] { let f = if r == p { r.2 } else { r.1 }; if d.now.index(r.0) is .Some(i) && d.now.place(d.paths, r.0, f) is .Some(s) && d.size_of(d.now.objects[i], s, f) is .Some(z) { size = std.num.max(size, std.num.max(z.0, z.1)) } }
+        let side = std.num.clamp(size * 2.0, 16.0, std.num.min(vw, vh))
+        let near: fn((u64, u64, u64), bool, bool, u64) -> (u64, u64) = { r, first, both, long => if both { (r.1, r.2) } else if first { (std.num.max(r.1, r.2 - std.num.min(r.2, long * 2)), r.2) } else { (r.1, std.num.min(r.2, r.1 + long * 2)) } }
+        let parts: Vec<Part> = []
+        let count: Vec<u64> = []
+        for r in [p, q] {
+            let (x, y) = near(r, r == p, both, long)
+            for f in spread(x, y, EACH) { if d.now.place(d.paths, r.0, f) is .Some(s) { parts.push(Part { frame: f, x: std.num.clamp(s.at.x - side / 2.0, 0.0, vw - side), y: std.num.clamp(s.at.y - side / 2.0, 0.0, vh - side), w: side, h: side }) } }
+            count.push(parts.len())
+        }
+        let (_, _, k) = laid(EACH * 2, side, side)
+        let wide = std.num.min(side * k, 320.0)
+        let (jpeg, _) = d.sheet(parts, EACH, wide, wide, Drawn { adjust: adjust.clone() }, reel, tools)?
+        out.push(.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" })
+        text.push("\nBy look: the first ${count[0]} tiles are #${p.0}, the other ${count[1] - count[0]} are #${q.0}, all at the same scale.")
+    }
+    if a.by != "look" {
+        let trails: Vec<Trail> = []
+        let frames: Vec<u64> = []
+        if both {
+            let (lo, hi) = (q.1, std.num.min(p.2, q.2))
+            trails = [d.trail(p.0, std.num.max(p.1, lo - std.num.min(lo, long)), std.num.min(p.2, hi + long)), d.trail(q.0, q.1, std.num.min(q.2, hi + long))]
+            frames = spread(lo, hi, 2)
+        } else {
+            trails = [d.trail(p.0, std.num.max(p.1, p.2 - std.num.min(p.2, long)), p.2), d.trail(q.0, q.1, std.num.min(q.2, q.1 + long))]
+            let gap = (q.1 - p.2).to_f64()
+            // Straight on, but not for longer than that says anything.
+            let some = std.num.min(gap, long.to_f64())
+            if d.pace(p.0, p.2, true) is .Some(v) { let s = d.spot(p.0, p.2); trails.push(Trail { id: p.0, at: [s, (s.0 + v.0 * some, s.1 + v.1 * some)], broken: true }) }
+            if d.pace(q.0, q.1, false) is .Some(v) { let s = d.spot(q.0, q.1); trails.push(Trail { id: q.0, at: [s, (s.0 - v.0 * some, s.1 - v.1 * some)], broken: true }) }
+            frames = spread(p.2, q.1, 3)
+        }
+        let (l, t, r, b) = (vw, vh, 0.0f64, 0.0f64)
+        for w in trails { if !w.broken { for z in w.at { l = std.num.min(l, z.0); t = std.num.min(t, z.1); r = std.num.max(r, z.0); b = std.num.max(b, z.1) } } }
+        let w = std.num.clamp(std.num.max((r - l) * 1.4, (b - t) * 1.4 * vw / vh), vw / 4.0, vw)
+        let h = w * vh / vw
+        let (x, y) = (std.num.clamp((l + r - w) / 2.0, 0.0, vw - w), std.num.clamp((t + b - h) / 2.0, 0.0, vh - h))
+        let parts = [Part { frame: f, x, y, w, h } for f in frames]
+        let (cols, _, k) = laid(parts.len(), w, h)
+        let (jpeg, _) = d.sheet(parts, cols, w * k, h * k, Drawn { adjust: adjust.clone(), trails: trails }, reel, tools)?
+        out.push(.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" })
+        text.push("\nBy path: both ways on ${frames_of(frames)}, each from its dot and number on.${if both { "" } else { " Broken: straight on from there, if nothing changed." }} Places are in the picture: if the camera turns, the ways turn too.")
+    }
+    text.push("\nYou decide. Things that look special are told apart by their look; lights and others that all look alike by their path, their speed, and their order among those beside them. Then say it with link: same, different or maybe, and why.")
+    out.push(.Text(text))
+    mcp.Tool.Result { content: out }
+}

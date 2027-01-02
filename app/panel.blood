@@ -71,6 +71,7 @@ priv fn selected(a: App, mut v: ui.View<Msg>, id: u64, i: u64, long: f64) {
     if !(kind is .Jev { .. }) && a.h_.now.objects[i].up() is .Some(up) && a.h_.now.index(up) is .Some(j) { counted(mut v, "up", "Inside", a.h_.now.objects[j].name, tint(up), "Take out", true, long, .Free) }
     if a.within != .Some(id) { action(mut v, "into", "Go inside", a.key_of("object.in"), long, .Into) } else { action(mut v, "leave", "Go out", a.key_of("object.out"), long, .Up) }
     annotate_this(a, mut v, id, long)
+    spell_lines(a, mut v, i, long)
     rule(mut v, "r1", long)
 
     // Right at hand, above all that made it.
