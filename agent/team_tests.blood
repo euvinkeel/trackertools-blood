@@ -69,6 +69,9 @@ test "the last look shows the middle of the longest gaps" {
     let fs = telling(o, 16)
     assert fs.contains(31) && fs.contains(80) && fs.len() <= 16 && fs[0] == 0 && fs[fs.len() - 1] == 99
     for i in 1..fs.len() { assert fs[i] > fs[i - 1] }
+    // Where it isn't pinned there is nothing to see.
+    o.pins = [core.Pin { frame: f, at: core.Pose {} } for f in [50u64, 51, 52]]
+    assert telling(o, 16) == [50, 51, 52]
 }
 
 test "a finished subject can be sent back, with words for whoever takes it next" {

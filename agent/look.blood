@@ -1,7 +1,7 @@
 /// Frames as one picture for the agent: rulers in the video's own pixels, and the objects drawn on top.
 namespace agent
 
-@derive(std.Json) @std.Json(deny_unknown_fields) struct Looking { frames: Vec<u64>, box: Option<Vec<f64>> = .None, object: Option<u64> = .None, reach: Option<f64> = .None, plain: bool = false }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Looking { frames: Vec<u64> = [], first: Option<u64> = .None, last: Option<u64> = .None, bright: f64 = 1.0, box: Option<Vec<f64>> = .None, object: Option<u64> = .None, reach: Option<f64> = .None, plain: bool = false }
 
 /// The part of a frame that is shown, in the video's pixels.
 @derive(Copy) struct Part { frame: u64, x: f64, y: f64, w: f64, h: f64 }
@@ -26,7 +26,19 @@ fn laid(n: u64, w: f64, h: f64) -> (u64, u64, f64) {
 
 fn Desk.look(mut d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Process, std.tasks.Tasks } fails { No } {
     let a = read<Looking>(call)?
-    if a.frames.is_empty() || a.frames.len() > MANY { fail No.No { why: "Give 1 to $MANY frames." } }
+    let bright = std.num.clamp(a.bright, 1.0, 5.0)
+    if a.frames.is_empty() {
+        let spans = d.marked()
+        if a.first is .Some(_) || a.last is .Some(_) {
+            let end = d.frames.len() - 1
+            let (x, y) = (a.first ?? 0, std.num.min(a.last ?? end, end))
+            if x > y { fail No.No { why: "first has to come before last, and the video ends at frame $end." } }
+            spans = [(x, y)]
+        }
+        if a.box is .None && a.object is .None { return mcp.Tool.Result { content: d.glance(spans, bright, reel, tools)? } }
+        a.frames = across(spans, MANY)
+    }
+    if a.frames.len() > MANY { fail No.No { why: "Give $MANY frames at most." } }
     let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
     let parts: Vec<Part> = []
     let w = vw
@@ -55,7 +67,7 @@ fn Desk.look(mut d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>,
     } else { for f in a.frames { parts.push(Part { frame: f, x: 0.0, y: 0.0, w, h }) } }
     for f in a.frames { if f >= d.frames.len() { fail No.No { why: "There is no frame $f. The last one is ${d.frames.len() - 1}." } } }
     let (cols, _, k) = laid(parts.len(), w, h)
-    let (jpeg, got) = d.sheet(parts, cols, w * k, h * k, if a.plain { Drawn {} } else { Drawn { grid: true, objects: [o.id for o in d.now.objects], claims: d.now.notes.clone() } }, reel, tools)?
+    let (jpeg, got) = d.sheet(parts, cols, w * k, h * k, if a.plain { Drawn { bright } } else { Drawn { bright, grid: true, objects: [o.id for o in d.now.objects], claims: d.now.notes.clone() } }, reel, tools)?
     let text = ""
     for i in 0..parts.len() {
         let p = parts[i]
@@ -88,8 +100,8 @@ fn Desk.claimed(d: Desk, n: core.Note, f: u64) -> bool {
     true
 }
 
-/// What is drawn on the frames: lines every so many pixels, these objects, and these notes on their own frames. `claims` are notes that show a little before and after too. `found`: what was measured, each with the number of its tile.
-struct Drawn { grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [], claims: Vec<core.Note> = [], found: Vec<(u64, Found)> = [] }
+/// What is drawn on the frames, made as much brighter as `bright` says: lines every so many pixels, these objects, and these notes on their own frames. `claims` are notes that show a little before and after too. `found`: what was measured, each with the number of its tile.
+struct Drawn { bright: f64 = 1.0, grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [], claims: Vec<core.Note> = [], found: Vec<(u64, Found)> = [] }
 
 /// Parts of frames beside and below each other in one picture, each at most `wide` x `high`, as a JPEG. Also which of them could be read.
 fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Drawn, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> (Vec<u8>, Vec<bool>) needs { std.sys.Process, std.tasks.Tasks } fails { No } {
@@ -98,6 +110,7 @@ fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw:
     let cw = (wide + 0.001).to_u64() + LEFT.to_u64()
     let ch = (high + 0.001).to_u64() + TOP.to_u64()
     let paper = Paper.new(cols * cw, (parts.len + cols - 1) / cols * ch)
+    paper.lift = lifted(draw.bright)
     let read: Vec<bool> = []
     let i: u64 = 0
     while i < parts.len {

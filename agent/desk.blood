@@ -84,9 +84,10 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
     let before = d.now.clone()
     let said: str = try { if call.name == "undo" { d.undo()? } else { d.edit(call, tools)? } } catch { No.No { why } => { d.now = before; return mcp.Tool.Result.error(why) } }
     if d.now == before { return mcp.Tool.Result.text(said) }
+    d.me.made = std.sys.Clock.wall().ns
     if !d.shop.write(d.now) { d.now = before; return mcp.Tool.Result.error("Can't write the project to ${d.shop.dir}. Nothing was changed.") }
     // Who is at a subject isn't for undo; a note or a subject of its own is.
-    if call.name == "next" || call.name == "subject" && topic.note is .None && topic.name is .None { return mcp.Tool.Result.text(said) }
+    if call.name == "next" || call.name == "subject" && topic.note is .None && topic.name is .None && topic.same_as is .None { return mcp.Tool.Result.text(said) }
     if call.name != "undo" { said.push(d.whose(before, call.name, call.arguments_raw)); d.steps.push((move before, d.now.clone())) }
     d.hand(board, mark)
     mcp.Tool.Result.text(said)

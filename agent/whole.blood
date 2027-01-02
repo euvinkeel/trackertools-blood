@@ -1,0 +1,135 @@
+/// The whole of it: the video at a glance, and whether a thing was followed for all the time it is there, not only where it was easy.
+namespace agent
+
+/// The most tiles at each end, and other tracks told.
+priv const ENDS: u64 = 3
+priv const TOLD: u64 = 3
+
+/// The frames that matter to the owner: the ranges that are for everything, or else In to Out, or else all.
+fn Desk.marked(d: Desk) -> Vec<(u64, u64)> {
+    if d.frames.len() == 0 { return [] }
+    let end = d.frames.len() - 1
+    let out: Vec<(u64, u64)> = [(r.first, std.num.min(r.last, end)) for r in d.now.free_ranges() if r.first <= end]
+    if out.is_empty() { let a = std.num.min(d.now.in_ ?? 0, end); out.push((a, std.num.clamp(d.now.out ?? end, a, end))) }
+    out
+}
+
+/// `n` frames spread over these stretches as if they were one.
+fn across(spans: [(u64, u64)], n: u64) -> Vec<u64> {
+    let all: u64 = 0
+    for s in spans { all += s.1 - s.0 + 1 }
+    if all == 0 { return [] }
+    let out: Vec<u64> = []
+    for i in spread(0, all - 1, n) {
+        let left = i
+        for s in spans { let long = s.1 - s.0 + 1; if left < long { let f = s.0 + left; if !out.contains(f) { out.push(f) }; break }; left -= long }
+    }
+    out.sort()
+    out
+}
+
+/// Whole frames from all over the video, or over what the owner marked, in one picture.
+fn Desk.glance(mut d: Desk, spans: [(u64, u64)], bright: f64, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> Vec<mcp.Content> needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+    d.me.toured = true
+    let (w, h) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let parts = [Part { frame: f, x: 0.0, y: 0.0, w, h } for f in across(spans, 16)]
+    let (cols, _, k) = laid(parts.len(), w, h)
+    let (jpeg, _) = d.sheet(parts, cols, w * k, h * k, Drawn { objects: [o.id for o in d.now.objects], bright }, reel, tools)?
+    [.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }, .Text("At a glance, ${joined(["frames ${s.0} to ${s.1}" for s in spans], " and ")}: each tile is a whole frame, with its number. Mind where the view changes and what comes back. What is small or quick doesn't show here: look with first and last for a part of it, or with frames and a box.")]
+}
+
+/// Where one thing of a subject begins and ends: its number, and the first and last frame it is found on.
+fn Desk.stretches(d: Desk, s: core.Subject) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    for o in d.now.objects {
+        if !s.uses.contains(o.id) || o.kind is .Sketch { .. } || o.kind is .Media { .. } { continue }
+        let (a, b) = really(o)
+        while a < b && d.now.place(d.paths, o.id, a) is .None { a += 1 }
+        while a < b && d.now.place(d.paths, o.id, b) is .None { b -= 1 }
+        if d.now.place(d.paths, o.id, a) is .Some(_) { out.push((o.id, a, b)) }
+    }
+    out.sort_by { x, y => x.1.cmp(y.1) }
+    out
+}
+
+/// Where it would be on frame `f`, before or after frame `at`, if it went on as it goes there, but no further than `most` from where it was.
+fn Desk.onward(d: Desk, id: u64, at: u64, f: u64, most: f64) -> Option<(f64, f64)> {
+    let .Some(p) = d.now.path(d.paths, id, at) else { return .None }
+    let near = if f < at { at + 3 } else { at - std.num.min(at, 3) }
+    let (dx, dy) = (0.0f64, 0.0f64)
+    if near != at && d.now.place(d.paths, id, near) is .Some(q) {
+        let k = core.gap(f, at).to_f64() / core.gap(near, at).to_f64()
+        dx = (p.at.x - q.at.x) * k
+        dy = (p.at.y - q.at.y) * k
+        let far = std.f64.sqrt(dx * dx + dy * dy)
+        if far > most { dx *= most / far; dy *= most / far }
+    }
+    .Some((p.at.x + dx, p.at.y + dy))
+}
+
+/// What others follow that stops shortly before this begins, or begins shortly after it stops, about where it would be.
+fn Desk.may_go_on(d: Desk, s: core.Subject, first: (u64, u64, u64), last: (u64, u64, u64)) -> Vec<str> {
+    let out: Vec<str> = []
+    let (long, reach) = (d.moment() * 2, d.info.width.to_f64() / 12.0)
+    for o in d.now.objects {
+        if s.uses.contains(o.id) || o.kind is .Media { .. } || o.kind is .Sketch { .. } || out.len() >= TOLD { continue }
+        let (a, b) = really(o)
+        // They may overlap by a few frames.
+        for before in [true, false] {
+            let (mine, theirs, id) = if before { (first.1, b, first.0) } else { (last.2, a, last.0) }
+            let (early, late) = if before { (theirs, mine) } else { (mine, theirs) }
+            if early > late + 3 || late > early + long || before && a >= first.1 || !before && b <= last.2 { continue }
+            let .Some(q) = d.now.place(d.paths, o.id, theirs) else { continue }
+            let .Some(p) = d.onward(id, mine, theirs, reach * 2.0) else { continue }
+            if (p.0 - q.at.x) * (p.0 - q.at.x) + (p.1 - q.at.y) * (p.1 - q.at.y) > reach * reach { continue }
+            let of = ""
+            for t in d.now.subjects { if t.uses.contains(o.id) { of = ", subject ${titled(t)}" } }
+            out.push("${called(o)} by ${if d.me.is(o.by) { "you" } else if o.by.is_empty() { "the owner" } else { o.by }}$of, ${if before { "stops on frame $theirs, just where this begins" } else { "begins on frame $theirs, just where this stops" }}.")
+            break
+        }
+    }
+    out
+}
+
+/// Before a subject is done: what is to be seen just before it begins and just after it ends, with room round where it would be. Empty if there is nothing more to see, or this was shown already.
+fn Desk.ends(mut d: Desk, s: core.Subject, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> Vec<mcp.Content> needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+    let all = d.stretches(s)
+    if all.is_empty() { return [] }
+    let (first, last) = (all[0], all[0])
+    for q in all { if q.2 > last.2 { last = q } }
+    let (a, b) = (first.1, last.2)
+    if d.me.ended.contains((s.id, a, b)) { return [] }
+    d.me.ended.push((s.id, a, b))
+    // Nothing outside the owner's time frame is asked for.
+    let spans = [(r.first, r.last) for r in d.now.limits(s.id)]
+    if spans.is_empty() { spans = d.marked() }
+    let (lo, hi) = (a, b)
+    for q in spans { if a >= q.0 && a <= q.1 { lo = q.0 }; if b >= q.0 && b <= q.1 { hi = std.num.min(q.1, d.frames.len() - 1) } }
+    let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let span = d.now.span(d.paths, first.0) ?? (0.0, 0.0)
+    let w = std.num.clamp(std.num.max(span.0, span.1) * 5.0, vw / 3.0, vw)
+    let h = w * vh / vw
+    let wanted: Vec<(u64, u64, u64)> = []
+    let steps = [1u64, std.num.max(d.moment() / 3, 2), std.num.max(d.moment(), 3)]
+    for k in 0..ENDS { let n = steps[ENDS - 1 - k]; if a >= lo + n { wanted.push((first.0, a, a - n)) } }
+    for n in steps { if b + n <= hi { wanted.push((last.0, b, b + n)) } }
+    let parts: Vec<Part> = []
+    for q in wanted { if d.onward(q.0, q.1, q.2, w / 4.0) is .Some(p) { parts.push(Part { frame: q.2, x: std.num.clamp(p.0 - w / 2.0, 0.0, vw - w), y: std.num.clamp(p.1 - h / 2.0, 0.0, vh - h), w, h }) } }
+    let gaps: Vec<str> = []
+    let at = b
+    for i in 0..all.len() { if i > 0 && all[i].1 > at + 1 { gaps.push("${at + 1} to ${all[i].1 - 1}") }; at = if i == 0 { all[i].2 } else { std.num.max(at, all[i].2) } }
+    let text = "Subject ${titled(s)} goes from frame $a to $b now${if gaps.is_empty() { "" } else { ", with nothing on frames ${joined(gaps, ", ")}" }}."
+    let out: Vec<mcp.Content> = []
+    if !parts.is_empty() {
+        let (cols, _, k) = laid(parts.len(), w, h)
+        let (jpeg, _) = d.sheet(parts, cols, w * k, h * k, Drawn { grid: true, objects: [o.id for o in d.now.objects] }, reel, tools)?
+        out.push(.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" })
+        text.push(" This picture shows what is just outside that, round where it would be: ${frames_of([p.frame for p in parts])}. Is it there already, or still, perhaps small, partly hidden, or seen from another side? Then go on from there, as far as you can tell that it is the same one. If you can't tell, leave it there: don't guess which one it is. In say, tell why it begins and ends where it does.")
+    }
+    for o in d.now.objects { if all.any({ q => q.0 == o.id }) && d.me.is(o.by) && !o.tracked() && o.follows is .None && really(o) != (o.first, o.last) { let (x, y) = really(o); text.push("\n${called(o)} is there on frames ${o.first} to ${o.last}, but pinned only from $x to $y: outside of that it just stands still. Set first and last with change.") } }
+    let same = d.may_go_on(s, first, last)
+    if !same.is_empty() { text.push("\nThis may be the same thing:\n  ${joined(same, "\n  ")}\nLook at both. If it is the same, make one subject of the two: subject with one of them, and the other one as same_as.") }
+    if out.is_empty() && !text.contains("\n") && gaps.is_empty() { return [] }
+    out.push(.Text(text))
+    out
+}

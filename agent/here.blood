@@ -35,6 +35,12 @@ pub struct Me {
     /// The pairs of things it was told may be the same, and the subjects it was shown before they are done, each as its paths were.
     near: Vec<(u64, u64)> = []
     checked: Vec<(u64, str)> = []
+    /// The ends of subjects it was shown, and whether it has seen the video as a whole.
+    ended: Vec<(u64, u64, u64)> = []
+    toured: bool = false
+    /// When it last changed something, and the subject it was told off for that had nothing in it for long.
+    made: i64 = 0
+    late: Option<u64> = .None
     /// What the owner said about the project when it last read that.
     brief: Option<str> = .None
 }
@@ -70,10 +76,15 @@ fn free_name(wish: str, here: [store.Guest]) -> str {
 /// Is `by` this agent?
 fn Me.is(m: Me, by: str) -> bool { !by.is_empty() && (m.name == by || m.was.contains(by)) }
 
+/// After this long without a change, whoever holds a subject with nothing in it may be relieved. It is told at half of that.
+priv const STILL: i64 = 300_000_000_000
+
 /// Everyone here but this one.
 fn Desk.others(d: Desk) -> Vec<store.Guest> needs { std.sys.Fs, std.sys.Clock } {
     let all = store.guests(d.shop.dir, std.sys.Clock.wall().ns)
     all.retain { g => g.id != d.me.id }
+    let now = std.sys.Clock.wall().ns
+    for i in 0..all.len() { all[i].still = all[i].made > 0 && now - all[i].made > STILL }
     all
 }
 
@@ -126,7 +137,7 @@ pub fn Desk.rename(mut d: Desk, wish: str, board: std.sync.Mutex<track.Board>, m
 
 /// Says what it is at, or, if that is "", what it did last.
 fn Desk.sign(d: Desk, busy: bool, doing: str) needs { std.sys.Fs, std.sys.Clock } {
-    store.sign(d.shop.dir, store.Guest { id: d.me.id.clone(), name: d.me.name.clone(), at: std.sys.Clock.wall().ns, busy, doing: if doing.is_empty() { d.me.did.clone() } else { doing.clone() }, object: d.me.object, frame: d.me.frame, model: d.me.model.clone(), since: d.me.since, views: d.me.views.clone(), looked: d.me.looked, look_w: d.me.look_w, look_h: d.me.look_h, slot: d.me.slot, seen: [store.Run { a: q.0, b: q.1 } for q in d.me.seen] })
+    store.sign(d.shop.dir, store.Guest { id: d.me.id.clone(), name: d.me.name.clone(), at: std.sys.Clock.wall().ns, busy, doing: if doing.is_empty() { d.me.did.clone() } else { doing.clone() }, object: d.me.object, frame: d.me.frame, model: d.me.model.clone(), since: d.me.since, views: d.me.views.clone(), looked: d.me.looked, look_w: d.me.look_w, look_h: d.me.look_h, slot: d.me.slot, made: d.me.made, seen: [store.Run { a: q.0, b: q.1 } for q in d.me.seen] })
 }
 
 /// Does one thing, and lets the others see it.
@@ -145,6 +156,8 @@ fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>
         d.tell = .None
         try { r.content.append_move(d.tell_subject(id, true, board, reel, tools)?) } catch { No.No { .. } => {} }
     }
+    // The first time it looks for work, it sees what the video is.
+    if call.name == "next" && !d.me.toured && !r.is_error() { try { r.content.append_move(d.glance(d.marked(), 1.0, reel, tools)?) } catch { No.No { .. } => {} } }
     // It said that a subject is done: it sees first whether the thing stays in the middle.
     if d.prove is .Some(id) {
         d.prove = .None
@@ -158,6 +171,10 @@ fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>
         d.me.looked = std.sys.Clock.wall().ns
     }
     if !r.is_error() && d.now != was { let t = d.near_by(was); if t.is_empty() { t = d.ran_into(was) }; if !t.is_empty() { r.content.push(.Text(t)) } }
+    if d.goal() is .Some(id) && d.me.late != .Some(id) && d.bare(d.now.subjects[d.now.subject(id) ?? 0]) && d.me.made > 0 && std.sys.Clock.wall().ns - d.me.made > STILL / 2 {
+        d.me.late = .Some(id)
+        r.content.push(.Text("You have had subject $id for ${(std.sys.Clock.wall().ns - d.me.made) / 60_000_000_000} minutes, and nothing of it is in the project yet. Pin what you have now, and make it better after that. If nothing comes for long, others may take it."))
+    }
     let knew = d.me.brief ?? was.about
     if d.now.about != knew { let t = d.whole(); r.content.push(.Text(if t.is_empty() { "The owner took back what was said about the whole project." } else { "New from the owner. $t" })) }
     d.me.brief = .Some(d.now.about.clone())
@@ -170,7 +187,7 @@ fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>
 }
 
 /// What a call says about where the agent is at. The rest of it is for the tool itself.
-@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<On1> = .None, subject: Option<u64> = .None, take: Option<bool> = .None, done: Option<bool> = .None, back: Option<str> = .None, give: Option<str> = .None }
+@derive(std.Json) struct Gist { object: Option<u64> = .None, frame: Option<u64> = .None, frames: Vec<u64> = [], pins: Vec<On1> = [], name: Option<str> = .None, inside: Option<u64> = .None, note: Option<On1> = .None, subject: Option<u64> = .None, take: Option<bool> = .None, done: Option<bool> = .None, back: Option<str> = .None, give: Option<str> = .None, same_as: Option<u64> = .None }
 @derive(std.Json) struct On1 { frame: u64 = 0 }
 
 /// A call in a few words for the owner: while it is at it, and when it is done. "" says nothing.
@@ -197,7 +214,7 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
         return Deed { at: "Adding $what", did: "Added ${if it.is_empty() { what.clone() } else { it.clone() }}", object: new, frame }
     }
     let (at, did): (str, str) = match tool {
-        "look" => if it.is_empty() { ("Looking at $from", "Looked at $from") } else { ("Checking $it on $from", "Checked $it on $from") }
+        "look" => if it.is_empty() { let w = if from.is_empty() { "the whole video".clone() } else { from.clone() }; ("Looking at $w", "Looked at $w") } else { ("Checking $it on $from", "Checked $it on $from") }
         "path" => ("Checking where $it is", "Checked where $it is")
         "export" => ("Saving the motion of $it", "Saved the motion of $it")
         "add_paint" => ("Painting $it on $on", "Painted $it on $on")
@@ -216,6 +233,7 @@ fn deed(tool: str, raw: str, was: core.Project, now: core.Project) -> Deed {
         "subject" => {
             let n = if g.subject is .Some(id) { short(now.name_of(id), 30) } else { short(g.name ?? "", 30) }
             if g.give is .Some(w) { ("Handing $n over", "Handed $n over to ${short(w, NAME)}") }
+            else if g.same_as is .Some(t) { let to = short(now.name_of(t), 30); ("Putting a subject into $to", "Put a subject into $to, which is the same") }
             else if g.back is .Some(_) { ("Sending $n back", "Sent $n back") }
             else if g.done == .Some(true) { ("Finishing $n", if g.subject is .Some(id) && now.subject(id) is .Some(k) && !now.subjects[k].done && !now.subjects[k].uses.is_empty() && was == now { "Checked $n" } else { "Finished $n" }) }
             else if g.subject is .None && g.name is .Some(_) { ("Adding the subject $n", "Added the subject $n") }

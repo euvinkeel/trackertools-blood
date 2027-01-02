@@ -33,7 +33,7 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
         "put_inside" => d.put_in(read<PutIn>(call)?)?
         "add_range" => d.add_range(read<NewRange>(call)?)?
         "delete" => d.delete(read<Which>(call)?.object)?
-        "next" => { let here = d.others(); if d.me.slot is .None && !here.is_empty() { d.settle(here); d.sign(true, "Looking for the next subject") }; d.next_one(here)? }
+        "next" => { let here = d.others(); if d.me.slot is .None && !here.is_empty() { d.settle(here); d.sign(true, "Looking for the next subject") }; let was = d.now.clone(); let said = d.next_one(here)?; d.relieve(was, here); said }
         "subject" => {
             let a = read<About>(call)?
             if a.give is .Some(to) {
@@ -42,7 +42,16 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
                 let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, by: d.me.name.clone(), to: name, text: "You have subject $id now, with what I made for it.${if a.say is .Some(w) { " ${short(w, 300)}" } else { "" }}" }, d.me.id)
                 return said
             }
-            d.about_subject(a, d.others())?
+            if a.same_as is .Some(to) {
+                let .Some(id) = a.subject else { fail No.No { why: "Give the number of the subject that is the same as subject $to." } }
+                let (word, said) = d.unite(id, to, d.others())?
+                if word is .Some(w) { let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, ..w.clone() }, d.me.id) }
+                return said
+            }
+            let (here, was) = (d.others(), d.now.clone())
+            let said = d.about_subject(a, here)?
+            d.relieve(was, here)
+            said
         }
         "merge" => {
             let (a, was) = (read<Merge>(call)?, d.now.clone())
@@ -51,6 +60,14 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
             said
         }
         _ => ""
+    }
+}
+
+/// Tells whoever had a subject that this agent just took it over.
+priv fn Desk.relieve(d: Desk, was: core.Project, here: [store.Guest]) needs { std.sys.Fs, std.sys.Clock } {
+    for s in was.subjects {
+        if s.done || !(here.any { g => g.name == s.taken }) { continue }
+        if d.now.subject(s.id) is .Some(k) && d.me.is(d.now.subjects[k].taken) { let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, by: d.me.name.clone(), to: s.taken.clone(), text: "I took over subject ${titled(s)}, because nothing was in it for minutes. If you have places for it, tell me, and take another one." }, d.me.id) }
     }
 }
 

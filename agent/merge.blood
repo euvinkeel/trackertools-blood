@@ -76,3 +76,24 @@ fn Desk.give(mut d: Desk, id: u64, to: str, here: [store.Guest]) -> (str, str) f
     if d.me.on == .Some(id) { d.me.on = .None }
     (name, "Subject ${titled(s)} is $name's now, with what you made for it. They are told.")
 }
+
+/// Two subjects are about one thing: all that is in `id` goes into `to`, and `id` is gone. Also who else that is news for.
+fn Desk.unite(mut d: Desk, id: u64, to: u64, here: [store.Guest]) -> (Option<store.Word>, str) fails { No } {
+    let (s, t) = (d.now.subjects[d.topic(id)?].clone(), d.now.subjects[d.topic(to)?].clone())
+    if id == to { fail No.No { why: "Give two different subjects." } }
+    let notes = d.now.notes_of(id)
+    // Who made a subject isn't kept, but an agent's has its box.
+    if notes.is_empty() || (notes.any { n => n.by.is_empty() }) { fail No.No { why: "Subject ${titled(s)} has notes of the owner in it, or no note that says an agent made it, and would be gone. Do it the other way round, or tell the owner." } }
+    if d.holder(s, here) is .Some(w) { fail No.No { why: "$w is at subject ${titled(s)}. Tell them with say. Nothing was changed." } }
+    for i in 0..d.now.notes.len() { if d.now.notes[i].of == id { d.now.notes[i].of = to } }
+    for u in s.uses { if u != to && !t.uses.contains(u) { t.uses.push(u) } }
+    // Nothing that was said about it gets lost.
+    if !s.about.trim().is_empty() && !t.about.contains(s.about) { t.about = "${t.about}\n${s.about}".trim().clone() }
+    // What isn't finished yet stays to be done.
+    if t.done && !s.done { t.done = false; t.taken = d.me.name.clone(); d.me.on = .Some(to) }
+    let who = if d.me.is(t.taken) { s.taken.clone() } else { t.taken.clone() }
+    if t != d.now.subjects[d.topic(to)?] { d.do(.Resubject { subject: t.clone() })? }
+    d.do(.Unsubject { id })?
+    let word: Option<store.Word> = if (here.any { g => g.name == who }) { .Some(store.Word { by: d.me.name.clone(), to: who, text: "Subject ${titled(s)} is the same thing as ${titled(t)}. I put all of it into that one." }) } else { .None }
+    (word, "Subject ${titled(s)} is gone, and all that was in it is in ${titled(t)} now${if t.done { ", which is done" } else if d.me.is(t.taken) { ", which is yours" } else { "" }}. Where two objects of it are on the same frames, merge them.")
+}

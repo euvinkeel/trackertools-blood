@@ -148,7 +148,7 @@ fn Desk.status(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Boa
     let signed: u64 = 0
     while !d.settled(board, !(state is .Missing { .. } || state is .Broken { .. })) && std.sys.Clock.now() < end {
         let began = std.sys.Clock.now()
-        if began - signed > FRESH { signed = began; d.sign(true, if d.settled(board, false) { "Waiting for paint" } else { "Waiting for patterns" }) }
+        if began - signed > FRESH { signed = began; d.me.made = std.sys.Clock.wall().ns; d.sign(true, if d.settled(board, false) { "Waiting for paint" } else { "Waiting for patterns" }) }
         d.work(board)
         // For an hour of video that takes a while, and the trackers have to wait for it.
         video.nap(std.num.max(100, ((std.sys.Clock.now() - began) / 1_000_000 * 5).to_i64()))

@@ -25,8 +25,9 @@ fn Desk.next_one(mut d: Desk, here: [store.Guest]) -> str fails { No } {
     let (busy, done): (u64, u64) = (0, 0)
     for s in d.now.subjects {
         if s.done { done += 1; continue }
-        if holder(s, d.me, here) is .Some(_) { busy += 1; continue }
-        let gap = core.gap(d.starts(s), at)
+        if d.holder(s, here) is .Some(_) { busy += 1; continue }
+        // One that somebody seems stuck with comes last.
+        let gap = core.gap(d.starts(s), at) + if (here.any { g => g.name == s.taken }) { 1_000_000_000 } else { 0 }
         if gap < far { far = gap; best = .Some(s.id) }
     }
     let .Some(id) = best else { return "No subject is free: ${busy} taken by others, $done done. $ORDER${d.look_first(here)} Otherwise check what others say is done, and send back what is wrong with subject and back. If all is right, you are finished.${if here.is_empty() { "" } else { "\n${d.roster(d.part(here), here)}" }}" }
@@ -66,7 +67,7 @@ fn Desk.hear(mut d: Desk) -> str needs { std.sys.Fs, std.sys.Clock } {
 }
 const TOGETHER: str = "You aren't alone here, and nobody leads: you share the work out by yourselves. next hands you a free subject nobody else has; when it is done, call next again. An order that covers many things, belongs to all of you: see what to do with next. Messages (say) are only for what someone else needs to know."
 /// For an order that covers many things. Nobody lists them all first: whoever finds one does it.
-priv const ORDER: str = "If the owner asks for many things: find one that has no subject yet (status lists them), make one for it at once with subject: a name, and as note a box closely round it on the frame where it shows best. That is your claim: everyone sees it, and you are told if someone has the thing already. Then track it."
+priv const ORDER: str = "If the owner asks for many things: find one that has no subject yet (status lists them), make one for it at once with subject: a name, and as note a box closely round it on the frame where it shows best. That is your claim: everyone sees it, and you are told if someone has the thing already. Then track it for all the time it is in the video, or in the time frame the owner gave: backwards and forwards from that frame."
 
 /// Is something this agent just changed on top of something that isn't its own, for a while? Said once for each two.
 fn Desk.near_by(mut d: Desk, was: core.Project) -> str {
@@ -133,8 +134,9 @@ fn telling(o: core.Object, most: u64) -> Vec<u64> {
     for i in 1..o.pins.len() { let (a, b) = (o.pins[i - 1].frame, o.pins[i].frame); if b > a + 1 { gaps.push((b - a, (a + b) / 2)) } }
     gaps.sort_by { a, b => b.0.cmp(a.0) }
     let out: Vec<u64> = [g.1 for g in gaps[0..std.num.min(gaps.len(), most / 2)]]
-    for f in spread(o.first, o.last, most - out.len()) { if !out.contains(f) { out.push(f) } }
-    out.retain { f => f >= o.first && f <= o.last }
+    let (a, b) = really(o)
+    for f in spread(a, b, most - out.len()) { if !out.contains(f) { out.push(f) } }
+    out.retain { f => f >= a && f <= b }
     out.sort()
     out
 }
@@ -164,6 +166,7 @@ fn Desk.proof(mut d: Desk, id: u64, reel: std.sync.Mutex<video.Reel>, tools: vid
         .Text("${called(o)} is in the middle of every tile, as if the camera were locked on it: ${frames_of([p.frame for p in parts])}. Is it the same thing in all of them, and does it stay still in the middle? Then call done again with the same words. Where it slips off, pin those frames first. At the edge of the picture, or while it is hidden, it may be off the middle.")
     ]
     if !same.is_empty() { out.push(.Text("Before you finish: ${joined(same, "\n")}")) }
+    out.append_move(d.ends(s, reel, tools)?)
     out
 }
 

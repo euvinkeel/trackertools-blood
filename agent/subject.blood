@@ -2,10 +2,10 @@
 namespace agent
 
 @derive(std.Json) @std.Json(deny_unknown_fields) struct Remark { frame: u64, box: Vec<f64>, text: str = "" }
-@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None, apart: bool = false, give: Option<str> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None, apart: bool = false, give: Option<str> = .None, same_as: Option<u64> = .None }
 
 /// Does a call to the tool `subject` change anything?
-fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) || a.give is .Some(_) }
+fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) || a.give is .Some(_) || a.same_as is .Some(_) }
 
 /// How the words begin that say why a finished subject has to be done again.
 pub const SENT: str = "Sent back by "
@@ -20,10 +20,13 @@ priv const THINGS: u64 = 12
 /// `3, "End of the binoculars"`.
 fn titled(s: core.Subject) -> str { "${s.id}, \"${short(s.name, 60)}\"" }
 
-/// Who among those here is at it, if it is someone else.
-priv fn holder(s: core.Subject, me: Me, here: [store.Guest]) -> Option<str> {
-    if s.taken.is_empty() || s.done || me.is(s.taken) { return .None }
-    for g in here { if g.name == s.taken { return .Some(g.name.clone()) } }
+/// Is there nothing in it yet that whoever has it made?
+fn Desk.bare(d: Desk, s: core.Subject) -> bool { !(d.now.objects.any { o => o.by == s.taken && s.uses.contains(o.id) }) }
+
+/// Who among those here is at it, if it is someone else. Not one who has had it for long with nothing to show.
+fn Desk.holder(d: Desk, s: core.Subject, here: [store.Guest]) -> Option<str> {
+    if s.taken.is_empty() || s.done || d.me.is(s.taken) { return .None }
+    for g in here { if g.name == s.taken { return if g.still && d.bare(s) { .None } else { .Some(g.name.clone()) } } }
     .None
 }
 
@@ -32,7 +35,8 @@ priv fn Desk.state(d: Desk, s: core.Subject, here: [store.Guest]) -> str {
     if s.done { "done${if s.taken.is_empty() { "" } else if d.me.is(s.taken) { " by you" } else { " by ${s.taken}" }}${if s.said.is_empty() { "" } else { ": ${s.said}" }}" }
     else if s.taken.is_empty() { "nobody is at it${if s.said.starts_with(SENT) { ". ${s.said}" } else { "" }}" }
     else if d.me.is(s.taken) { "you took it" }
-    else if holder(s, d.me, here) is .Some(w) { "$w is at it" }
+    else if d.holder(s, here) is .Some(w) { "$w is at it" }
+    else if (here.any { g => g.name == s.taken }) { "${s.taken} has had it for minutes, with nothing in it yet: you may take it" }
     else { "${s.taken} took it, but isn't here any more" }
 }
 
@@ -122,7 +126,7 @@ fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails {
         d.do(.Ask { note: move n })?
         out.push("Left a note on frame $f in subject ${titled(s)}.")
     }
-    if a.done == .Some(true) || a.take is .Some(_) { if holder(s, d.me, here) is .Some(who) { fail No.No { why: "$who has subject ${titled(s)} and is still here. Leave it, and take another one. Nothing was changed." } } }
+    if a.done == .Some(true) || a.take is .Some(_) { if d.holder(s, here) is .Some(who) { fail No.No { why: "$who has subject ${titled(s)} and is still here. Leave it, and take another one. Nothing was changed." } } }
     if a.done == .Some(true) {
         let say = short(a.say ?? "", 300)
         if say.is_empty() { fail No.No { why: "Tell the owner in one short sentence what you did: give it as say. Nothing was changed." } }

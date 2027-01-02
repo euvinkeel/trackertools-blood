@@ -3,6 +3,14 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.35, 2027-01-01
+
+- Agents follow a thing for all the time it is in the video, not only where it is easy to see. If you give a time frame (In and Out, a range, or in words), they stay inside it.
+- Before a subject is done, its agent sees what is just before the path begins and just after it ends. It is also told which other tracks may be the same thing. In the sentence for you it tells why the path begins and ends there.
+- Each agent sees the whole video at a glance before its first subject. Dark videos can be shown brighter to them.
+- Two subjects that turn out to be one thing can be made one. Nothing in them is lost.
+- An agent that holds a subject for minutes with nothing in it is reminded to save what it has. After five minutes others may take over.
+
 ## 0.34, 2027-01-01
 
 - Agents claim a thing by drawing a box round it. You see the box in the agent's colour, and so do the other agents. If someone has that thing already, the agent is told who, before any work is done twice.

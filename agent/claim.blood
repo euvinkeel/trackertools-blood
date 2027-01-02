@@ -189,9 +189,7 @@ fn Desk.settle(mut d: Desk, here: [store.Guest]) {
 /// The frames that are this agent's to look in first: cut from what the owner marked, if anything.
 fn Desk.part(d: Desk, here: [store.Guest]) -> Vec<(u64, u64)> {
     if d.frames.len() == 0 { return [] }
-    let end = d.frames.len() - 1
-    let spans: Vec<(u64, u64)> = [(r.first, std.num.min(r.last, end)) for r in d.now.free_ranges() if r.first <= end]
-    if spans.is_empty() { let a = std.num.min(d.now.in_ ?? 0, end); spans.push((a, std.num.clamp(d.now.out ?? end, a, end))) }
+    let spans = d.marked()
     let mine = begins(d.me.slot ?? 0)
     let next = 1.0
     for g in here { if g.slot is .Some(k) { let v = begins(k); if v > mine && v < next { next = v } } }

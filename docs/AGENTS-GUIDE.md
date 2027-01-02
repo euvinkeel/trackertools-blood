@@ -19,7 +19,7 @@ Reload your servers, or start again.
 1. `setup`: is everything installed? If not, ask your owner, then call it with `install: true`. Call it again to see how far it is.
 2. `open_video` with the whole path of a project file (`.trackertools`), or of a video. Give a `name` if you have a special job, such as "Bunny tracker": your owner sees it. A video opens in the project on it that was worked on last, or in a new one.
 3. It tells what your owner says about the whole project: that goes for everything you do in it. Then it lists the subjects: what your owner wants tracked, such as "End of the binoculars". Call `subject` with a number: you get your owner's notes (a box on a frame, and words), the things that already show where it is, and pictures of both. Take it with `take: true`, so that no other agent does it too. What you add from then on goes into it.
-4. `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger. For exact places, point roughly with `measure`: it finds the middle of what stands out there.
+4. `look` without `frames` shows the whole video at a glance. In dark ones, `bright` helps. Then `look` at a few frames: the first, the middle and the last. The rulers show pixels of the video. Use `box` to see small things larger. For exact places, point roughly with `measure`: it finds the middle of what stands out there.
 5. Add the thing to follow, as an object of its own:
    - See "Which tool" below.
    - By hand: find it on enlarged frames, pin it every few frames, and check between the pins. While it is hidden, pin where it must be, with `"guess"` at the end of the pin, so that your owner knows. Places you worked out are exported like the others.
@@ -72,8 +72,10 @@ Several of you on one video:
 - Nobody leads. You share the work out by yourselves.
 - One order for many things? It is for all of you. Don't list them all first. Find one that nobody has, claim it, and track it. Then find the next. When no subject is free, `next` gives you a part of the video to look in first, which stays yours. `covered` tells who has what, and on which frames nobody has looked closely yet.
 - A claim is a new subject with a `note`: a box closely round the thing, on the frame where it shows best, whichever that is. Everyone sees it. If somebody has the thing already, the claim is refused, and you are told who. Is it another thing after all? Send it again with `apart: true`.
-- From when to when a thing can be tracked is up to you, unless your owner says so.
-- The first `done: true` shows you your path once more. Look whether the thing stays in the middle of every tile. Then say it again.
+- Follow a thing for all the time it is in the video, or in the time frame your owner gives. The frame with your box is only where you start: go backwards and forwards from it. After a cut, or a long time out of sight, go on with one more object in the same subject. If you can't tell any more that it is the same one, stop there and say so.
+- Two subjects turned out to be one thing? `subject` with `same_as` puts one into the other.
+- Pin what you have early, and make it better after that. Who holds a subject for five minutes with nothing in it, can be relieved by others.
+- The first `done: true` shows you your path once more. Look whether the thing stays in the middle of every tile. It also shows what is just before the path begins and after it ends: is the thing there already, or still? Then go on from there. If all is right, say it again.
 - "Near you" in an answer means that someone else tracks something in the same place. Look. If it is the same thing, `merge` the later one into the one that was first: nothing is lost.
 - Should another agent go on with something of yours? `subject` with `give` and its name hands it over, with all you made for it.
 - `say` passes on a short message to all, or to one. Only for what someone else needs to know.

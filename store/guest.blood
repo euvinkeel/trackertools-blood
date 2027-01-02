@@ -21,6 +21,9 @@ namespace store
     /// Which part of the video is its to look in first, and the frames it has looked at closely.
     pub slot: Option<u64> = .None
     pub seen: Vec<Run> = []
+    /// When it last changed something in the project. `still`: that is long ago, as whoever reads this finds.
+    pub made: i64 = 0
+    pub still: bool = false
 }
 
 /// Frames `a` to `b`.

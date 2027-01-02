@@ -1,0 +1,73 @@
+namespace agent
+
+/// Goes right by `v` a frame, pinned on frames `a` to `b`.
+priv fn runs(name: str, by: str, a: u64, b: u64, x: f64, v: f64) -> core.Command { .Add { object: core.Object { id: 0, name: name.clone(), last: 299, kind: .Point, by: by.clone(), pins: [core.Pin { frame: f, at: core.Pose { x: x + v * (f - a).to_f64(), y: 500.0 } } for f in a..b + 1] } } }
+priv fn holding(name: str, by: str, uses: Vec<u64>) -> core.Command { .Subject { subject: core.Subject { id: 0, name: name.clone(), taken: by.clone(), uses: uses.clone() }, notes: [core.Note { id: 0, frame: 10, x: 1.0, y: 1.0, w: 9.0, h: 9.0, by: if by.is_empty() { "Codex" } else { by.clone() } }] } }
+priv fn room(cs: [core.Command]) -> Desk {
+    let p = core.Project {}
+    for c in cs { p = p.after(c, 300) ?? p }
+    Desk { path: "C:/clip.mp4", info: video.Info { width: 1920, height: 1080 }, frames: core.Frames { at: [i.to_i64() * 33_333 for i in 0..300u64] }, now: p, me: Me { id: "me", name: "Claude", was: ["Claude"] } }
+}
+
+test "the whole at a glance is the whole video, or only what the owner marked" {
+    let d = room([])
+    assert d.marked() == [(0, 299)] && across(d.marked(), 4) == [0, 99, 199, 299]
+    d.now.in_ = .Some(100)
+    d.now.out = .Some(200)
+    assert d.marked() == [(100, 200)]
+    d.now.ranges = [core.Clip { id: 90, name: "A", first: 10, last: 11 }, core.Clip { id: 91, name: "B", first: 50, last: 51 }]
+    assert across(d.marked(), 16) == [10, 11, 50, 51] && across([], 16) == []
+}
+
+test "something that stops where this begins may be the same, and something elsewhere or much earlier isn't" {
+    let d = room([runs("Early", "Codex", 20, 60, 100.0, 5.0), runs("Mine", "Claude", 66, 120, 330.0, 5.0), runs("Else", "Codex", 20, 60, 1500.0, 0.0), runs("Long ago", "Codex", 0, 10, 330.0, 0.0), runs("Later", "Claude", 119, 200, 600.0, 5.0), holding("Car", "Claude", [2])])
+    let s = d.now.subjects[0].clone()
+    let all = d.stretches(s)
+    assert all == [(2, 66, 120)]
+    let said = d.may_go_on(s, all[0], all[0])
+    assert said.len() == 2 && said[0].contains("#1 Early by Codex") && said[0].contains("stops on frame 60") && said[1].contains("#5 Later by you") && said[1].contains("begins on frame 119")
+}
+
+test "where it would be goes on as it went, but not too far" {
+    let d = room([runs("Mine", "Claude", 50, 100, 500.0, 10.0)])
+    assert d.onward(1, 50, 48, 400.0) == .Some((480.0, 500.0)) && d.onward(1, 100, 105, 400.0) == .Some((1050.0, 500.0)) && d.onward(1, 100, 200, 400.0) == .Some((1400.0, 500.0))
+}
+
+test "two subjects that are one thing become one, and nothing in them is lost" {
+    let d = room([runs("A", "Claude", 0, 40, 100.0, 1.0), runs("B", "Codex", 60, 90, 100.0, 1.0), holding("Sign", "Codex", [2]), holding("Green sign", "Claude", [1])])
+    let (to, id) = (d.now.subjects[0].id, d.now.subjects[1].id)
+    d.now.subjects[1].about = "The first one"
+    // The owner's own stays.
+    d.now.notes[1].by = ""
+    assert (try d.unite(id, to, [here("Codex")])) is .Err(_) && (try d.unite(id, id, [])) is .Err(_)
+    d.now.notes[1].by = "Claude"
+    d.now.subjects[0].done = true
+    let (word, said) = d.unite(id, to, [here("Codex")])?
+    let s = d.now.subjects[0].clone()
+    // It wasn't done, so the whole isn't.
+    assert d.now.subjects.len() == 1 && s.uses == [2, 1] && !s.done && s.taken == "Claude" && s.about == "The first one" && d.now.notes_of(to).len() == 2 && said.contains("is yours") && d.goal() == .Some(to)
+    assert word is .None
+    let e = room([holding("Sign", "Codex", []), holding("Green sign", "Claude", [])])
+    let assert .Some(w) = e.unite(e.now.subjects[1].id, e.now.subjects[0].id, [here("Codex")])?.0
+    assert w.to == "Codex" && w.text.contains("same thing")
+    // What someone is at isn't taken from under them.
+    let f = room([holding("Sign", "Codex", []), holding("Green sign", "Claude", [])])
+    assert (try f.unite(f.now.subjects[0].id, f.now.subjects[1].id, [here("Codex")])) is .Err(_)
+}
+
+test "who holds a subject for long with nothing in it can be relieved, last of all" {
+    let stuck = store.Guest { still: true, ..here("Codex") }
+    let d = room([runs("A", "Codex", 0, 40, 100.0, 1.0), holding("Empty", "Codex", []), holding("Worked on", "Codex", [1]), holding("Free", "", [])])
+    assert d.holder(d.now.subjects[0], [stuck.clone()]) is .None && d.holder(d.now.subjects[0], [here("Codex")]) == .Some("Codex") && d.holder(d.now.subjects[1], [stuck.clone()]) == .Some("Codex")
+    assert d.subjects([stuck.clone()]).contains("you may take it")
+    let _ = d.next_one([stuck.clone()])?
+    assert d.now.subjects[2].taken == "Claude" && d.now.subjects[0].taken == "Codex"
+    d.now.subjects[2].done = true
+    let _ = d.next_one([stuck.clone()])?
+    assert d.now.subjects[0].taken == "Claude"
+}
+
+test "dark pictures are shown brighter" {
+    let up = lifted(2.0)
+    assert lifted(1.0).is_empty() && up.len() == 256 && up[0] == 0u8 && up[255] == 255u8 && up[16] > 60u8 && up[16] < 70u8
+}
