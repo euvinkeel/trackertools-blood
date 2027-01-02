@@ -114,7 +114,7 @@ priv fn setup_screen(a: App, mut v: ui.View<Msg>) {
         main_button(mut v, a, film, dots, wide)
         v.spacer("g3", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
         v.text("agents", "Your AI agent", v.style(ui.Style { color: .Some(grey(240u8)), font: ui.Font.sized(14.0, 2u8) }))
-        v.text_box("agents-what", "Codex, Antigravity and others can open videos, track things and check the result for you.", wide, .Hug, words(mut v, FAINT + 18u8))
+        v.text_box("agents-what", "Codex, Antigravity, OpenCode and others can open videos, track things and check the result for you.", wide, .Hug, words(mut v, FAINT + 18u8))
         for i in 0..a.kit.agents.len() {
             let g = a.kit.agents[i].clone()
             agent_row(mut v, g.name, if g.why is .Some(w) { w } else if g.on { "Start ${g.name} again, then ask it to use trackertools." } else { "" }, if g.on { "Connected" } else { "" }, "  Connect  ", long, .Kit { what: .Join { i } })

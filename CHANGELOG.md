@@ -3,6 +3,11 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.30, 2027-01-01
+
+- OpenCode is on the setup screen beside Codex, Antigravity and Cursor: press Connect, and its agents can work in trackertools. `--connect OpenCode` does the same.
+- The project prompt says how several OpenCode agents each get a connection of their own.
+
 ## 0.29, 2027-01-01
 
 - A project is a file of its own now, and the video is only something in it. It is called what you call it, and never after the video again.

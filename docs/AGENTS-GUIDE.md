@@ -6,10 +6,11 @@ trackertools finds out where things are in a video, on every frame: a face, a ca
 
 The server is `tt-mcp.exe` in this folder. It talks over stdio and takes no arguments. Its name is `trackertools`.
 
-- Codex, Antigravity, Cursor: `"<this folder>\tt-mcp.exe" --connect Antigravity`, or the other name. It adds one entry and changes nothing else.
+- Codex, Antigravity, Cursor, OpenCode: `"<this folder>\tt-mcp.exe" --connect Antigravity`, or the other name. It adds one entry and changes nothing else.
 - Codex, by hand: `codex mcp add trackertools -- "<this folder>\tt-mcp.exe"`
 - Claude Code: `claude mcp add trackertools -s user -- "<this folder>\tt-mcp.exe"`
 - Antigravity, by hand: `%USERPROFILE%\.gemini\config\mcp_config.json`, under `mcpServers`: `"trackertools": { "command": "<this folder>\\tt-mcp.exe", "args": [] }`
+- OpenCode, by hand: `opencode mcp add --global trackertools -- "<this folder>\tt-mcp.exe"`. Its sessions in the same folder share one connection and count as one agent here. Several that work at once each need a folder of their own.
 
 Reload your servers, or start again.
 

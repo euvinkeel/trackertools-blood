@@ -1,19 +1,26 @@
 /// AI programs on this computer that can work on the same projects, over MCP: what each keeps its list of servers in, and how to get on it.
 namespace kit
 
+/// How a program writes its list: `Open` is OpenCode's own way.
+@derive(Copy, Eq, Show) pub enum Kind { Toml, Json, Open }
+
 /// `file`: its settings. `also`: where older versions have them. `on`: this app is in there. `why`: what went wrong when it was to be put there.
-@derive(Eq, Show) pub struct Agent { pub name: str, pub file: str, also: str = "", toml: bool = false, pub on: bool = false, pub why: Option<str> = .None }
+@derive(Eq, Show) pub struct Agent { pub name: str, pub file: str, also: str = "", kind: Kind = .Json, pub on: bool = false, pub why: Option<str> = .None }
 
 /// The ones whose folder is there. `user`: the owner's folder.
 fn agents_of(user: str) -> Vec<Agent> needs { std.sys.Fs } {
     let out: Vec<Agent> = []
     if user.is_empty() { return out }
-    if video.there("$user/.codex") { out.push(Agent { name: "Codex", file: "$user/.codex/config.toml", toml: true }) }
+    if video.there("$user/.codex") { out.push(Agent { name: "Codex", file: "$user/.codex/config.toml", kind: .Toml }) }
     if video.there("$user/.gemini") { out.push(Agent { name: "Antigravity", file: "$user/.gemini/config/mcp_config.json", also: "$user/.gemini/antigravity/mcp_config.json" }) }
     if video.there("$user/.cursor") { out.push(Agent { name: "Cursor", file: "$user/.cursor/mcp.json" }) }
+    if video.there("$user/.config/opencode") {
+        let file = "$user/.config/opencode/opencode.json"
+        out.push(Agent { name: "OpenCode", file: if !video.there(file) && video.there("${file}c") { "${file}c" } else { file }, kind: .Open })
+    }
     for i in 0..out.len() {
         let text = std.sys.Fs.read_text(out[i].file) ?? ""
-        out[i].on = listed(out[i].toml, text) && lost(out[i].toml, text) is .None
+        out[i].on = listed(out[i].kind, text) && lost(out[i].kind, text) is .None
     }
     out
 }
@@ -29,9 +36,9 @@ fn Agent.join(a: Agent, mcp: str) -> Option<str> needs { std.sys.Fs } {
 priv fn Agent.join_in(a: Agent, file: str, mcp: str) -> Option<str> needs { std.sys.Fs } {
     let was = ""
     if video.there(file) { was = std.sys.Fs.read_text(file) catch { _ => return .Some("$file can't be read.") } }
-    let gone = lost(a.toml, was)
-    if gone is .None && listed(a.toml, was) { return .None }
-    let .Some(now) = (if gone is .Some(old) { pointed(a.toml, was, old, mcp) } else if a.toml { Option<str>.Some(with_toml(was, mcp)) } else { with_json(was, mcp) }) else { return .Some("$file isn't written as expected, so it was left alone. Use the instructions below.") }
+    let gone = lost(a.kind, was)
+    if gone is .None && listed(a.kind, was) { return .None }
+    let .Some(now) = (if gone is .Some(old) { pointed(a.kind, was, old, mcp) } else if a.kind is .Toml { Option<str>.Some(with_toml(was, mcp)) } else if a.kind is .Open { with_open(was, mcp) } else { with_json(was, mcp) }) else { return .Some("$file isn't written as expected, so it was left alone. Use the instructions below.") }
     let cut: u64 = 0
     for i in 0..file.len() { if file.byte(i) == 47u8 { cut = i } }
     try {
@@ -42,16 +49,26 @@ priv fn Agent.join_in(a: Agent, file: str, mcp: str) -> Option<str> needs { std.
     } catch { std.sys.IoError { .. } => .Some("Can't write $file.") }
 }
 
-fn listed(toml: bool, text: str) -> bool {
-    if toml { for line in text.lines() { let t = line.trim(); if t.starts_with("[mcp_servers.trackertools]") || t.starts_with("[mcp_servers.\"trackertools\"]") { return true } }; return false }
+fn listed(kind: Kind, text: str) -> bool {
+    if kind is .Toml { for line in text.lines() { let t = line.trim(); if t.starts_with("[mcp_servers.trackertools]") || t.starts_with("[mcp_servers.\"trackertools\"]") { return true } }; return false }
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return false }
+    if kind is .Open { return entry_of(v) is .Some(_) }
     if v.get_view("mcpServers") is .Some(s) { s.get_view("trackertools") is .Some(_) } else { false }
 }
 
+priv fn program(t: std.json.Value) -> str { if t.get_view("command") is .Some(c) { if c.at_view(0) is .Some(p) { return p.as_str() ?? "" } }; "" }
+/// The program OpenCode starts for us, or "" if that isn't said. Newer ones have the servers one level further in, and read the older way too.
+priv fn entry_of(v: std.json.Value) -> Option<str> {
+    let .Some(m) = v.get_view("mcp") else { return .None }
+    if m.get_view("servers") is .Some(s) { if s.get_view("trackertools") is .Some(t) { let p = program(t); return .Some(move p) } }
+    if m.get_view("trackertools") is .Some(t) { let p = program(t); return .Some(move p) }
+    .None
+}
+
 /// The command of this app's entry, as it is written there, if it is a program of ours that is gone: the app was moved since.
-priv fn lost(toml: bool, text: str) -> Option<str> needs { std.sys.Fs } {
+priv fn lost(kind: Kind, text: str) -> Option<str> needs { std.sys.Fs } {
     let old = ""
-    if toml {
+    if kind is .Toml {
         let inside = false
         for line in text.lines() {
             let t = line.trim()
@@ -63,14 +80,15 @@ priv fn lost(toml: bool, text: str) -> Option<str> needs { std.sys.Fs } {
         }
     } else {
         let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
-        if v.get_view("mcpServers") is .Some(s) { if s.get_view("trackertools") is .Some(t) { if t.get_view("command") is .Some(c) { old = c.as_str() ?? "" } } }
+        if kind is .Open { old = entry_of(v) ?? "" }
+        else if v.get_view("mcpServers") is .Some(s) { if s.get_view("trackertools") is .Some(t) { if t.get_view("command") is .Some(c) { old = c.as_str() ?? "" } } }
     }
     if !old.ends_with("tt-mcp.exe") || video.there(old.replace("\\", "/")) { .None } else { .Some(old) }
 }
 
 /// The same settings with our program's new place instead of `old`. None: it isn't written there as expected.
-priv fn pointed(toml: bool, text: str, old: str, mcp: str) -> Option<str> {
-    for was in [std.json.encode(old), "\"$old\"", "'$old'"] { if text.contains(was) && (toml || !was.starts_with("'")) { return .Some(text.replace(was, quoted(mcp))) } }
+priv fn pointed(kind: Kind, text: str, old: str, mcp: str) -> Option<str> {
+    for was in [std.json.encode(old), "\"$old\"", "'$old'"] { if text.contains(was) && (kind is .Toml || !was.starts_with("'")) { return .Some(text.replace(was, quoted(mcp))) } }
     .None
 }
 
@@ -92,30 +110,58 @@ fn with_json(text: str, mcp: str) -> Option<str> {
     if servers is .Some(s) && !s.is_object() { return .None }
     let empty = if servers is .Some(s) { s.len() == 0 } else { v.len() == 0 }
     let has = servers is .Some(_)
-    let .Some(at) = opening(text, has) else { return .None }
+    let path: Vec<str> = []
+    if has { path.push("mcpServers") }
+    let .Some(at) = opening(text, path) else { return .None }
     let comma = if empty { "" } else { "," }
     let put = if has { "\n    $entry$comma" } else { "\n  \"mcpServers\": {\n    $entry\n  }$comma" }
     let out = "${text[0..at]}$put${text[at..text.len()]}"
     // Never write what can't be read again.
-    if listed(false, out) { .Some(out) } else { .None }
+    if listed(.Json, out) { .Some(out) } else { .None }
 }
 
-/// Right after the brace that opens the servers, or the whole file if `inner` isn't set.
-priv fn opening(text: str, inner: bool) -> Option<u64> {
+/// The same for OpenCode. Its tools are given to the agent directly, and not through code it writes, so it sees the pictures.
+fn with_open(text: str, mcp: str) -> Option<str> {
+    let bare = "\"trackertools\": { \"type\": \"local\", \"command\": [${quoted(mcp)}]"
+    let entry = "$bare, \"codemode\": false }"
+    let all = "\"servers\": {\n      $entry\n    }"
+    if text.trim().is_empty() { return .Some("{\n  \"$$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {\n    $all\n  }\n}\n") }
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    if !v.is_object() { return .None }
+    let (path, put, rest): (Vec<str>, str, u64) = ([], "\n  \"mcp\": {\n    $all\n  }", v.len())
+    if v.get_view("mcp") is .Some(m) {
+        if !m.is_object() { return .None }
+        path = ["mcp"]
+        rest = m.len()
+        if m.get_view("servers") is .Some(s) {
+            if !s.is_object() { return .None }
+            path.push("servers")
+            put = "\n      $entry"
+            rest = s.len()
+        } else if rest > 0 { put = "\n    $bare }" } else { put = "\n    $all" }
+    }
+    let .Some(at) = opening(text, path) else { return .None }
+    let out = "${text[0..at]}$put${if rest > 0 { "," } else { "\n" }}${text[at..text.len()]}"
+    if listed(.Open, out) { .Some(out) } else { .None }
+}
+
+/// Right after the brace that opens what `path` leads to, from the outside in. An empty one means the whole file.
+priv fn opening(text: str, path: [str]) -> Option<u64> {
     let depth: u64 = 0
     let quote = false
     let from: u64 = 0
     let word = ""
-    let found = false
+    let (been, next): (u64, bool) = (0, false)
     let i: u64 = 0
     while i < text.len() {
         let c = text.byte(i)
         if quote {
             if c == 92u8 { i += 1 } else if c == 34u8 { quote = false; word = text[from..i].clone() }
         } else if c == 34u8 { quote = true; from = i + 1 }
-        else if c == 58u8 { if depth == 1 && word == "mcpServers" { found = true } }
-        else if c == 123u8 { depth += 1; if !inner || found { return .Some(i + 1) } }
-        else if c == 91u8 { depth += 1 }
+        else if c == 58u8 { next = been < path.len() && depth == been + 1 && word == path[been] }
+        else if c == 44u8 { next = false }
+        else if c == 123u8 { depth += 1; if next { been += 1; next = false }; if been == path.len() { return .Some(i + 1) } }
+        else if c == 91u8 { depth += 1; next = false }
         else if c == 125u8 || c == 93u8 { if depth > 0 { depth -= 1 } }
         i += 1
     }
@@ -127,5 +173,5 @@ pub fn words_for_agents(mcp: str) -> str {
     let path = mcp.replace("/", "\\")
     let cut: u64 = 0
     for i in 0..path.len() { if path.byte(i) == 92u8 { cut = i } }
-    "trackertools is a program on this computer that finds out where things are in a video, frame by frame. You can work in it yourself, over MCP.\n\n1. Add this MCP server, which talks over stdio and takes no arguments:\n   name: trackertools\n   command: $path\n   Codex, Antigravity and Cursor: \"$path\" --connect Antigravity (or the other name) does it, and changes nothing else in their settings.\n   Or by hand:\n   Codex: codex mcp add trackertools -- \"$path\"\n   Claude Code: claude mcp add trackertools -s user -- \"$path\"\n   Antigravity: in %USERPROFILE%\\.gemini\\config\\mcp_config.json, under \"mcpServers\": \"trackertools\": { \"command\": ${quoted(mcp)}, \"args\": [] }\n   Others: the same entry in their own MCP settings.\n2. Reload your MCP servers, or start again.\n3. Call setup to see that everything is installed, then open_video with the whole path of a video.\n\nRead ${path[0..cut]}\\AGENTS.md first. It tells how to work with it, step by step. \"$path\" --help prints it too.\n"
+    "trackertools is a program on this computer that finds out where things are in a video, frame by frame. You can work in it yourself, over MCP.\n\n1. Add this MCP server, which talks over stdio and takes no arguments:\n   name: trackertools\n   command: $path\n   Codex, Antigravity, Cursor and OpenCode: \"$path\" --connect Antigravity (or the other name) does it, and changes nothing else in their settings.\n   Or by hand:\n   Codex: codex mcp add trackertools -- \"$path\"\n   Claude Code: claude mcp add trackertools -s user -- \"$path\"\n   Antigravity: in %USERPROFILE%\\.gemini\\config\\mcp_config.json, under \"mcpServers\": \"trackertools\": { \"command\": ${quoted(mcp)}, \"args\": [] }\n   OpenCode: opencode mcp add --global trackertools -- \"$path\"\n   Others: the same entry in their own MCP settings.\n2. Reload your MCP servers, or start again.\n3. Call setup to see that everything is installed, then open_video with the whole path of a video.\n\nRead ${path[0..cut]}\\AGENTS.md first. It tells how to work with it, step by step. \"$path\" --help prints it too.\n"
 }

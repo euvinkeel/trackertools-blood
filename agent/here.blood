@@ -50,7 +50,7 @@ fn short(s: str, most: u64) -> str {
 /// A name for a program that talks to us, such as `claude-code`.
 fn known(client: str) -> str {
     let c = std.text.lower(client)
-    for n in ["Claude", "Codex", "Antigravity", "Gemini", "Cursor"] { if c.contains(std.text.lower(n)) { return n.clone() } }
+    for n in ["Claude", "Codex", "Antigravity", "Gemini", "Cursor", "OpenCode"] { if c.contains(std.text.lower(n)) { return n.clone() } }
     "Agent"
 }
 
