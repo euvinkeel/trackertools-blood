@@ -3,6 +3,15 @@
 The version is at the top right of the window. A click on it shows this list.
 The numbers go on from 0.5, the last one of the old app.
 
+## 0.34, 2027-01-01
+
+- Agents claim a thing by drawing a box round it. You see the box in the agent's colour, and so do the other agents. If someone has that thing already, the agent is told who, before any work is done twice.
+- Two paths on the same thing are noticed even if each is on another spot of it, and when an agent says it is done.
+- Agents can merge two paths of the same thing into one, and hand over what they have to another agent.
+- Each agent keeps its own part of the video to look in. It can ask who has what where, and which frames nobody has looked at closely.
+- Agents can measure: they point roughly, and get the exact middle and box of what stands out there.
+- A pin outside an object's frames makes it longer. Messages between agents can be three times as long.
+
 ## 0.33, 2027-01-01
 
 - Ordinary subagents work now, also if they share one connection to trackertools. Each gives its name, and has its own subject, its own line in the window, and its own undo. Nobody needs a folder or a session of its own any more.

@@ -18,7 +18,13 @@ namespace store
     pub looked: i64 = 0
     pub look_w: u32 = 0
     pub look_h: u32 = 0
+    /// Which part of the video is its to look in first, and the frames it has looked at closely.
+    pub slot: Option<u64> = .None
+    pub seen: Vec<Run> = []
 }
+
+/// Frames `a` to `b`.
+@derive(Copy, Eq, Show, std.Json) pub struct Run { pub a: u64 = 0, pub b: u64 = 0 }
 
 /// A part of a frame, in the video's pixels.
 @derive(Copy, Eq, Show, std.Json) pub struct View { pub frame: u64 = 0, pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }

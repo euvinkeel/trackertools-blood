@@ -37,7 +37,7 @@ pub struct Desk {
 /// A picture as the owner's window shows it: what of which frames, and a small copy of it.
 struct Sight { views: Vec<store.View>, w: u32, h: u32, px: Vec<u8> }
 
-priv const EDITS: [str; 13] = ["next", "add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
+priv const EDITS: [str; 14] = ["next", "merge", "add_range", "add_manual", "add_image", "add_paint", "add_pattern", "pin", "clear_frame", "change", "put_inside", "delete", "undo", "subject"]
 
 /// Does what a call asks.
 pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>, mark: std.sync.Mutex<store.Mark>, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
@@ -69,6 +69,8 @@ pub fn Desk.answer(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track
         return try {
             match call.name {
                 "look" => d.look(call, reel, tools)?
+                "measure" => d.measure(read<Measure>(call)?, reel, tools)?
+                "covered" => mcp.Tool.Result.text(d.covering(read<Cover>(call)?, d.others())?)
                 "say" => mcp.Tool.Result.text(d.speak(read<Saying>(call)?)?)
                 "status" | "open_video" => mcp.Tool.Result.text(d.status(call, board)?)
                 "path" => mcp.Tool.Result.text(d.path_of(call)?)

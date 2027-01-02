@@ -51,7 +51,7 @@ fn asked(s: std.json.Value, made: [Option<u64>]) -> (str, str) fails { No } {
         let said = if values[i] is .Str { value } { value.clone() } else { "" }
         if keys[i] == "tool" { tool = said; continue }
         let what = std.json.encode(values[i])
-        if said.starts_with("$$") && (keys[i] == "object" || keys[i] == "inside" || keys[i] == "subject") {
+        if said.starts_with("$$") && (keys[i] == "object" || keys[i] == "into" || keys[i] == "inside" || keys[i] == "subject") {
             let id: Option<u64> = .None
             for k in 0..made.len { if said == "$$${k + 1}" { id = made[k] } }
             let .Some(it) = id else { fail No.No { why: "$said isn't a step before this one that made something." } }

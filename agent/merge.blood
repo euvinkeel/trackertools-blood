@@ -1,0 +1,78 @@
+/// Handing work over: two objects that follow the same thing become one, and a subject goes to another agent with all that is in it.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Merge { object: u64, into: u64 }
+
+priv fn middle(move v: Vec<f64>) -> f64 { if v.is_empty() { return 0.0 }; v.sort_by { a, b => if a < b { .Less } else { .Greater } }; v[v.len() / 2] }
+
+/// Puts what `object` adds into `into`, and takes `object` away. Where both have the thing, `into` counts, except where it only guessed.
+fn Desk.merge(mut d: Desk, a: Merge) -> str fails { No } {
+    let (o, t) = (d.now.objects[d.find(a.object)?].clone(), d.now.objects[d.find(a.into)?].clone())
+    if o.id == t.id { fail No.No { why: "Give two different objects." } }
+    if !(o.kind is .Point) || !(t.kind is .Point) { fail No.No { why: "Only things placed by hand can be merged. Of something a tracker follows, read the places with path, and pin them on the other one." } }
+    if o.by.is_empty() { fail No.No { why: "${called(o)} is the owner's, and would be gone. Merge the other way round." } }
+    if o.follows != t.follows { fail No.No { why: "The two aren't inside the same thing. See put_inside." } }
+    for q in d.now.objects { if q.up() == .Some(o.id) { fail No.No { why: "${called(q)} is inside ${called(o)}. Put it inside ${called(t)} first." } } }
+    let ((oa, ob), (ta, tb)) = (really(o), really(t))
+    // Each may have pinned another spot of the thing. What comes over is moved by that much, so that the way doesn't jump.
+    let (dx, dy): (Vec<f64>, Vec<f64>) = ([], [])
+    let (lo, hi) = (std.num.max(oa, ta), std.num.min(ob, tb))
+    if lo <= hi {
+        // A pin was looked at, what lies between is worked out. So frames both pinned say most, then those one did.
+        let (both, one): (Vec<u64>, Vec<u64>) = ([], [])
+        for p in o.pins { if p.frame >= lo && p.frame <= hi { if (t.pins.any { q => q.frame == p.frame }) { both.push(p.frame) }; one.push(p.frame) } }
+        for p in t.pins { if p.frame >= lo && p.frame <= hi { one.push(p.frame) } }
+        for f in if both.is_empty() { if one.is_empty() { spread(lo, hi, 60) } else { one } } else { both } { if d.now.place(d.paths, o.id, f) is .Some(p) && d.now.place(d.paths, t.id, f) is .Some(q) { dx.push(q.at.x - p.at.x); dy.push(q.at.y - p.at.y) } }
+        let wide = d.info.width.to_f64() / 10.0
+        if !dx.is_empty() && std.f64.abs(middle(dx.clone())) + std.f64.abs(middle(dy.clone())) > wide { fail No.No { why: "On frames $lo to $hi, where both are, they are far apart: that isn't the same thing. Nothing was changed." } }
+    }
+    let many = dx.len()
+    let (mx, my) = if t.follows is .Some(_) { (0.0f64, 0.0f64) } else { (middle(move dx), middle(move dy)) }
+    let pins: Vec<core.Pin> = []
+    for p in o.pins {
+        let out = p.frame < ta || p.frame > tb
+        let guess = false
+        for q in t.pins { if q.frame == p.frame && q.guess && !p.guess { guess = true } }
+        if out || guess { let q = p; q.at.x += mx; q.at.y += my; pins.push(q) }
+    }
+    let n = pins.len()
+    if n > 0 { d.do(.SetPins { id: t.id, pins: move pins })? }
+    let (first, last) = (std.num.min(t.first, oa), std.num.max(t.last, ob))
+    if first != t.first || last != t.last { d.do(.Trim { id: t.id, first, last })? }
+    let was = d.now.clone()
+    d.do(.Remove { id: o.id })?
+    // An agent's own subject that held nothing else has no use any more.
+    let gone: Vec<str> = []
+    for s in was.subjects {
+        if !s.uses.contains(o.id) || s.uses.len() > 1 || s.uses.contains(t.id) { continue }
+        let notes = was.notes_of(s.id)
+        if notes.is_empty() || (notes.any { k => k.by.is_empty() }) { continue }
+        gone.push(titled(s))
+        d.do(.Unsubject { id: s.id })?
+    }
+    "${called(o)} is part of ${called(t)} now: ${if n == 0 { "it had nothing that one lacked" } else { "$n of its pins came over" }}${if many > 0 && n > 0 && std.f64.abs(mx) + std.f64.abs(my) >= 0.5 { ", moved by ${tenth(mx)}, ${tenth(my)}, because it was pinned on another spot" } else { "" }}. ${called(t)} goes from frame ${std.num.min(oa, ta)} to ${std.num.max(ob, tb)}.${if gone.is_empty() { "" } else { " Subject ${joined(gone, ", ")} is gone with it." }} Look at the frames where they meet."
+}
+
+/// Who else a merge is news for.
+fn Desk.merged(d: Desk, was: core.Project, a: Merge) -> Option<store.Word> {
+    let (.Some(i), .Some(k)) = (was.index(a.object), was.index(a.into)) else { return .None }
+    let to = if d.me.is(was.objects[i].by) { was.objects[k].by.clone() } else { was.objects[i].by.clone() }
+    if to.is_empty() || d.me.is(to) { return .None }
+    .Some(store.Word { by: d.me.name.clone(), to, text: "I merged ${called(was.objects[i])} into ${called(was.objects[k])}: it is the same thing." })
+}
+
+/// Gives a subject this agent has to another one that is here, with what it made for it.
+fn Desk.give(mut d: Desk, id: u64, to: str, here: [store.Guest]) -> (str, str) fails { No } {
+    let s = d.now.subjects[d.topic(id)?].clone()
+    if s.done || !d.me.is(s.taken) { fail No.No { why: "You can only give away what you have. ${titled(s)} isn't yours${if s.done { ", and is done" } else { "" }}." } }
+    let name = ""
+    for g in here { if std.text.eq_ignore_ascii_case(g.name, to.trim()) { name = g.name.clone() } }
+    if name.is_empty() { fail No.No { why: "$to isn't here. ${if here.is_empty() { "Nobody else is." } else { "Here are: ${joined([g.name.clone() for g in here], ", ")}." }}" } }
+    // By the same way as every change, so that the file's merge knows it.
+    for i in 0..d.now.objects.len() { if s.uses.contains(d.now.objects[i].id) && d.me.is(d.now.objects[i].by) { d.now.objects[i].by = name.clone() } }
+    for i in 0..d.now.notes.len() { if d.now.notes[i].of == id && d.me.is(d.now.notes[i].by) { d.now.notes[i].by = name.clone() } }
+    s.taken = name.clone()
+    d.do(.Resubject { subject: s.clone() })?
+    if d.me.on == .Some(id) { d.me.on = .None }
+    (name, "Subject ${titled(s)} is $name's now, with what you made for it. They are told.")
+}

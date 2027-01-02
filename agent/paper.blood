@@ -114,12 +114,21 @@ fn Paper.object(mut p: Paper, o: core.Object, s: core.Seen, on: On) {
     }
 }
 
-/// A note: its box in white, and its number.
-fn Paper.note(mut p: Paper, n: core.Note, on: On) {
+/// A note: its box in white, and its number. Broken: it is from another frame close by.
+fn Paper.note(mut p: Paper, n: core.Note, on: On, broken: bool) {
     let (l, t, r, b) = ((n.x - on.part.x) * on.k, (n.y - on.part.y) * on.k, (n.x + n.w - on.part.x) * on.k, (n.y + n.h - on.part.y) * on.k)
-    for q in [((l, t), (r, t)), ((r, t), (r, b)), ((r, b), (l, b)), ((l, b), (l, t))] { p.line(on, q.0, q.1, WHITE, false) }
+    for q in [((l, t), (r, t)), ((r, t), (r, b)), ((r, b), (l, b)), ((l, b), (l, t))] { p.line(on, q.0, q.1, WHITE, broken) }
     let s = "#${n.id}"
     p.tag(on, std.num.clamp(l.to_i64(), 0, std.num.max(on.w - s.len().to_i64() * 12 - 4, 0)), std.num.clamp((if t >= 18.0 { t - 18.0 } else { b + 3.0 }).to_i64(), 0, std.num.max(on.h - 18, 0)), s, WHITE)
+}
+
+/// What was measured: its box, and a cross on its middle.
+fn Paper.found(mut p: Paper, f: Found, on: On) {
+    let (l, t, r, b) = ((f.l - on.part.x) * on.k, (f.t - on.part.y) * on.k, (f.r - on.part.x) * on.k, (f.b - on.part.y) * on.k)
+    for q in [((l, t), (r, t)), ((r, t), (r, b)), ((r, b), (l, b)), ((l, b), (l, t))] { p.line(on, q.0, q.1, TINTS[4], f.cut) }
+    let (x, y) = ((f.x - on.part.x) * on.k, (f.y - on.part.y) * on.k)
+    p.line(on, (x - 6.0, y), (x + 6.0, y), TINTS[7], false)
+    p.line(on, (x, y - 6.0), (x, y + 6.0), TINTS[7], false)
 }
 
 priv fn Paper.line(mut p: Paper, on: On, a: (f64, f64), b: (f64, f64), rgb: u32, broken: bool) {

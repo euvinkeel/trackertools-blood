@@ -55,7 +55,7 @@ fn Desk.look(mut d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>,
     } else { for f in a.frames { parts.push(Part { frame: f, x: 0.0, y: 0.0, w, h }) } }
     for f in a.frames { if f >= d.frames.len() { fail No.No { why: "There is no frame $f. The last one is ${d.frames.len() - 1}." } } }
     let (cols, _, k) = laid(parts.len(), w, h)
-    let (jpeg, got) = d.sheet(parts, cols, w * k, h * k, if a.plain { Drawn {} } else { Drawn { grid: true, objects: [o.id for o in d.now.objects] } }, reel, tools)?
+    let (jpeg, got) = d.sheet(parts, cols, w * k, h * k, if a.plain { Drawn {} } else { Drawn { grid: true, objects: [o.id for o in d.now.objects], claims: d.now.notes.clone() } }, reel, tools)?
     let text = ""
     for i in 0..parts.len() {
         let p = parts[i]
@@ -67,11 +67,29 @@ fn Desk.look(mut d: Desk, call: mcp.Tool.Call, reel: std.sync.Mutex<video.Reel>,
             if !s.sure { text.push(", guessed: it isn't seen here") }
         }
     }
+    if !a.plain {
+        let told: Vec<u64> = []
+        for p in parts { for n in d.now.notes {
+            if told.contains(n.id) || !d.claimed(n, p.frame) || n.x > p.x + p.w || n.y > p.y + p.h || n.x + n.w < p.x || n.y + n.h < p.y { continue }
+            told.push(n.id)
+            let .Some(s) = d.now.subject(n.of) else { continue }
+            let q = d.now.subjects[s].clone()
+            text.push("\nWhite box #${n.id}: subject ${titled(q)}${if q.taken.is_empty() { "" } else if d.me.is(q.taken) { ", yours" } else { ", ${q.taken}" }}, on frame ${n.frame}")
+        } }
+    }
     mcp.Tool.Result { content: [.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }, .Text { text }] }
 }
 
-/// What is drawn on the frames: lines every so many pixels, these objects, and these notes on their own frames.
-struct Drawn { grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [] }
+/// Is the box of this note to be seen on frame `f`? On its own frame, and a moment before and after as long as nothing shows the thing there.
+fn Desk.claimed(d: Desk, n: core.Note, f: u64) -> bool {
+    if n.frame == f { return true }
+    if core.gap(n.frame, f) > std.num.max((d.frames.rate() * 0.25).to_u64(), 1) { return false }
+    if d.now.subject(n.of) is .Some(k) { for u in d.now.subjects[k].uses { if d.now.place(d.paths, u, f) is .Some(_) { return false } } }
+    true
+}
+
+/// What is drawn on the frames: lines every so many pixels, these objects, and these notes on their own frames. `claims` are notes that show a little before and after too. `found`: what was measured, each with the number of its tile.
+struct Drawn { grid: bool = false, objects: Vec<u64> = [], notes: Vec<core.Note> = [], claims: Vec<core.Note> = [], found: Vec<(u64, Found)> = [] }
 
 /// Parts of frames beside and below each other in one picture, each at most `wide` x `high`, as a JPEG. Also which of them could be read.
 fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw: Drawn, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> (Vec<u8>, Vec<bool>) needs { std.sys.Process, std.tasks.Tasks } fails { No } {
@@ -85,7 +103,7 @@ fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw:
     while i < parts.len {
         // Four FFmpegs at once are enough.
         let few = parts[i..std.num.min(i + 4, parts.len)].to_vec()
-        let got = std.tasks.par_map(few) { p => let k = larger(p, wide, high); picture(reel, tools, p.frame, even(vw, k), even(vh, k)) }
+        let got = std.tasks.par_map(few) { p => let k = larger(p, wide, high); raw(reel, tools, p.frame, even(vw, k), even(vh, k)) }
         for j in 0..few.len() {
             let p = few[j]
             let k = larger(p, wide, high)
@@ -95,7 +113,9 @@ fn Desk.sheet(mut d: Desk, parts: [Part], cols: u64, wide: f64, high: f64, draw:
             if draw.grid { paper.grid(on) }
             paper.rulers(on)
             for id in draw.objects { if d.now.index(id) is .Some(n) && d.now.place(d.paths, id, p.frame) is .Some(s) { paper.object(d.now.objects[n], s, on) } }
-            for n in draw.notes { if n.frame == p.frame { paper.note(n, on) } }
+            for n in draw.notes { if n.frame == p.frame { paper.note(n, on, false) } }
+            for n in draw.claims { if d.claimed(n, p.frame) { paper.note(n, on, n.frame != p.frame) } }
+            for m in draw.found { if m.0 == i + j { paper.found(m.1, on) } }
             paper.label(on)
         }
         i += few.len()
@@ -111,7 +131,7 @@ priv fn larger(p: Part, wide: f64, high: f64) -> f64 { std.num.min(std.num.min(w
 priv fn even(v: f64, k: f64) -> u64 { std.num.max((v * std.num.min(k, 1.0) / 2.0 + 0.5).to_u64() * 2, 2) }
 
 /// One original frame, `w` x `h`, as yuv420p.
-priv fn picture(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, f: u64, w: u64, h: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
+fn raw(reel: std.sync.Mutex<video.Reel>, tools: video.Tools, f: u64, w: u64, h: u64) -> Option<Vec<u8>> needs { std.sys.Process } {
     let line = std.sync.Channel.new<track.Raw>(2)
     track.source(reel, tools, f, f, w, h, line)
     let out: Option<Vec<u8>> = .None

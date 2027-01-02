@@ -1,0 +1,107 @@
+/// Exact places. An agent sees well what a thing is, but reads pixels off a picture badly. It points roughly, and this finds what stands out there from what is round it: a light, a button, a ball, a letter.
+namespace agent
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Measure { pins: Vec<Spot>, size: Option<f64> = .None }
+
+/// What stands out: its middle and its box, and whether it goes on beyond what was looked at.
+@derive(Copy, Eq, Show) struct Found { x: f64, y: f64, l: f64, t: f64, r: f64, b: f64, cut: bool = false }
+
+/// A difference in brightness that the eye sees.
+priv const FAINT: f64 = 22.0
+
+/// The thing nearest to `x`, `y` in an RGBA picture that differs from the picture's edge. Its middle is that of all its dots, each counting by how much it differs.
+fn stands_out(px: [u8], w: u64, h: u64, x: f64, y: f64) -> Option<Found> {
+    if w < 6 || h < 6 || px.len < w * h * 4 { return .None }
+    let rim = std.num.max(std.num.min(w, h) / 10, 1)
+    let edge: fn(u64, u64, u64, u64, u64) -> bool = { x, y, w, h, rim => x < rim || y < rim || x + rim >= w || y + rim >= h }
+    let back: Vec<f64> = []
+    for c in 0..3u64 {
+        let v: Vec<u8> = []
+        for j in 0..h { for i in 0..w { if edge(i, j, w, h, rim) { v.push(px[(j * w + i) * 4 + c]) } } }
+        v.sort()
+        back.push(v[v.len() / 2].to_f64())
+    }
+    let far: Vec<f64> = Vec.with_capacity<f64>(w * h)
+    let noise: Vec<f64> = []
+    for j in 0..h { for i in 0..w {
+        let m = 0.0
+        for c in 0..3u64 { m = std.num.max(m, std.f64.abs(px[(j * w + i) * 4 + c].to_f64() - back[c])) }
+        far.push(m)
+        if edge(i, j, w, h, rim) { noise.push(m) }
+    } }
+    noise.sort_by { a, b => if a < b { .Less } else { .Greater } }
+    let calm = noise[noise.len() * 3 / 4]
+    // The dot that differs most near where it was pointed at; nearer counts more.
+    let reach = std.num.max(std.num.min(w, h).to_f64() / 4.0, 3.0)
+    let (best, at): (f64, u64) = (0.0, 0)
+    for j in 0..h { for i in 0..w {
+        let q = std.f64.sqrt((i.to_f64() + 0.5 - x) * (i.to_f64() + 0.5 - x) + (j.to_f64() + 0.5 - y) * (j.to_f64() + 0.5 - y))
+        if q > reach { continue }
+        let v = far[j * w + i] * (1.0 - 0.5 * q / reach)
+        if v > best { best = v; at = j * w + i }
+    } }
+    let peak = far[at]
+    if peak < FAINT || peak < calm * 1.6 { return .None }
+    let least = std.num.max(peak * 0.5, calm * 1.2)
+    let seen: Vec<bool> = [false for _ in 0..w * h]
+    let todo: Vec<u64> = [at]
+    seen[at] = true
+    let (sum, sx, sy) = (0.0f64, 0.0f64, 0.0f64)
+    let (l, t, r, b) = (w, h, 0u64, 0u64)
+    while !todo.is_empty() {
+        let p = todo.pop() ?? at
+        let (i, j) = (p % w, p / w)
+        let v = far[p]
+        sum += v
+        sx += v * (i.to_f64() + 0.5)
+        sy += v * (j.to_f64() + 0.5)
+        l = std.num.min(l, i)
+        t = std.num.min(t, j)
+        r = std.num.max(r, i + 1)
+        b = std.num.max(b, j + 1)
+        let next: Vec<u64> = []
+        if i > 0 { next.push(p - 1) }
+        if i + 1 < w { next.push(p + 1) }
+        if j > 0 { next.push(p - w) }
+        if j + 1 < h { next.push(p + w) }
+        for q in next { if !seen[q] && far[q] >= least { seen[q] = true; todo.push(q) } }
+    }
+    .Some(Found { x: sx / sum, y: sy / sum, l: l.to_f64(), t: t.to_f64(), r: r.to_f64(), b: b.to_f64(), cut: l == 0 || t == 0 || r == w || b == h })
+}
+
+fn Desk.measure(mut d: Desk, a: Measure, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> mcp.Tool.Result needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+    if a.pins.is_empty() || a.pins.len() > 16 { fail No.No { why: "Give 1 to 16 places, each [frame, x, y]." } }
+    let (vw, vh) = (d.info.width.to_f64(), d.info.height.to_f64())
+    let side = std.f64.round(std.num.clamp(a.size ?? vh / 12.0, 12.0, std.num.min(std.num.min(vw, vh), 600.0)))
+    let parts: Vec<Part> = []
+    for p in a.pins {
+        let f = d.on(p.frame)?
+        if p.x < 0.0 || p.y < 0.0 || p.x >= vw || p.y >= vh { fail No.No { why: "${tenth(p.x)}, ${tenth(p.y)} is outside the video, which is ${d.info.width} x ${d.info.height} pixels." } }
+        parts.push(Part { frame: f, x: std.f64.floor(std.num.clamp(p.x - side / 2.0, 0.0, vw - side)), y: std.f64.floor(std.num.clamp(p.y - side / 2.0, 0.0, vh - side)), w: side, h: side })
+    }
+    let (wide, high, hd) = (d.info.width, d.info.height, d.info.hd)
+    let marks: Vec<(u64, Found)> = []
+    let lines: Vec<str> = []
+    let pins: Vec<str> = []
+    let i: u64 = 0
+    while i < parts.len() {
+        let few = parts[i..std.num.min(i + 4, parts.len())].to_vec()
+        let got = std.tasks.par_map(few) { p => raw(reel, tools, p.frame, wide, high) }
+        for j in 0..few.len() {
+            let (p, at) = (few[j], a.pins[i + j].clone())
+            let n = side.to_u64()
+            let found: Option<Found> = .None
+            if got[j] is .Some(px) { let s = Paper.new(n, n); s.paint(px, wide, high, vw, hd, On { x: 0, y: 0, w: n.to_i64(), h: n.to_i64(), part: p, k: 1.0 }); found = stands_out(s.px, n, n, at.x - p.x, at.y - p.y) }
+            if found is .Some(q) {
+                let g = Found { x: q.x + p.x, y: q.y + p.y, l: q.l + p.x, t: q.t + p.y, r: q.r + p.x, b: q.b + p.y, cut: q.cut }
+                marks.push((i + j, g))
+                lines.push("Frame ${p.frame}: middle ${tenth(g.x)}, ${tenth(g.y)}, box [${tenth(g.l)}, ${tenth(g.t)}, ${tenth(g.r)}, ${tenth(g.b)}]${if g.cut { ", but it goes on beyond what was looked at: give a larger size, or go by your eyes" } else { "" }}")
+                if !g.cut { pins.push("[${p.frame}, ${tenth(g.x)}, ${tenth(g.y)}]") }
+            } else { lines.push("Frame ${p.frame}: nothing stands out near ${tenth(at.x)}, ${tenth(at.y)}. Go by your eyes") }
+        }
+        i += few.len()
+    }
+    let (cols, _, k) = laid(parts.len(), side, side)
+    let (jpeg, _) = d.sheet(parts, cols, side * k, side * k, Drawn { found: marks }, reel, tools)?
+    mcp.Tool.Result { content: [.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }, .Text { text: "${joined(lines, "\n")}${if pins.is_empty() { "" } else { "\nAs pins: [${joined(pins, ", ")}]" }}\nIt knows nothing about what the thing is. See in the picture whether the cross and the box are on yours in every tile, and pin only those." }] }
+}

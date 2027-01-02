@@ -7,7 +7,7 @@ priv fn team(cs: [core.Command]) -> Desk {
     Desk { path: "C:/clip.mp4", info: video.Info { width: 1920, height: 1080 }, frames: core.Frames { at: [i.to_i64() * 33_333 for i in 0..300u64] }, now: p, me: Me { id: "me", name: "Claude", was: ["Claude"] } }
 }
 priv fn car(name: str, frame: u64) -> core.Command { .Subject { subject: core.Subject { id: 0, name: name.clone() }, notes: [core.Note { id: 0, frame, x: 1.0, y: 1.0, w: 9.0, h: 9.0, text: "here" }] } }
-priv fn here(name: str) -> store.Guest { store.Guest { id: name.clone(), name: name.clone() } }
+fn here(name: str) -> store.Guest { store.Guest { id: name.clone(), name: name.clone() } }
 
 test "next hands out the free subject that is closest, and never one that someone here has" {
     let d = team([car("Near", 10), car("Far", 200), car("Farther", 250)])
@@ -28,18 +28,25 @@ test "next hands out the free subject that is closest, and never one that someon
     assert d.goal() == .Some(id)
 }
 
-test "whoever finds no free subject gets a part of the video of its own to look in, cut from what the owner marked" {
+priv fn there(name: str, slot: u64) -> store.Guest { store.Guest { slot: .Some(slot), ..here(name) } }
+
+test "everyone keeps a part of the video to look in first, however many come, cut from what the owner marked" {
+    assert [begins(k) for k in 0..5u64] == [0.0, 0.5, 0.25, 0.75, 0.125]
     let d = team([])
-    assert d.part([]) == ""
-    // Every frame is in one part, in none twice.
-    assert d.part([here("a"), here("z")]).contains("There are 3 of you") && d.part([here("a"), here("z")]).ends_with("frames 100 to 199.")
-    assert d.part([here("x"), here("z")]).ends_with("frames 0 to 99.") && d.part([here("a"), here("b")]).ends_with("frames 200 to 299.")
-    assert d.next_one([here("z")])?.contains("frames 0 to 149.")
+    assert d.part([]) == [(0, 299)] && d.look_first([]) == ""
+    d.settle([there("a", 0), there("b", 2)])
+    assert d.me.slot == .Some(1) && d.part([there("a", 0), there("b", 2)]) == [(150, 299)]
+    // Another one comes: this one still begins where it did.
+    d.settle([there("a", 0), there("b", 2), there("c", 3)])
+    assert d.part([there("a", 0), there("b", 2), there("c", 3)]) == [(150, 224)]
+    let said = d.next_one([there("z", 0)])?
+    assert said.contains("frames 150 to 299.") && said.contains("Nobody here has looked closely yet at frames 150 to 299.")
     d.now.in_ = .Some(100)
     d.now.out = .Some(119)
-    assert d.part([here("a")]).ends_with("frames 110 to 119.")
+    assert d.part([there("a", 0)]) == [(110, 119)]
     d.now.ranges = [core.Clip { id: 90, name: "A", first: 10, last: 19 }, core.Clip { id: 91, name: "B", first: 50, last: 79 }]
-    assert d.part([here("z")]).ends_with("frames 10 to 19 and 50 to 59.")
+    d.me.slot = .Some(0)
+    assert d.part([there("z", 1)]) == [(10, 19), (50, 59)]
 }
 
 test "two things on the same way are noticed once, and things of one subject or far apart never" {

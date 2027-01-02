@@ -182,6 +182,8 @@ priv fn open(call: mcp.Tool.Call, old: Desk, tools: video.Tools) -> Opening need
     if !wish.is_empty() { me.wish = wish }
     if !model.is_empty() { me.model = model }
     me.views = []
+    me.slot = .None
+    me.seen = []
     me.looked = 0
     me.near = []
     me.checked = []

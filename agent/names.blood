@@ -22,7 +22,7 @@ fn numbered(raw: str, p: core.Project, sure: bool) -> str fails { No } {
     "{${joined(out, ",")}}"
 }
 
-priv fn takes(key: str) -> bool { key == "object" || key == "inside" || key == "subject" || key == "range" || key == "note" }
+priv fn takes(key: str) -> bool { key == "object" || key == "into" || key == "inside" || key == "subject" || key == "range" || key == "note" }
 
 /// `only frames 120-340 (@intro) and 500-620 (@goal)`, or "" for the whole video.
 fn Desk.only(d: Desk, id: u64) -> str {

@@ -1,11 +1,11 @@
 /// Subjects: what the owner wants tracked, with its notes and things together. An agent reads all about one in a single answer, takes it, tracks it and says when it is done.
 namespace agent
 
-@derive(std.Json) @std.Json(deny_unknown_fields) struct Remark { frame: u64, box: Vec<f64>, text: str }
-@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Remark { frame: u64, box: Vec<f64>, text: str = "" }
+@derive(std.Json) @std.Json(deny_unknown_fields) struct About { subject: Option<u64> = .None, pictures: bool = true, take: Option<bool> = .None, done: Option<bool> = .None, say: Option<str> = .None, note: Option<Remark> = .None, back: Option<str> = .None, name: Option<str> = .None, about: Option<str> = .None, apart: bool = false, give: Option<str> = .None }
 
 /// Does a call to the tool `subject` change anything?
-fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) }
+fn About.edits(a: About) -> bool { a.take is .Some(_) || a.done is .Some(_) || a.say is .Some(_) || a.note is .Some(_) || a.back is .Some(_) || a.name is .Some(_) || a.about is .Some(_) || a.give is .Some(_) }
 
 /// How the words begin that say why a finished subject has to be done again.
 pub const SENT: str = "Sent back by "
@@ -87,7 +87,9 @@ fn Desk.about_subject(mut d: Desk, a: About, here: [store.Guest]) -> str fails {
         if name.is_empty() { fail No.No { why: "Give the number of a subject, or a name to make a new one." } }
         if a.done is .Some(_) || a.say is .Some(_) { fail No.No { why: "A new subject can't be done yet. Nothing was changed." } }
         let notes: Vec<core.Note> = []
-        if a.note is .Some(r) { notes.push(d.remark(r, 0)?) }
+        if a.note is .Some(r) { let q = r.clone(); if q.text.trim().is_empty() { q.text = name.clone() }; notes.push(d.remark(q, 0)?) }
+        // One that is for everybody needs no place, and may cover others.
+        if a.take != .Some(false) && !a.apart { d.may_claim(if notes.is_empty() { .None } else { .Some(notes[0].clone()) }, here)? }
         // As with objects: the owner may add something in this very moment.
         d.now.next += 10
         let new = d.now.next

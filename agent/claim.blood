@@ -1,0 +1,213 @@
+/// Claims, and who has what where. A claim is a note: a box round the thing on the frame where it shows best, in a subject its agent took. So everyone sees it, and it can be held against what is there already.
+namespace agent
+
+/// How much two boxes have in common to be about the same thing.
+priv const SAME: f64 = 0.25
+/// Lines of a list, and clashes told at once.
+priv const LINES: u64 = 40
+priv const CLASHES: u64 = 3
+
+/// The frames something really is on. What is placed by hand stays at its last pin for ever, which says nothing.
+fn really(o: core.Object) -> (u64, u64) {
+    if o.tracked() || o.pins.is_empty() || o.follows is .Some(_) { return (o.first, o.last) }
+    let (a, b) = (std.num.max(o.first, o.pins[0].frame), std.num.min(o.last, o.pins[o.pins.len() - 1].frame))
+    if a > b { (o.first, o.last) } else { (a, b) }
+}
+
+/// Half a second in frames: as long as that, something is about where it was.
+fn Desk.moment(d: Desk) -> u64 { std.num.max((d.frames.rate() * 0.5).to_u64(), 1) }
+
+/// How large it is on frame `f`, where it is `s`: its own box, or else that of its subject's nearest note.
+fn Desk.size_of(d: Desk, o: core.Object, s: core.Seen, f: u64) -> Option<(f64, f64)> {
+    if s.l + s.r > 0.0 { return .Some((s.l + s.r, s.t + s.b)) }
+    let (out, far): (Option<(f64, f64)>, u64) = (.None, std.u64.MAX)
+    for q in d.now.subjects {
+        if !q.uses.contains(o.id) { continue }
+        for n in d.now.notes_of(q.id) { let g = core.gap(n.frame, f); if g < far { far = g; out = .Some((n.w, n.h)) } }
+    }
+    out
+}
+
+/// What two boxes have in common, as part of both together.
+fn common(ax: f64, ay: f64, aw: f64, ah: f64, bx: f64, by: f64, bw: f64, bh: f64) -> f64 {
+    let w = std.num.min(ax + aw, bx + bw) - std.num.max(ax, bx)
+    let h = std.num.min(ay + ah, by + bh) - std.num.max(ay, by)
+    if w <= 0.0 || h <= 0.0 { 0.0 } else { w * h / (aw * ah + bw * bh - w * h) }
+}
+
+priv fn Desk.by_whom(d: Desk, by: str) -> str { if d.me.is(by) { "you" } else if by.is_empty() { "the owner" } else { by.clone() } }
+
+/// What is already where this box is: things that are followed there, and boxes of other subjects.
+fn Desk.clashes(d: Desk, n: core.Note) -> Vec<str> {
+    let near = d.moment()
+    let (out, told): (Vec<str>, Vec<u64>) = ([], [])
+    for o in d.now.objects {
+        if out.len() >= CLASHES { return out }
+        if o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
+        let (a, b) = really(o)
+        let f = std.num.clamp(n.frame, a, b)
+        if core.gap(f, n.frame) > near { continue }
+        let .Some(s) = d.now.place(d.paths, o.id, f) else { continue }
+        let hit = if d.size_of(o, s, f) is .Some(z) { common(n.x, n.y, n.w, n.h, s.at.x - z.0 / 2.0, s.at.y - z.1 / 2.0, z.0, z.1) >= SAME } else { s.at.x >= n.x && s.at.x <= n.x + n.w && s.at.y >= n.y && s.at.y <= n.y + n.h }
+        if !hit { continue }
+        let of = ""
+        for q in d.now.subjects { if q.uses.contains(o.id) { told.push(q.id); of = ", in subject ${titled(q)}" } }
+        out.push("${called(o)} by ${d.by_whom(o.by)}$of, is there on frame $f, at ${tenth(s.at.x)}, ${tenth(s.at.y)}. It goes from frame $a to $b.")
+    }
+    for m in d.now.notes {
+        if out.len() >= CLASHES { return out }
+        if m.of == n.of || told.contains(m.of) || core.gap(m.frame, n.frame) > near || common(n.x, n.y, n.w, n.h, m.x, m.y, m.w, m.h) < SAME { continue }
+        let .Some(k) = d.now.subject(m.of) else { continue }
+        let q = d.now.subjects[k].clone()
+        told.push(q.id)
+        out.push("Subject ${titled(q)} has its box there, on frame ${m.frame}${if q.done { ", and is done" } else if q.taken.is_empty() { ", and nobody is at it: you can take it" } else { ", and ${d.by_whom(q.taken)} ${if d.me.is(q.taken) { "have" } else { "has" }} it" }}.")
+    }
+    out
+}
+
+/// Refuses a claim on what someone has already, and one that shows nobody which thing is meant.
+fn Desk.may_claim(d: Desk, n: Option<core.Note>, here: [store.Guest]) fails { No } {
+    let .Some(box) = n else {
+        if here.is_empty() { return }
+        fail No.No { why: "Others are here too, and can't see yet which thing you mean. Give a note with it: a frame on which it shows well, and a box closely round it. Nothing was made." }
+    }
+    let c = d.clashes(box)
+    if c.is_empty() { return }
+    fail No.No { why: "Something is there already:\n  ${joined(c, "\n  ")}\nLook at it on that frame. Is it the same thing? Then leave it to them, and find another one. Is it another thing, or a part of it that counts by itself? Then send this again with apart: true. Nothing was made." }
+}
+
+/// The first claim of somebody else that something this agent made runs into, which nothing of theirs shows yet. Told once.
+fn Desk.ran_into(mut d: Desk, was: core.Project) -> str {
+    for o in d.now.objects {
+        if !d.me.is(o.by) || o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
+        if was.index(o.id) is .Some(k) && was.objects[k] == o { continue }
+        let (a, b) = really(o)
+        for m in d.now.notes {
+            if m.frame < a || m.frame > b || d.me.near.contains((o.id, m.id)) { continue }
+            let .Some(k) = d.now.subject(m.of) else { continue }
+            let q = d.now.subjects[k].clone()
+            if q.done || q.taken.is_empty() || d.me.is(q.taken) || q.uses.contains(o.id) { continue }
+            // What they made so far is held against this one by itself.
+            let shown = false
+            for u in q.uses { if d.now.place(d.paths, u, m.frame) is .Some(_) { shown = true } }
+            if shown { continue }
+            let .Some(s) = d.now.place(d.paths, o.id, m.frame) else { continue }
+            let hit = if d.size_of(o, s, m.frame) is .Some(z) { common(m.x, m.y, m.w, m.h, s.at.x - z.0 / 2.0, s.at.y - z.1 / 2.0, z.0, z.1) >= SAME } else { s.at.x >= m.x && s.at.x <= m.x + m.w && s.at.y >= m.y && s.at.y <= m.y + m.h }
+            if !hit { continue }
+            d.me.near.push((o.id, m.id))
+            return "Your ${called(o)} runs into the box of ${q.taken} on frame ${m.frame}, for subject ${titled(q)}. Look there. If it is the same thing, settle with them who goes on: hand yours over (subject with give), or ask them to. If not, go on."
+        }
+    }
+    ""
+}
+
+// ---- who has what where
+
+/// Something was looked at on frame `f`. What lies less than half a second between two looks counts as seen too.
+fn saw(mut all: Vec<(u64, u64)>, f: u64, near: u64) {
+    let (a, b) = (f, f)
+    let rest: Vec<(u64, u64)> = []
+    for q in all { if q.0 <= b + near && a <= q.1 + near { a = std.num.min(a, q.0); b = std.num.max(b, q.1) } else { rest.push(q) } }
+    rest.push((a, b))
+    rest.sort_by { x, y => x.0.cmp(y.0) }
+    all = move rest
+}
+
+/// What of `spans` nobody has looked at.
+fn unseen(spans: [(u64, u64)], looked: [(u64, u64)], near: u64) -> Vec<(u64, u64)> {
+    let all: Vec<(u64, u64)> = []
+    for q in looked { saw(mut all, q.0, near); saw(mut all, q.1, near); let f = q.0; while f < q.1 { saw(mut all, f, near); f += near } }
+    let out: Vec<(u64, u64)> = []
+    for s in spans {
+        let at = s.0
+        for q in all { if q.1 < at || q.0 > s.1 { continue }; if q.0 > at + near { out.push((at, q.0 - 1)) }; at = std.num.max(at, q.1 + 1) }
+        if at + near <= s.1 { out.push((at, s.1)) }
+    }
+    out
+}
+
+/// Who has what on these frames, and where nobody has looked yet.
+fn Desk.roster(d: Desk, spans: [(u64, u64)], here: [store.Guest]) -> str {
+    let lines: Vec<(u64, str)> = []
+    let shown: Vec<u64> = []
+    for o in d.now.objects {
+        if o.kind is .Media { .. } || o.kind is .Sketch { .. } { continue }
+        let (a, b) = really(o)
+        let in_ = false
+        for s in spans { if a <= s.1 && b >= s.0 { in_ = true } }
+        if !in_ { continue }
+        let of = ""
+        for q in d.now.subjects { if q.uses.contains(o.id) { shown.push(q.id); of = ", subject ${q.id}${if q.done { ", done" } else { "" }}" } }
+        let at: fn(Desk, u64, u64) -> str = { d, id, f => if d.now.place(d.paths, id, f) is .Some(s) { " at ${s.at.x.to_i64()}, ${s.at.y.to_i64()}" } else { "" } }
+        lines.push((a, "${called(o)} by ${d.by_whom(o.by)}$of: frame $a${at(d, o.id, a)}, to $b${at(d, o.id, b)}"))
+    }
+    for n in d.now.notes {
+        if shown.contains(n.of) { continue }
+        let .Some(k) = d.now.subject(n.of) else { continue }
+        let in_ = false
+        for s in spans { if n.frame >= s.0 && n.frame <= s.1 { in_ = true } }
+        if !in_ { continue }
+        shown.push(n.of)
+        let q = d.now.subjects[k].clone()
+        lines.push((n.frame, "Subject ${titled(q)}${if q.taken.is_empty() { ", free" } else { " by ${d.by_whom(q.taken)}" }}: nothing tracked yet, box [${n.x.to_i64()}, ${n.y.to_i64()}, ${(n.x + n.w).to_i64()}, ${(n.y + n.h).to_i64()}] on frame ${n.frame}"))
+    }
+    lines.sort_by { a, b => a.0.cmp(b.0) }
+    let where = joined(["${s.0} to ${s.1}" for s in spans], " and ")
+    let out = if lines.is_empty() { "Nobody has anything on frames $where yet." } else { "On frames $where:" }
+    for l in lines[0..std.num.min(lines.len(), LINES)] { out.push("\n  ${l.1}") }
+    if lines.len() > LINES { out.push("\n  and ${lines.len() - LINES} more: ask for fewer frames") }
+    let looked = d.me.seen.clone()
+    for g in here { for q in g.seen { looked.push((q.a, q.b)) } }
+    let left = unseen(spans, looked, d.moment())
+    out.push(if left.is_empty() { "\nAll of these frames have been looked at." } else { "\nNobody here has looked closely yet at frames ${joined(["${s.0} to ${s.1}" for s in left[0..std.num.min(left.len(), LINES)]], ", ")}." })
+    out
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields) struct Cover { first: Option<u64> = .None, last: Option<u64> = .None }
+fn Desk.covering(d: Desk, a: Cover, here: [store.Guest]) -> str fails { No } {
+    let end = d.frames.len() - 1
+    let (x, y) = (a.first ?? 0, std.num.min(a.last ?? end, end))
+    if x > y { fail No.No { why: "first has to come before last, and the video ends at frame $end." } }
+    d.roster([(x, y)], here)
+}
+
+// ---- where to look
+
+/// Where the `k`th to come begins, of the whole: 0, a half, a quarter, three quarters, an eighth and so on. So nobody has to move when another one comes.
+fn begins(k: u64) -> f64 {
+    let (v, part, n) = (0.0f64, 0.5f64, k)
+    while n > 0 { if n % 2 == 1 { v += part }; n /= 2; part /= 2.0 }
+    v
+}
+
+/// Gives this agent a part of the video for as long as it is here.
+fn Desk.settle(mut d: Desk, here: [store.Guest]) {
+    if d.me.slot is .Some(_) { return }
+    for k in 0..1000u64 { let used = false; for g in here { if g.slot == .Some(k) { used = true } }; if !used { d.me.slot = .Some(k); return } }
+}
+
+/// The frames that are this agent's to look in first: cut from what the owner marked, if anything.
+fn Desk.part(d: Desk, here: [store.Guest]) -> Vec<(u64, u64)> {
+    if d.frames.len() == 0 { return [] }
+    let end = d.frames.len() - 1
+    let spans: Vec<(u64, u64)> = [(r.first, std.num.min(r.last, end)) for r in d.now.free_ranges() if r.first <= end]
+    if spans.is_empty() { let a = std.num.min(d.now.in_ ?? 0, end); spans.push((a, std.num.clamp(d.now.out ?? end, a, end))) }
+    let mine = begins(d.me.slot ?? 0)
+    let next = 1.0
+    for g in here { if g.slot is .Some(k) { let v = begins(k); if v > mine && v < next { next = v } } }
+    let all: u64 = 0
+    for s in spans { all += s.1 - s.0 + 1 }
+    let (from, to) = ((all.to_f64() * mine).to_u64(), (all.to_f64() * next).to_u64())
+    let (at, out): (u64, Vec<(u64, u64)>) = (0, [])
+    for s in spans {
+        let long = s.1 - s.0 + 1
+        let (a, b) = (std.num.max(from, at), std.num.min(to, at + long))
+        if a < b { out.push((s.0 + a - at, s.0 + b - at - 1)) }
+        at += long
+    }
+    out
+}
+fn Desk.look_first(d: Desk, here: [store.Guest]) -> str {
+    let p = d.part(here)
+    if here.is_empty() || p.is_empty() { "" } else { " Look in your part first: frames ${joined(["${s.0} to ${s.1}" for s in p], " and ")}. It stays yours. After that go wherever nobody has looked: covered tells where." }
+}

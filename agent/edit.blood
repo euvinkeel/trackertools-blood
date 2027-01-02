@@ -33,8 +33,23 @@ fn Desk.edit(mut d: Desk, call: mcp.Tool.Call, tools: video.Tools) -> str needs 
         "put_inside" => d.put_in(read<PutIn>(call)?)?
         "add_range" => d.add_range(read<NewRange>(call)?)?
         "delete" => d.delete(read<Which>(call)?.object)?
-        "next" => d.next_one(d.others())?
-        "subject" => d.about_subject(read<About>(call)?, d.others())?
+        "next" => { let here = d.others(); if d.me.slot is .None && !here.is_empty() { d.settle(here); d.sign(true, "Looking for the next subject") }; d.next_one(here)? }
+        "subject" => {
+            let a = read<About>(call)?
+            if a.give is .Some(to) {
+                let .Some(id) = a.subject else { fail No.No { why: "Give the number of the subject to hand over." } }
+                let (name, said) = d.give(id, to, d.others())?
+                let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, by: d.me.name.clone(), to: name, text: "You have subject $id now, with what I made for it.${if a.say is .Some(w) { " ${short(w, 300)}" } else { "" }}" }, d.me.id)
+                return said
+            }
+            d.about_subject(a, d.others())?
+        }
+        "merge" => {
+            let (a, was) = (read<Merge>(call)?, d.now.clone())
+            let said = d.merge(a)?
+            if d.merged(was, a) is .Some(w) { let _ = store.say(d.shop.dir, store.Word { at: std.sys.Clock.wall().ns, ..w.clone() }, d.me.id) }
+            said
+        }
         _ => ""
     }
 }
@@ -222,9 +237,13 @@ fn Desk.pin(mut d: Desk, a: Pins) -> str fails { No } {
     if d.now.after(.SetPins { id: o.id, pins: new.clone() }, d.frames.len()) is .Some(p) { d.now = p }
     let (from, to) = (new[0].frame, new[new.len() - 1].frame)
     if a.by_hand && o.tracked() && d.now.after(.Join { id: o.id, from, to, on: true }, d.frames.len()) is .Some(p) { d.now = p }
+    // Or it wouldn't be there on those frames.
+    let now = d.now.objects[i].clone()
+    let longer = from < now.first || to > now.last
+    if longer { d.do(.Trim { id: o.id, first: std.num.min(from, now.first), last: std.num.max(to, now.last) })? }
     let some = if guesses == 0 { "" } else if at.len() == 1 { " It is a guess." } else { " Guesses: $guesses of them." }
     let how = if !o.tracked() { "" } else if a.by_hand { " From frame $from to $to it goes by hand now, a smooth way from pin to pin; the tracker counts everywhere else." } else { " Only ${if at.len() == 1 { "that frame was" } else { "those frames were" }} put right; the tracker counts everywhere else." }
-    "Pinned ${called(o)} on ${at.len()} ${if at.len() == 1 { "frame" } else { "frames" }}.$some$how"
+    "Pinned ${called(o)} on ${at.len()} ${if at.len() == 1 { "frame" } else { "frames" }}.$some$how${if longer { " It is there from frame ${std.num.min(from, now.first)} to ${std.num.max(to, now.last)} now." } else { "" }}"
 }
 
 /// Takes away whatever was made on one frame.

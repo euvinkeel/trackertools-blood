@@ -122,10 +122,10 @@ priv fn paper(part: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(PAPER, part) }
 priv fn check(mut c: ui.canvas.Ctx, x: f64, y: f64, ink: ui.Color) { let st = ui.canvas.StrokeStyle { width: 1.6, ink, caps: ui.CAP_ROUND }; c.line(pt(x - 3.5, y), pt(x - 1.0, y + 2.8), st); c.line(pt(x - 1.0, y + 2.8), pt(x + 3.8, y - 3.0), st) }
 
 /// Four lines, dark underneath, so they show on any picture.
-priv fn note_edge(a: App, mut c: ui.canvas.Ctx, x: f64, y: f64, w: f64, h: f64, wide: f64, part: f64) {
+priv fn note_edge(a: App, mut c: ui.canvas.Ctx, x: f64, y: f64, w: f64, h: f64, wide: f64, part: f64, by: str) {
     let (l, t) = a.outside(x, y)
     let (r, b) = a.outside(x + w, y + h)
-    for st in [ui.canvas.StrokeStyle { width: (wide + 2.0).to_f32(), ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.4 * part.to_f32()) }, ui.canvas.StrokeStyle { width: wide.to_f32(), ink: paper(part.to_f32()) }] {
+    for st in [ui.canvas.StrokeStyle { width: (wide + 2.0).to_f32(), ink: ui.Color.srgb(0u8, 0u8, 0u8, 0.4 * part.to_f32()) }, ui.canvas.StrokeStyle { width: wide.to_f32(), ink: if by.is_empty() { paper(part.to_f32()) } else { let q = a.ink_of(by); q.a *= part.to_f32(); q } }] {
         c.line(pt(l - 1.0, t), pt(r + 1.0, t), st)
         c.line(pt(r, t), pt(r, b), st)
         c.line(pt(r + 1.0, b), pt(l - 1.0, b), st)
@@ -194,13 +194,13 @@ priv fn note_marks(a: App, mut v: ui.View<Msg>, room: f64) {
         if far > NEAR { continue }
         let on = a.noting.on == .Some(n.id)
         v.stack_at("note", n.id, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            v.canvas("edge", all) { mut c, _ => note_edge(a, mut c, n.x, n.y, n.w, n.h, if on && far == 0 { 2.0 } else { 1.25 }, (if a.note_done(n) { 0.4 } else { 0.95 }) * a.note_part(n) * (if far == 0 { 1.0 } else { 0.35 * (1.0 - far.to_f64() / (NEAR + 1).to_f64()) })) }
+            v.canvas("edge", all) { mut c, _ => note_edge(a, mut c, n.x, n.y, n.w, n.h, if on && far == 0 { 2.0 } else { 1.25 }, (if a.note_done(n) { 0.4 } else { 0.95 }) * a.note_part(n) * (if far == 0 { 1.0 } else { 0.35 * (1.0 - far.to_f64() / (NEAR + 1).to_f64()) }), n.by) }
             if far == 0 && a.in_sight(n, room) { note_tag(a, mut v, n, on, room) }
         }
     }
     let .Some(d) = a.noting.draft else { return }
     let .Some(r) = a.draft_at() else { return }
-    v.canvas("note-box", all) { mut c, _ => note_edge(a, mut c, d.at.x, d.at.y, d.at.w, d.at.h, 2.0, 1.0) }
+    v.canvas("note-box", all) { mut c, _ => note_edge(a, mut c, d.at.x, d.at.y, d.at.w, d.at.h, 2.0, 1.0, "") }
     let card = v.style(ui.Style { bg: .Some(grey(34u8)), radius: 7.0, border_w: 1.0, border: .Some(paper(0.55)), pad: ui.Insets.all(6.0), shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: 0.35 })
     v.stack("note-new", ui.Box { pad: at_pad(r.0, r.1), w: .Hug, h: .Hug }) { mut v =>
         v.col("card", ui.Box { style: card, w: .Fixed { pt: r.2.to_f32() }, h: .Fixed { pt: r.3.to_f32() }, gap: 4.0 }) { mut v =>
