@@ -1,11 +1,7 @@
 /// The picture `look` draws on.
 namespace agent
 
-/// `lift`: what each brightness becomes, if the frames are shown brighter than they are.
-struct Paper { w: u64, h: u64, px: Vec<u8>, lift: Vec<u8> = [] }
-
-/// Dark places much brighter, and bright ones hardly.
-fn lifted(bright: f64) -> Vec<u8> { if bright <= 1.0 { [] } else { [(std.f64.pow(i.to_f64() / 255.0, 1.0 / bright) * 255.0 + 0.5).to_u8() for i in 0..256u64] } }
+struct Paper { w: u64, h: u64, px: Vec<u8> }
 
 /// A tile: where it is on the paper, and what part of the video it shows, `k` points for a pixel.
 @derive(Copy) struct On { x: i64, y: i64, w: i64, h: i64, part: Part, k: f64 }
@@ -53,7 +49,6 @@ fn Paper.paint(mut p: Paper, px: [u8], sw: u64, sh: u64, wide: f64, hd: bool, on
             p.px[i] = std.num.clamp(l + rv * v, 0.0, 255.0).to_u8()
             p.px[i + 1] = std.num.clamp(l - gu * u - gv * v, 0.0, 255.0).to_u8()
             p.px[i + 2] = std.num.clamp(l + bu * u, 0.0, 255.0).to_u8()
-            if !p.lift.is_empty() { for c in 0..3u64 { p.px[i + c] = p.lift[p.px[i + c].to_u64()] } }
         }
     }
 }

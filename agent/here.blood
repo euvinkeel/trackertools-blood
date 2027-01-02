@@ -157,7 +157,7 @@ fn Desk.one(mut d: Desk, call: mcp.Tool.Call, board: std.sync.Mutex<track.Board>
         try { r.content.append_move(d.tell_subject(id, true, board, reel, tools)?) } catch { No.No { .. } => {} }
     }
     // The first time it looks for work, it sees what the video is.
-    if call.name == "next" && !d.me.toured && !r.is_error() { try { r.content.append_move(d.glance(d.marked(), 1.0, reel, tools)?) } catch { No.No { .. } => {} } }
+    if call.name == "next" && !d.me.toured && !r.is_error() { try { r.content.append_move(d.glance(d.marked(), Adjust {}, reel, tools)?) } catch { No.No { .. } => {} } }
     // It said that a subject is done: it sees first whether the thing stays in the middle.
     if d.prove is .Some(id) {
         d.prove = .None

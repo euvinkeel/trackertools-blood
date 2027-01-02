@@ -1,0 +1,39 @@
+namespace agent
+
+/// 40 x 20 points, dark on the left and a little less dark on the right, with a red tint, beside a tile that has to stay as it is.
+priv fn dim() -> Paper { let p = Paper.new(60, 20); for y in 0..20u64 { for x in 0..40u64 { let i = (y * 60 + x) * 4; let v: u8 = if x < 20 { 20u8 } else { 40u8 }; p.px[i] = v + 10u8; p.px[i + 1] = v; p.px[i + 2] = v } }; p }
+priv fn left_tile() -> On { On { x: 0, y: 0, w: 40, h: 20, part: Part { frame: 0, x: 0.0, y: 0.0, w: 40.0, h: 20.0 }, k: 1.0 } }
+priv fn after_(a: Adjust) -> Paper { let p = dim(); p.adjust(left_tile(), a); p }
+priv fn at_(p: Paper, x: u64, c: u64) -> i64 { p.px[(10 * 60 + x) * 4 + c].to_i64() }
+
+test "each way to change a picture does what it is called, and only to its tile" {
+    let was = dim()
+    assert after_(Adjust {}).px == was.px
+    for a in [Adjust { auto: true }, Adjust { brightness: 0.2 }, Adjust { contrast: 2.0 }, Adjust { gamma: 2.0 }, Adjust { saturation: 3.0 }, Adjust { channel: "red" }, Adjust { invert: true }, Adjust { blur: 3.0 }, Adjust { sharpen: 2.0 }, Adjust { edges: true }] {
+        let p = after_(a)
+        assert p.px != was.px && at_(p, 50, 0) == at_(was, 50, 0) && at_(p, 40, 1) == at_(was, 40, 1)
+    }
+    let p = after_(Adjust { auto: true })
+    assert at_(p, 5, 1) < 20 && at_(p, 35, 1) > 200
+    p = after_(Adjust { gamma: 2.0 })
+    assert at_(p, 5, 1) > 60 && at_(p, 35, 1) > at_(p, 5, 1)
+    p = after_(Adjust { channel: "red" })
+    assert at_(p, 5, 0) == 30 && at_(p, 5, 1) == 30 && at_(p, 5, 2) == 30
+    p = after_(Adjust { saturation: 0.0 })
+    assert at_(p, 5, 0) == at_(p, 5, 2)
+    p = after_(Adjust { invert: true })
+    assert at_(p, 5, 1) == 235
+    // Only where the two meet.
+    p = after_(Adjust { blur: 3.0 })
+    assert at_(p, 5, 1) == 20 && at_(p, 19, 1) > 25 && at_(p, 19, 1) < 35
+    p = after_(Adjust { sharpen: 2.0 })
+    assert at_(p, 5, 1) == 20 && at_(p, 19, 1) < 20 && at_(p, 20, 1) > 40
+    p = after_(Adjust { edges: true })
+    assert at_(p, 5, 1) == 0 && at_(p, 20, 1) > 20
+}
+
+test "what makes no sense is refused or kept in bounds" {
+    assert (try Adjust { channel: "purple" }.checked()) is .Err(_)
+    let a = Adjust { gamma: 0.0, contrast: 99.0, blur: 900.0, channel: "gray" }.checked()?
+    assert a.gamma == 0.1 && a.contrast == 10.0 && a.blur == 50.0 && a.channel == "gray"
+}

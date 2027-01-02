@@ -66,8 +66,3 @@ test "who holds a subject for long with nothing in it can be relieved, last of a
     let _ = d.next_one([stuck.clone()])?
     assert d.now.subjects[0].taken == "Claude"
 }
-
-test "dark pictures are shown brighter" {
-    let up = lifted(2.0)
-    assert lifted(1.0).is_empty() && up.len() == 256 && up[0] == 0u8 && up[255] == 255u8 && up[16] > 60u8 && up[16] < 70u8
-}

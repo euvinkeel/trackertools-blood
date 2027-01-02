@@ -29,12 +29,12 @@ fn across(spans: [(u64, u64)], n: u64) -> Vec<u64> {
 }
 
 /// Whole frames from all over the video, or over what the owner marked, in one picture.
-fn Desk.glance(mut d: Desk, spans: [(u64, u64)], bright: f64, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> Vec<mcp.Content> needs { std.sys.Process, std.tasks.Tasks } fails { No } {
+fn Desk.glance(mut d: Desk, spans: [(u64, u64)], adjust: Adjust, reel: std.sync.Mutex<video.Reel>, tools: video.Tools) -> Vec<mcp.Content> needs { std.sys.Process, std.tasks.Tasks } fails { No } {
     d.me.toured = true
     let (w, h) = (d.info.width.to_f64(), d.info.height.to_f64())
     let parts = [Part { frame: f, x: 0.0, y: 0.0, w, h } for f in across(spans, 16)]
     let (cols, _, k) = laid(parts.len(), w, h)
-    let (jpeg, _) = d.sheet(parts, cols, w * k, h * k, Drawn { objects: [o.id for o in d.now.objects], bright }, reel, tools)?
+    let (jpeg, _) = d.sheet(parts, cols, w * k, h * k, Drawn { objects: [o.id for o in d.now.objects], adjust: adjust.clone() }, reel, tools)?
     [.Image { data_base64: std.enc.base64_str(jpeg, .Standard), mime_type: "image/jpeg" }, .Text("At a glance, ${joined(["frames ${s.0} to ${s.1}" for s in spans], " and ")}: each tile is a whole frame, with its number. Mind where the view changes and what comes back. What is small or quick doesn't show here: look with first and last for a part of it, or with frames and a box.")]
 }
 

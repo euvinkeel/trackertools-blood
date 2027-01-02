@@ -1,0 +1,104 @@
+/// What an agent can do to a picture to see more in it, as in any photo program. Only the picture changes, never the video, and no place in it moves.
+namespace agent
+
+@derive(Eq, std.Json) @std.Json(deny_unknown_fields) struct Adjust { auto: bool = false, brightness: f64 = 0.0, contrast: f64 = 1.0, gamma: f64 = 1.0, saturation: f64 = 1.0, channel: str = "", invert: bool = false, blur: f64 = 0.0, sharpen: f64 = 0.0, edges: bool = false }
+
+/// The widest a pixel is mixed with others, in points of the picture.
+priv const REACH: f64 = 24.0
+
+fn Adjust.checked(a: Adjust) -> Adjust fails { No } {
+    let known: Vec<str> = ["", "red", "green", "blue", "gray"]
+    if !known.contains(a.channel) { fail No.No { why: "channel is \"red\", \"green\", \"blue\" or \"gray\"." } }
+    Adjust { brightness: std.num.clamp(a.brightness, -1.0, 1.0), contrast: std.num.clamp(a.contrast, 0.0, 10.0), gamma: std.num.clamp(a.gamma, 0.1, 10.0), saturation: std.num.clamp(a.saturation, 0.0, 10.0), blur: std.num.clamp(a.blur, 0.0, 50.0), sharpen: std.num.clamp(a.sharpen, 0.0, 10.0), ..a.clone() }
+}
+
+priv fn grey(r: f64, g: f64, b: f64) -> f64 { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+priv fn byte(v: f64) -> u8 { std.num.clamp(v + 0.5, 0.0, 255.0).to_u8() }
+
+/// Changes one tile of the picture, before anything is drawn on it.
+fn Paper.adjust(mut p: Paper, on: On, a: Adjust) {
+    if a == (Adjust {}) || on.w <= 0 || on.h <= 0 { return }
+    let (w, h, x0, y0) = (on.w.to_u64(), on.h.to_u64(), on.x.to_u64(), on.y.to_u64())
+    // What was nearly the darkest and the brightest of this tile becomes black and white. A few odd pixels don't count.
+    let (low, high) = (0.0f64, 255.0f64)
+    if a.auto {
+        let count: [u64; 256] = [0; 256]
+        for y in 0..h { for x in 0..w { let i = ((y0 + y) * p.w + x0 + x) * 4; count[grey(p.px[i].to_f64(), p.px[i + 1].to_f64(), p.px[i + 2].to_f64()).to_u64()] += 1 } }
+        let odd = w * h / 200
+        let (sum, k): (u64, u64) = (0, 0)
+        while k < 255 { sum += count[k]; if sum > odd { break }; k += 1 }
+        low = k.to_f64()
+        sum = 0
+        k = 255
+        while k > 0 { sum += count[k]; if sum > odd { break }; k -= 1 }
+        high = std.num.max(k.to_f64(), low + 8.0)
+    }
+    let tone: [u8; 256] = [0; 256]
+    for i in 0..256u64 {
+        let v = std.num.clamp((i.to_f64() - low) / (high - low), 0.0, 1.0)
+        v = (std.f64.pow(v, 1.0 / a.gamma) + a.brightness - 0.5) * a.contrast + 0.5
+        tone[i] = byte((if a.invert { 1.0 - v } else { v }) * 255.0)
+    }
+    for y in 0..h { for x in 0..w {
+        let i = ((y0 + y) * p.w + x0 + x) * 4
+        let (r, g, b) = (p.px[i].to_f64(), p.px[i + 1].to_f64(), p.px[i + 2].to_f64())
+        if !a.channel.is_empty() {
+            let v = match a.channel { "red" => r, "green" => g, "blue" => b, _ => grey(r, g, b) }
+            r = v; g = v; b = v
+        } else if a.saturation != 1.0 {
+            let v = grey(r, g, b)
+            r = v + (r - v) * a.saturation; g = v + (g - v) * a.saturation; b = v + (b - v) * a.saturation
+        }
+        p.px[i] = tone[byte(r).to_u64()]; p.px[i + 1] = tone[byte(g).to_u64()]; p.px[i + 2] = tone[byte(b).to_u64()]
+    } }
+    // Measured in pixels of the video, however large they are shown.
+    if a.blur > 0.0 {
+        let r = std.num.clamp(a.blur * on.k, 1.0, REACH).to_u64()
+        let soft = p.softer(x0, y0, w, h, r)
+        for y in 0..h { for x in 0..w { for c in 0..3u64 { p.px[((y0 + y) * p.w + x0 + x) * 4 + c] = byte(soft[(y * w + x) * 3 + c]) } } }
+    }
+    if a.sharpen > 0.0 {
+        let soft = p.softer(x0, y0, w, h, std.num.clamp(on.k * 1.5, 1.0, REACH).to_u64())
+        for y in 0..h { for x in 0..w { for c in 0..3u64 { let i = ((y0 + y) * p.w + x0 + x) * 4 + c; let v = p.px[i].to_f64(); p.px[i] = byte(v + (v - soft[(y * w + x) * 3 + c]) * a.sharpen) } } }
+    }
+    if a.edges {
+        let s = std.num.clamp(on.k, 1.0, REACH).to_u64()
+        let g: Vec<f64> = Vec.with_capacity<f64>(w * h)
+        for y in 0..h { for x in 0..w { let i = ((y0 + y) * p.w + x0 + x) * 4; g.push(grey(p.px[i].to_f64(), p.px[i + 1].to_f64(), p.px[i + 2].to_f64())) } }
+        for y in 0..h { for x in 0..w {
+            let (l, r) = (x - std.num.min(x, s), std.num.min(x + s, w - 1))
+            let (t, b) = (y - std.num.min(y, s), std.num.min(y + s, h - 1))
+            let (dx, dy) = (g[y * w + r] - g[y * w + l], g[b * w + x] - g[t * w + x])
+            let v = byte(std.f64.sqrt(dx * dx + dy * dy) * 1.5)
+            for c in 0..3u64 { p.px[((y0 + y) * p.w + x0 + x) * 4 + c] = v }
+        } }
+    }
+}
+
+/// Each pixel of a tile as the middle of those up to `r` beside, above and below it: red, green and blue after each other.
+priv fn Paper.softer(p: Paper, x0: u64, y0: u64, w: u64, h: u64, r: u64) -> Vec<f64> {
+    let across_: Vec<f64> = Vec.with_capacity<f64>(w * h * 3)
+    for _ in 0..w * h * 3 { across_.push(0.0) }
+    let out = across_.clone()
+    for y in 0..h { for c in 0..3u64 {
+        let at: fn(Paper, u64, u64) -> f64 = { p, row, i => p.px[row + i * 4].to_f64() }
+        let row = ((y0 + y) * p.w + x0) * 4 + c
+        let (sum, n) = (0.0f64, 0.0f64)
+        for i in 0..std.num.min(r, w) { sum += at(p, row, i); n += 1.0 }
+        for x in 0..w {
+            if x + r < w { sum += at(p, row, x + r); n += 1.0 }
+            if x > r { sum -= at(p, row, x - r - 1); n -= 1.0 }
+            across_[(y * w + x) * 3 + c] = sum / n
+        }
+    } }
+    for x in 0..w { for c in 0..3u64 {
+        let (sum, n) = (0.0f64, 0.0f64)
+        for i in 0..std.num.min(r, h) { sum += across_[(i * w + x) * 3 + c]; n += 1.0 }
+        for y in 0..h {
+            if y + r < h { sum += across_[((y + r) * w + x) * 3 + c]; n += 1.0 }
+            if y > r { sum -= across_[((y - r - 1) * w + x) * 3 + c]; n -= 1.0 }
+            out[(y * w + x) * 3 + c] = sum / n
+        }
+    } }
+    out
+}
